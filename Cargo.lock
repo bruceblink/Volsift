@@ -483,6 +483,8 @@ dependencies = [
 name = "diskloom-desktop"
 version = "0.1.0"
 dependencies = [
+ "diskloom-core",
+ "diskloom-scanner",
  "env_logger",
  "nsh-base",
  "nsh-core",

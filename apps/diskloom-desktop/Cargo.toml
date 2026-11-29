@@ -13,6 +13,8 @@ path = "src/lib.rs"
 nsh-core.workspace = true
 nsh-base.workspace = true
 env_logger.workspace = true
+diskloom-core.workspace = true
+diskloom-scanner.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos.workspace = true
