@@ -1,0 +1,14 @@
+[package]
+name = "diskloom-rules"
+description = "Pure rules for identifying development artifacts and caches."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+diskloom-core.workspace = true
+
+[lints]
+workspace = true
+

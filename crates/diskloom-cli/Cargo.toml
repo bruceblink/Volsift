@@ -1,0 +1,15 @@
+[package]
+name = "diskloom-cli"
+description = "Command-line read-only scanner for Diskloom."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+diskloom-core.workspace = true
+diskloom-scanner.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
