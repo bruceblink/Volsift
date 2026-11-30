@@ -11,6 +11,9 @@ diskloom-core.workspace = true
 diskloom-rules.workspace = true
 thiserror.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+file-id = { package = "rolldown-file-id", version = "=0.2.12" }
+
 [dev-dependencies]
 tempfile = "3"
 

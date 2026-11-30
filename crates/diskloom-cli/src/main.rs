@@ -58,25 +58,34 @@ fn print_text_event(event: ScanEvent) {
     match event {
         ScanEvent::Started { root } => println!("开始扫描：{}", root.display()),
         ScanEvent::Finding(finding) => println!(
-            "发现 {}：{}，约 {} 字节，原因：{}",
+            "发现 {}：{}，约 {} 逻辑字节，完整性：{:?}，原因：{}",
             finding.rule_id,
             finding.path.display(),
             finding.bytes,
+            finding.completeness,
             finding.reason
         ),
         ScanEvent::Warning { path, message } => {
             eprintln!("跳过 {}：{}", path.display(), message)
         }
-        ScanEvent::Completed { entries, findings } => {
+        ScanEvent::Completed {
+            entries,
+            findings,
+            completeness,
+        } => {
             println!(
-                "扫描完成：检查 {} 项，发现 {} 个候选目录",
-                entries, findings
+                "扫描结束：检查 {} 项，发现 {} 个候选目录，完整性：{:?}",
+                entries, findings, completeness
             )
         }
-        ScanEvent::Cancelled { entries, findings } => {
+        ScanEvent::Cancelled {
+            entries,
+            findings,
+            completeness,
+        } => {
             println!(
-                "扫描已取消：检查 {} 项，发现 {} 个候选目录",
-                entries, findings
+                "扫描已取消：检查 {} 项，发现 {} 个候选目录，完整性：{:?}",
+                entries, findings, completeness
             )
         }
     }
