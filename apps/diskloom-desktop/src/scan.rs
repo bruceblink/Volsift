@@ -174,16 +174,23 @@ fn apply_event(event: UiEvent, signals: ScanSignals) {
         UiEvent::Scan(ScanEvent::Completed {
             entries: total,
             findings: total_findings,
+            completeness,
         }) => {
             signals.entries.set(total);
             signals.scanning.set(false);
-            signals
-                .status
-                .set(format!("扫描完成，发现 {total_findings} 个候选目录"));
+            signals.status.set(format!(
+                "{}，发现 {total_findings} 个候选目录",
+                if completeness.is_complete() {
+                    "扫描完成"
+                } else {
+                    "扫描结束（部分结果）"
+                }
+            ));
         }
         UiEvent::Scan(ScanEvent::Cancelled {
             entries: total,
             findings: total_findings,
+            completeness: _,
         }) => {
             signals.entries.set(total);
             signals.scanning.set(false);
@@ -469,10 +476,15 @@ fn empty_finding_row() -> AnyElement {
 
 fn finding_row(finding: &Finding) -> AnyElement {
     let summary = format!(
-        "{} · {} · {} 字节 · {}",
+        "{} · {} · {} 逻辑字节 · {} · {}",
         finding.rule_id,
         finding.path.display(),
         finding.bytes,
+        if finding.completeness.is_complete() {
+            "完整"
+        } else {
+            "部分统计"
+        },
         finding.reason
     );
     view()

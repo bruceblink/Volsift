@@ -12,9 +12,9 @@ use serde::Serialize;
 pub struct ScanRequest {
     /// 要检查的目录。
     pub roots: Vec<PathBuf>,
-    /// 单次扫描允许的最大目录层级。
+    /// 允许枚举的最大目录深度（根目录为 0，包含候选目录）。
     pub max_depth: usize,
-    /// 单次扫描允许处理的最大目录项数。
+    /// 所有根目录及候选目录共享的目录项处理预算。
     pub max_entries: usize,
 }
 
@@ -73,6 +73,56 @@ pub enum CleanupDisposition {
     ReportOnly,
 }
 
+/// 统计无法完整完成的原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IncompleteReason {
+    /// 全局目录项预算耗尽。
+    EntryLimit,
+    /// 目录深度受限。
+    DepthLimit,
+    /// 无法读取目录或目录项。
+    IoError,
+    /// 无法可靠识别文件身份，按路径计数。
+    IdentityUnavailable,
+    /// 扫描被取消。
+    Cancelled,
+}
+
+/// 统计完整性，不代表实际可释放空间。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ScanCompleteness {
+    /// 在约定范围内统计完整。
+    #[default]
+    Complete,
+    /// 统计不完整。
+    Partial {
+        /// 不完整的原因。
+        reasons: Vec<IncompleteReason>,
+    },
+}
+
+impl ScanCompleteness {
+    /// 标记不完整的原因。
+    pub fn mark(&mut self, reason: IncompleteReason) {
+        match self {
+            Self::Complete => {
+                *self = Self::Partial {
+                    reasons: vec![reason],
+                }
+            }
+            Self::Partial { reasons } if !reasons.contains(&reason) => reasons.push(reason),
+            Self::Partial { .. } => {}
+        }
+    }
+
+    /// 是否完整。
+    pub fn is_complete(&self) -> bool {
+        matches!(self, Self::Complete)
+    }
+}
+
 /// 一个可解释的只读发现结果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
@@ -82,10 +132,12 @@ pub struct Finding {
     pub path: PathBuf,
     /// 结果类别。
     pub category: FindingCategory,
-    /// 估算的字节数。
+    /// 普通文件逻辑字节数（候选目录内按文件身份去重），不是实际占用或可释放空间。
     pub bytes: u64,
-    /// 目录项数量。
+    /// 成功检查的非链接目录项数量。
     pub item_count: u64,
+    /// 本发现项统计完整性。
+    pub completeness: ScanCompleteness,
     /// 规则匹配可信度。
     pub confidence: Confidence,
     /// 面向用户的原因说明。
@@ -114,12 +166,14 @@ pub enum ScanEvent {
         /// 不包含敏感内容的错误说明。
         message: String,
     },
-    /// 扫描完成。
+    /// 扫描结束（可能不完整）。
     Completed {
         /// 已检查的目录项数量。
         entries: u64,
         /// 已发现的候选目录数量。
         findings: u64,
+        /// 整次扫描的统计完整性。
+        completeness: ScanCompleteness,
     },
     /// 扫描被取消。
     Cancelled {
@@ -127,5 +181,7 @@ pub enum ScanEvent {
         entries: u64,
         /// 取消前已发现的候选目录数量。
         findings: u64,
+        /// 整次扫描的统计完整性。
+        completeness: ScanCompleteness,
     },
 }

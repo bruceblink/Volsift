@@ -506,6 +506,7 @@ version = "0.1.0"
 dependencies = [
  "diskloom-core",
  "diskloom-rules",
+ "rolldown-file-id",
  "tempfile",
  "thiserror",
 ]
@@ -2258,6 +2259,15 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
+name = "rolldown-file-id"
+version = "0.2.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e7cce888a0f3637d5c6e0c4d96cbbc5c3219726d33d5fc1397a6e8820ce13c1"
+dependencies = [
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "rust-i18n"
