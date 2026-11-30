@@ -4,13 +4,13 @@
 
 - **扫描器（scanner）**：读取用户选择目录的文件元数据，负责遍历、资源上限、取消和警告；不删除文件。
 - **规则层（rules）**：根据目录名和项目标记识别候选目录；不读取文件内容，不访问 GUI。
-- **桌面适配层（desktop adapter）**：连接 NSH 原生窗口和扫描服务；不直接操作文件系统。
+- **桌面适配层（desktop adapter）**：连接 GPUI Kit 原生窗口和扫描服务；不直接操作文件系统。
 - **清理执行器（cleanup executor）**：未来负责二次确认、回收站和审计；当前版本不提供此组件。
 
 ## 阶段 0：已完成的初始化
 
 - 建立 `/Users/bruceblink/Project/diskloom` 独立 Cargo workspace。
-- 固定 NSH `0.7.2`，使用 `nsh-core`、`nsh-base` 和平台 backend。
+- 固定 GPUI Kit `0.11.0`，使用 GPUI Kit 的组件库和平台 backend。
 - 建立核心、规则、扫描器、CLI 和桌面启动壳的职责边界。
 - 完成规则单元测试、合成目录扫描测试和 CLI JSON 输出。
 
@@ -18,7 +18,7 @@
 
 ## 阶段 1：只读扫描 MVP
 
-1. 增加用户选择目录的 NSH 交互。
+1. 增加用户选择目录的 GPUI Kit 交互。
 2. 让扫描器通过有界 worker 和事件通道运行，避免阻塞界面。
 3. 增加 macOS 用户缓存、Xcode DerivedData 和常见开发工具目录的规则说明。
 4. 增加 Windows `%LOCALAPPDATA%`、临时目录和 Linux `$XDG_CACHE_HOME` 的显式目录发现。

@@ -10,7 +10,7 @@
 ## 组件关系
 
 ```text
-NSH desktop adapter
+GPUI Kit desktop adapter
         │  ScanRequest / ScanEvent
         ▼
 diskloom-scanner ──► diskloom-rules
@@ -18,7 +18,7 @@ diskloom-scanner ──► diskloom-rules
         └──────► diskloom-core ◄────── diskloom-cli
 ```
 
-`diskloom-core` 只定义稳定数据类型。`diskloom-rules` 只做纯匹配。`diskloom-scanner` 负责受控遍历。CLI 和 NSH 适配层消费相同的扫描事件，不能绕过扫描器直接执行文件系统操作。
+`diskloom-core` 只定义稳定数据类型。`diskloom-rules` 只做纯匹配。`diskloom-scanner` 负责受控遍历。CLI 和 GPUI Kit 适配层消费相同的扫描事件，不能绕过扫描器直接执行文件系统操作。
 
 ## 扫描边界
 

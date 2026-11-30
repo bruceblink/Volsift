@@ -21,20 +21,14 @@ crates/diskloom-core       领域类型、扫描事件和安全边界
 crates/diskloom-rules      纯规则匹配，不访问文件内容
 crates/diskloom-scanner    有界、可取消、只读的文件系统扫描
 crates/diskloom-cli        文本或 JSON 扫描入口
-apps/diskloom-desktop      NSH 原生桌面启动壳
+apps/diskloom-desktop      GPUI Kit 原生桌面界面
 ```
 
 GUI 只订阅扫描服务产生的事件。GUI 不直接执行文件系统操作，清理执行器尚未加入工作区。
 
-## NSH 版本
+## GPUI Kit 版本
 
-桌面层固定使用官方稳定版 `NSH v0.7.2`，对应官方发布提交 `0c29b5e3351128f489fe53bfb167160801707191`。版本来源：
-
-- [NSH v0.7.2 Release](https://github.com/longbridge/nsh/releases/tag/v0.7.2)
-- [NSH Rust 文档](https://nsh.dev/docs/rust)
-- [NSH Getting Started](https://nsh.dev/docs/getting-started)
-
-NSH CLI 当前未安装。可以在以后安装 CLI 后使用 `nsh run apps/diskloom-desktop --target macos`；当前工作区直接使用官方 Rust 平台 API，因此不依赖 CLI 才能编译。
+桌面层使用 `gpui-kit 0.11.0`，由 GPUI Kit 提供 GPUI、平台和组件库依赖。界面状态与扫描核心保持独立，便于后续增加后台任务和系统目录选择。
 
 ## 本地运行
 
@@ -46,7 +40,7 @@ cargo run -p diskloom-cli -- scan --json /path/to/project
 cargo run -p diskloom-desktop
 ```
 
-桌面启动会打开 NSH 原生窗口。首版窗口只展示产品范围和安全边界，扫描界面会在后续迭代接入独立 worker。
+桌面启动会打开 GPUI Kit 原生窗口。当前窗口包含概览、扫描、发现项、清理预览、活动和设置页面，扫描入口复用独立 Rust 扫描核心。
 
 ## 验证
 

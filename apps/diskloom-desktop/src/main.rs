@@ -1,28 +1,21 @@
-//! 在 macOS、Windows 或 Linux 上运行 Diskloom 的 NSH 原生窗口。
+//! Diskloom 的 GPUI Kit 桌面入口。
 
-#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+use diskloom_desktop::DiskloomApp;
+use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, application, px, size};
 
-#[cfg(target_os = "linux")]
-use nsh_platform_linux as platform;
-#[cfg(target_os = "macos")]
-use nsh_platform_macos as platform;
-#[cfg(target_os = "windows")]
-use nsh_platform_windows as platform;
-
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-fn main() -> impl std::process::Termination {
-    env_logger::init();
-    platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<diskloom_desktop::App>()),
-        platform::AppOptions {
-            title: "Diskloom".to_owned(),
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
-            app_id: "com.diskloom.app".to_owned(),
-            size: (960, 720),
-            ..Default::default()
-        },
-    )
+fn main() {
+    application().run(|cx| {
+        gpui_kit::init(cx);
+        let bounds = Bounds::centered(None, size(px(1180.0), px(820.0)), cx);
+        cx.open_window(
+            WindowOptions {
+                app_id: Some("com.diskloom.app".to_owned()),
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(980.0), px(640.0))),
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| DiskloomApp::new()),
+        )
+        .expect("Diskloom 窗口启动失败");
+    });
 }
-
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-compile_error!("Diskloom desktop 需要 macOS、Windows 或 Linux 目标");
