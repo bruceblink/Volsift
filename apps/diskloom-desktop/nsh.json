@@ -1,7 +1,0 @@
-{
-  "name": "Diskloom",
-  "id": "com.diskloom.app",
-  "appearance": "system",
-  "rust": ".",
-  "root": "App"
-}
