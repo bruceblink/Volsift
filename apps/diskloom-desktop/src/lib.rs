@@ -394,3 +394,44 @@ impl Default for DiskloomApp {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_event_updates_visible_scan_state() {
+        let mut app = DiskloomApp::new();
+        app.scanning = true;
+        app.apply_event(ScanEvent::Progress {
+            entries: 128,
+            findings: 2,
+        });
+        assert_eq!(app.entries, 128);
+        assert!(app.status.contains("发现 2 个候选目录"));
+    }
+
+    #[test]
+    fn partial_completion_explains_incomplete_reason() {
+        let mut app = DiskloomApp::new();
+        let mut completeness = ScanCompleteness::default();
+        completeness.mark(IncompleteReason::EntryLimit);
+        app.apply_event(ScanEvent::Completed {
+            entries: 200_000,
+            findings: 4,
+            completeness,
+        });
+        assert!(app.status.contains("部分路径跳过"));
+        assert!(app.status.contains("目录项达到上限"));
+    }
+
+    #[test]
+    fn activity_history_stays_bounded() {
+        let mut app = DiskloomApp::new();
+        for index in 0..30 {
+            app.record_activity(format!("事件 {index}"));
+        }
+        assert_eq!(app.activity.len(), 24);
+        assert!(app.activity[0].contains("事件 6"));
+    }
+}
