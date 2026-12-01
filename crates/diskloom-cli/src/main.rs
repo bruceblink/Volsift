@@ -57,6 +57,12 @@ fn print_usage() {
 fn print_text_event(event: ScanEvent) {
     match event {
         ScanEvent::Started { root } => println!("开始扫描：{}", root.display()),
+        ScanEvent::Progress { entries, findings } => {
+            println!(
+                "扫描进度：检查 {} 项，发现 {} 个候选目录",
+                entries, findings
+            )
+        }
         ScanEvent::Finding(finding) => println!(
             "发现 {}：{}，约 {} 逻辑字节，完整性：{:?}，原因：{}",
             finding.rule_id,

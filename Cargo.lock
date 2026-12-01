@@ -1274,9 +1274,11 @@ dependencies = [
 name = "diskloom-desktop"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "diskloom-core",
  "diskloom-scanner",
  "gpui-kit",
+ "sysinfo",
 ]
 
 [[package]]

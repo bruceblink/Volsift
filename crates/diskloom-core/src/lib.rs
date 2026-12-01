@@ -157,6 +157,13 @@ pub enum ScanEvent {
         /// 本次开始扫描的根目录。
         root: PathBuf,
     },
+    /// 扫描过程中的有界进度更新。
+    Progress {
+        /// 当前已检查的目录项数量。
+        entries: u64,
+        /// 当前已发现的候选目录数量。
+        findings: u64,
+    },
     /// 发现一个候选目录。
     Finding(Finding),
     /// 无法读取某个路径，但扫描仍可继续。

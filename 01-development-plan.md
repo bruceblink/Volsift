@@ -18,8 +18,8 @@
 
 ## 阶段 1：只读扫描 MVP
 
-1. 增加用户选择目录的 GPUI Kit 交互。
-2. 让扫描器通过有界 worker 和事件通道运行，避免阻塞界面。
+1. 已增加用户选择目录和卷选择的 GPUI Kit 交互。
+2. 已让扫描器通过 GPUI 后台执行器和有界事件通道运行，避免阻塞界面。
 3. 增加 macOS 用户缓存、Xcode DerivedData 和常见开发工具目录的规则说明。
 4. 增加 Windows `%LOCALAPPDATA%`、临时目录和 Linux `$XDG_CACHE_HOME` 的显式目录发现。
 5. 为 Unicode 路径、权限错误、长路径、符号链接和取消操作增加验收场景。

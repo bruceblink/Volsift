@@ -1,6 +1,8 @@
 //! Diskloom 的 GPUI Kit 桌面界面。
 
+mod pages;
 mod render;
+mod volume;
 
 use std::{
     env,
@@ -13,14 +15,8 @@ use diskloom_core::{
     ScanRequest,
 };
 use diskloom_scanner::{ScanControl, scan};
-use gpui_kit::component::{
-    Disableable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
-use gpui_kit::{
-    AnyElement, AppContext as _, Context, IntoElement, ParentElement, Styled, div, px, rgb,
-};
+use gpui_kit::{AppContext as _, Context, PathPromptOptions, rgb};
+use volume::{VolumeInfo, discover_volumes, format_bytes, volume_for_path};
 
 const NAV_ITEMS: [(&str, &str); 6] = [
     ("overview", "概览"),
@@ -114,6 +110,11 @@ pub struct DiskloomApp {
     scan_control: Option<ScanControl>,
     activity: Vec<String>,
     warning_log: Vec<String>,
+    selected_finding: Option<usize>,
+    volumes: Vec<VolumeInfo>,
+    selected_volume: Option<usize>,
+    volume_loading: bool,
+    volumes_loaded: bool,
 }
 
 impl DiskloomApp {
@@ -133,7 +134,101 @@ impl DiskloomApp {
             scan_control: None,
             activity: Vec::new(),
             warning_log: Vec::new(),
+            selected_finding: None,
+            volumes: Vec::new(),
+            selected_volume: None,
+            volume_loading: false,
+            volumes_loaded: false,
         }
+    }
+
+    /// 在后台读取卷信息，避免磁盘枚举阻塞窗口线程。
+    fn ensure_volumes(&mut self, cx: &mut Context<Self>) {
+        if self.volume_loading || self.volumes_loaded {
+            return;
+        }
+        self.volume_loading = true;
+        let task = cx.background_spawn(async { discover_volumes() });
+        cx.spawn(async move |this, cx| {
+            let volumes = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.selected_volume =
+                    volume_for_path(&volumes, PathBuf::from(&this.root_path).as_path());
+                this.volumes = volumes;
+                this.volume_loading = false;
+                this.volumes_loaded = true;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 打开平台目录选择器，并把用户选择的目录设为下一次扫描范围。
+    fn choose_directory(&mut self, cx: &mut Context<Self>) {
+        if self.scanning {
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("选择扫描目录".into()),
+        });
+        cx.spawn(async move |this, cx| match receiver.await {
+            Ok(Ok(Some(paths))) => {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = this.update(cx, |this, cx| {
+                        if path.is_dir() {
+                            this.root_path = path.display().to_string();
+                            this.selected_volume = volume_for_path(&this.volumes, path.as_path());
+                            this.status = "已选择扫描目录".to_owned();
+                            this.record_activity(format!("选择扫描目录 · {}", path.display()));
+                        } else {
+                            this.status = "选择的路径不是目录".to_owned();
+                        }
+                        cx.notify();
+                    });
+                }
+            }
+            Ok(Err(error)) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.status = format!("目录选择失败：{error}");
+                    cx.notify();
+                });
+            }
+            Err(_) => {}
+            Ok(Ok(None)) => {}
+        })
+        .detach();
+    }
+
+    /// 在可用卷之间切换扫描根目录，作为跨平台卷选择器的最小实现。
+    fn cycle_volume(&mut self, cx: &mut Context<Self>) {
+        if self.scanning || self.volumes.is_empty() {
+            return;
+        }
+        let next = self
+            .selected_volume
+            .map_or(0, |index| (index + 1) % self.volumes.len());
+        let volume = &self.volumes[next];
+        self.selected_volume = Some(next);
+        self.root_path = volume.mount_point.display().to_string();
+        self.status = "已选择扫描卷".to_owned();
+        self.record_activity(format!("选择扫描卷 · {}", volume.mount_point.display()));
+        cx.notify();
+    }
+
+    fn volume_label(&self) -> String {
+        self.selected_volume
+            .and_then(|index| self.volumes.get(index))
+            .map(|volume| format!("{} · {}", volume.name, volume.filesystem))
+            .unwrap_or_else(|| {
+                if self.volume_loading {
+                    "正在读取磁盘…".to_owned()
+                } else {
+                    "选择磁盘".to_owned()
+                }
+            })
     }
 
     fn start_scan(&mut self, cx: &mut Context<Self>) {
@@ -144,29 +239,45 @@ impl DiskloomApp {
         self.entries = 0;
         self.warnings = 0;
         self.findings.clear();
+        self.selected_finding = None;
         self.warning_log.clear();
         self.scanning = true;
         let request = ScanRequest::new(vec![PathBuf::from(self.root_path.clone())]);
         let control = ScanControl::new();
         let worker_control = control.clone();
+        let ui_control = control.clone();
         self.scan_control = Some(control);
         self.record_activity("扫描任务已启动".to_owned());
-        let task = cx.background_spawn(async move {
-            let mut events = Vec::new();
-            let result = scan(&request, &worker_control, |event| events.push(event));
-            result.map(|_| events).map_err(|error| error.to_string())
+        let (sender, receiver) = async_channel::bounded(64);
+        let worker = cx.background_spawn(async move {
+            let result = scan(&request, &worker_control, |event| {
+                if sender.send_blocking(event).is_err() {
+                    worker_control.cancel();
+                }
+            });
+            result.map_err(|error| error.to_string())
         });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            while let Ok(event) = receiver.recv().await {
+                if this
+                    .update(cx, |this, cx| {
+                        this.apply_event(event);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    ui_control.cancel();
+                    receiver.close();
+                    break;
+                }
+            }
+            let result = worker.await;
             let _ = this.update(cx, |this, cx| {
                 this.scanning = false;
                 this.scan_control = None;
-                match result {
-                    Ok(events) => events.into_iter().for_each(|event| this.apply_event(event)),
-                    Err(error) => {
-                        this.status = format!("扫描失败：{error}");
-                        this.record_activity(this.status.clone());
-                    }
+                if let Err(error) = result {
+                    this.status = format!("扫描失败：{error}");
+                    this.record_activity(this.status.clone());
                 }
                 cx.notify();
             });
@@ -201,7 +312,15 @@ impl DiskloomApp {
                 self.root_path = root.display().to_string();
                 self.record_activity(format!("开始扫描 · {}", root.display()));
             }
-            ScanEvent::Finding(finding) => self.findings.push(finding),
+            ScanEvent::Progress { entries, findings } => {
+                self.entries = entries;
+                self.status = format!("正在扫描，已检查 {entries} 项，发现 {findings} 个候选目录");
+            }
+            ScanEvent::Finding(finding) => {
+                self.findings.push(finding);
+                self.selected_finding.get_or_insert(0);
+                self.status = format!("正在扫描，已发现 {} 个候选目录", self.findings.len());
+            }
             ScanEvent::Warning { path, message } => {
                 self.warnings += 1;
                 let warning = format!("{} · {}", path.display(), message);
@@ -230,335 +349,6 @@ impl DiskloomApp {
                 self.record_activity(self.status.clone());
             }
         }
-    }
-
-    fn page_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        match self.active_page.as_str() {
-            "scan" => self.scan_page(cx),
-            "findings" => self.findings_page(),
-            "cleanup" => self.cleanup_page(),
-            "activity" => self.activity_page(),
-            "settings" => self.settings_page(),
-            _ => self.overview_page(cx),
-        }
-    }
-
-    fn overview_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.panel(
-            "磁盘概览",
-            "了解磁盘空间使用情况，发现可解释的开发产物和缓存。",
-            v_flex()
-                .gap(px(16.0))
-                .child(
-                    h_flex()
-                        .gap(px(16.0))
-                        .child(div().flex_1().child(self.disk_summary()))
-                        .child(div().flex_1().child(self.volume_details())),
-                )
-                .child(
-                    Button::new("start-scan")
-                        .primary()
-                        .disabled(self.scanning)
-                        .label(if self.scanning {
-                            "正在扫描…"
-                        } else {
-                            "▶  开始只读扫描"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx))),
-                )
-                .child(self.scan_action_hint(cx))
-                .child(self.finding_list()),
-        )
-    }
-
-    fn scan_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.panel(
-            "扫描",
-            "扫描器读取元数据，并按规则识别开发产物和工具缓存。",
-            v_flex()
-                .gap(px(12.0))
-                .children(["目录", "规则", "结果"].into_iter().map(|stage| {
-                    div()
-                        .p(px(14.0))
-                        .rounded(px(10.0))
-                        .bg(surface_raised())
-                        .child(stage)
-                }))
-                .child(format!("扫描范围  {}", self.root_path))
-                .child(div().text_color(muted()).child(self.status.clone()))
-                .child(format!(
-                    "已检查 {} 项 · 发现 {} 项 · 警告 {} 条",
-                    self.entries,
-                    self.findings.len(),
-                    self.warnings
-                ))
-                .child(
-                    h_flex()
-                        .gap(px(10.0))
-                        .child(
-                            Button::new("scan-now")
-                                .primary()
-                                .disabled(self.scanning)
-                                .label(if self.scanning {
-                                    "正在扫描…"
-                                } else {
-                                    "开始只读扫描"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx))),
-                        )
-                        .child(self.cancel_button(cx)),
-                ),
-        )
-    }
-
-    fn findings_page(&self) -> AnyElement {
-        self.panel(
-            "发现项",
-            "每条结果都包含规则依据、估算空间和可信度。",
-            self.finding_list(),
-        )
-    }
-
-    fn cleanup_page(&self) -> AnyElement {
-        self.panel(
-            "清理预览",
-            "清理执行需要清单预览、二次确认、回收站或隔离区，以及完成后的重新扫描。",
-            v_flex().gap(px(12.0)).child(
-                div()
-                    .p(px(14.0))
-                    .rounded(px(10.0))
-                    .bg(surface_raised())
-                    .child("当前版本只展示结果，不执行清理。"),
-            ),
-        )
-    }
-
-    fn activity_page(&self) -> AnyElement {
-        let records = if self.activity.is_empty() {
-            vec![
-                div()
-                    .text_color(muted())
-                    .child("完成一次扫描后将在这里显示活动记录"),
-            ]
-        } else {
-            self.activity
-                .iter()
-                .rev()
-                .map(|entry| div().p(px(10.0)).bg(surface_raised()).child(entry.clone()))
-                .collect()
-        };
-        self.panel(
-            "活动",
-            "查看扫描开始、完成、取消和路径警告。",
-            v_flex()
-                .gap(px(12.0))
-                .child(format!("当前状态  {}", self.status))
-                .child(format!("已检查目录项  {}", self.entries))
-                .child(format!("路径警告  {}", self.warnings))
-                .children(records)
-                .children(self.warning_log.iter().rev().map(|entry| {
-                    div()
-                        .p(px(10.0))
-                        .text_color(warning())
-                        .child(format!("⚠ {entry}"))
-                })),
-        )
-    }
-
-    fn settings_page(&self) -> AnyElement {
-        self.panel(
-            "设置",
-            "控制扫描范围和资源上限。",
-            v_flex()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .p(px(14.0))
-                        .rounded(px(10.0))
-                        .bg(surface_raised())
-                        .child(format!("扫描范围\n{}", self.root_path)),
-                )
-                .child(
-                    div()
-                        .p(px(14.0))
-                        .rounded(px(10.0))
-                        .bg(surface_raised())
-                        .child("扫描限制\n最大深度 32 · 最大目录项数 200000"),
-                )
-                .child(
-                    div()
-                        .p(px(14.0))
-                        .rounded(px(10.0))
-                        .bg(surface_raised())
-                        .text_color(success())
-                        .child("本地数据\n扫描内容不会上传，清理执行器尚未启用"),
-                ),
-        )
-    }
-
-    fn scan_action_hint(&self, cx: &mut Context<Self>) -> AnyElement {
-        h_flex()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .text_color(muted())
-                    .child("✓ 只读安全：只读取文件和目录元数据，不修改文件。"),
-            )
-            .child(self.cancel_button(cx))
-            .into_any_element()
-    }
-
-    fn cancel_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        Button::new("cancel-scan")
-            .ghost()
-            .disabled(!self.scanning)
-            .label("取消扫描")
-            .on_click(cx.listener(|this, _, _, cx| this.cancel_scan(cx)))
-            .into_any_element()
-    }
-
-    fn panel(
-        &self,
-        title: &'static str,
-        description: &'static str,
-        body: impl IntoElement,
-    ) -> AnyElement {
-        v_flex()
-            .size_full()
-            .gap(px(14.0))
-            .p(px(32.0))
-            .bg(canvas())
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-            .child(div().text_color(muted()).child(description))
-            .child(body)
-            .into_any_element()
-    }
-
-    fn disk_summary(&self) -> AnyElement {
-        v_flex()
-            .gap(px(14.0))
-            .p(px(20.0))
-            .rounded(px(12.0))
-            .bg(surface())
-            .border_1()
-            .border_color(border())
-            .child(
-                div()
-                    .text_2xl()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child("494 GB"),
-            )
-            .child(div().text_lg().child("Macintosh HD · APFS"))
-            .child(
-                h_flex()
-                    .h(px(12.0))
-                    .rounded(px(6.0))
-                    .bg(surface_raised())
-                    .child(
-                        div()
-                            .w(px(220.0))
-                            .h_full()
-                            .rounded(px(6.0))
-                            .bg(brand_cyan()),
-                    )
-                    .child(div().flex_1().h_full().rounded(px(6.0)).bg(brand_lime())),
-            )
-            .child(
-                div()
-                    .text_color(muted())
-                    .child("空间图 · 卷级容量与可解释来源"),
-            )
-            .child(
-                div()
-                    .text_color(muted())
-                    .child(format!("当前目录  {}", self.root_path)),
-            )
-            .child(div().text_color(muted()).child(format!(
-                "已检查 {} 项 · 警告 {} 条",
-                self.entries, self.warnings
-            )))
-            .into_any_element()
-    }
-
-    fn volume_details(&self) -> AnyElement {
-        v_flex()
-            .gap(px(12.0))
-            .p(px(20.0))
-            .rounded(px(12.0))
-            .bg(surface())
-            .border_1()
-            .border_color(border())
-            .child(div().text_lg().child("当前磁盘"))
-            .child(div().text_color(muted()).child("Macintosh HD · APFS"))
-            .child(
-                div()
-                    .text_color(muted())
-                    .child("使用率  可在完成扫描后估算"),
-            )
-            .child(
-                div()
-                    .text_color(muted())
-                    .child(format!("扫描目录  {}", self.root_path)),
-            )
-            .child(
-                div()
-                    .text_color(success())
-                    .child("✓ 本地优先 · 不上传扫描内容"),
-            )
-            .into_any_element()
-    }
-
-    fn finding_list(&self) -> AnyElement {
-        let rows = self
-            .findings
-            .iter()
-            .map(|finding| {
-                v_flex()
-                    .gap(px(5.0))
-                    .p(px(14.0))
-                    .border_1()
-                    .border_color(border())
-                    .bg(surface_raised())
-                    .child(
-                        h_flex()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .text_color(brand_cyan())
-                                    .child(category_label(finding.category)),
-                            )
-                            .child(div().child(format!("· {}", finding.rule_id)))
-                            .child(div().flex_1())
-                            .child(div().text_color(success()).child(format!(
-                                "可信度 {} · 仅报告",
-                                confidence_label(finding.confidence)
-                            ))),
-                    )
-                    .child(div().child(finding.path.display().to_string()))
-                    .child(div().text_color(muted()).child(format!(
-                        "{} 字节 · {} 项 · {}",
-                        finding.bytes, finding.item_count, finding.reason
-                    )))
-            })
-            .collect::<Vec<_>>();
-        v_flex()
-            .gap(px(8.0))
-            .children(if rows.is_empty() {
-                vec![
-                    div()
-                        .p(px(14.0))
-                        .bg(surface_raised())
-                        .child("扫描后将在这里显示候选目录"),
-                ]
-            } else {
-                rows
-            })
-            .into_any_element()
     }
 }
 

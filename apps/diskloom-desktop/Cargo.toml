@@ -7,7 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+async-channel.workspace = true
 gpui-kit.workspace = true
+sysinfo.workspace = true
 diskloom-core.workspace = true
 diskloom-scanner.workspace = true
 
