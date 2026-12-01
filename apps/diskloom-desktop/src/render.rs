@@ -55,7 +55,7 @@ impl Render for DiskloomApp {
     }
 }
 
-/// 顶部栏固定显示产品名、卷选择器占位和只读状态。
+/// 顶部栏固定显示产品名、卷选择器和只读状态。
 fn header(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> impl IntoElement {
     h_flex()
         .h(px(56.0))

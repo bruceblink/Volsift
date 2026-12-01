@@ -277,6 +277,36 @@ impl DiskloomApp {
     }
 
     fn disk_summary(&self) -> AnyElement {
+        let volume = self
+            .selected_volume
+            .and_then(|index| self.volumes.get(index));
+        let total_text = volume
+            .map(|volume| format!("卷容量  {}", format_bytes(volume.total_space)))
+            .unwrap_or_else(|| "卷容量信息读取中".to_owned());
+        let used_text = volume
+            .map(|volume| {
+                let used = volume.total_space.saturating_sub(volume.available_space);
+                let percent = used
+                    .saturating_mul(100)
+                    .checked_div(volume.total_space)
+                    .unwrap_or(0);
+                format!(
+                    "已用 {}% · 可用 {}",
+                    percent,
+                    format_bytes(volume.available_space)
+                )
+            })
+            .unwrap_or_else(|| "使用率将在卷信息读取后显示".to_owned());
+        let used_width = volume
+            .map(|volume| {
+                let used = volume.total_space.saturating_sub(volume.available_space);
+                let percent = used
+                    .saturating_mul(100)
+                    .checked_div(volume.total_space)
+                    .unwrap_or(0);
+                220.0 * (percent as f32 / 100.0)
+            })
+            .unwrap_or(0.0);
         v_flex()
             .gap(px(14.0))
             .p(px(20.0))
@@ -288,9 +318,9 @@ impl DiskloomApp {
                 div()
                     .text_2xl()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child("494 GB"),
+                    .child(total_text),
             )
-            .child(div().text_lg().child("Macintosh HD · APFS"))
+            .child(div().text_lg().child(self.volume_label()))
             .child(
                 h_flex()
                     .h(px(12.0))
@@ -298,18 +328,14 @@ impl DiskloomApp {
                     .bg(surface_raised())
                     .child(
                         div()
-                            .w(px(220.0))
+                            .w(px(used_width))
                             .h_full()
                             .rounded(px(6.0))
                             .bg(brand_cyan()),
                     )
                     .child(div().flex_1().h_full().rounded(px(6.0)).bg(brand_lime())),
             )
-            .child(
-                div()
-                    .text_color(muted())
-                    .child("空间图 · 卷级容量与可解释来源"),
-            )
+            .child(div().text_color(muted()).child(used_text))
             .child(
                 div()
                     .text_color(muted())
