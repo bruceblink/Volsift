@@ -20,8 +20,8 @@ impl DiskloomApp {
             "scan" => self.scan_page(cx),
             "findings" => self.findings_page(cx),
             "cleanup" => self.cleanup_page(),
-            "activity" => self.activity_page(),
-            "settings" => self.settings_page(),
+            "activity" => self.activity_page(cx),
+            "settings" => self.settings_page(cx),
             _ => self.overview_page(cx),
         }
     }
@@ -119,7 +119,7 @@ impl DiskloomApp {
         )
     }
 
-    fn activity_page(&self) -> AnyElement {
+    fn activity_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let records = if self.activity.is_empty() {
             vec![
                 div()
@@ -141,6 +141,16 @@ impl DiskloomApp {
                 .child(format!("当前状态  {}", self.status))
                 .child(format!("已检查目录项  {}", self.entries))
                 .child(format!("路径警告  {}", self.warnings))
+                .child(
+                    Button::new("clear-activity")
+                        .ghost()
+                        .label(if self.clear_activity_confirm {
+                            "再次点击确认清除"
+                        } else {
+                            "清除活动记录"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.clear_activity(cx))),
+                )
                 .children(records)
                 .children(self.warning_log.iter().rev().map(|entry| {
                     div()
@@ -151,7 +161,7 @@ impl DiskloomApp {
         )
     }
 
-    fn settings_page(&self) -> AnyElement {
+    fn settings_page(&self, cx: &mut Context<Self>) -> AnyElement {
         self.panel(
             "设置",
             "控制扫描范围和资源上限。",
@@ -164,13 +174,7 @@ impl DiskloomApp {
                         .bg(surface_raised())
                         .child(format!("扫描范围\n{}", self.root_path)),
                 )
-                .child(
-                    div()
-                        .p(px(14.0))
-                        .rounded(px(10.0))
-                        .bg(surface_raised())
-                        .child("扫描限制\n最大深度 32 · 最大目录项数 200000"),
-                )
+                .child(self.scan_limits(cx))
                 .child(
                     div()
                         .p(px(14.0))
@@ -180,6 +184,53 @@ impl DiskloomApp {
                         .child("本地数据\n扫描内容不会上传，清理执行器尚未启用"),
                 ),
         )
+    }
+
+    /// 提供可见且有边界的扫描资源设置。
+    fn scan_limits(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .gap(px(8.0))
+            .p(px(14.0))
+            .rounded(px(10.0))
+            .bg(surface_raised())
+            .child("扫描限制")
+            .child(
+                h_flex()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(format!("最大深度  {}", self.scan_depth)),
+                    )
+                    .child(
+                        Button::new("depth-down")
+                            .ghost()
+                            .label("−")
+                            .on_click(cx.listener(|this, _, _, cx| this.adjust_scan_depth(-1, cx))),
+                    )
+                    .child(
+                        Button::new("depth-up")
+                            .ghost()
+                            .label("+")
+                            .on_click(cx.listener(|this, _, _, cx| this.adjust_scan_depth(1, cx))),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(format!("最大目录项数  {}", self.scan_entry_limit)),
+                    )
+                    .child(Button::new("entries-down").ghost().label("−10k").on_click(
+                        cx.listener(|this, _, _, cx| this.adjust_entry_limit(-10_000, cx)),
+                    ))
+                    .child(Button::new("entries-up").ghost().label("+10k").on_click(
+                        cx.listener(|this, _, _, cx| this.adjust_entry_limit(10_000, cx)),
+                    )),
+            )
+            .into_any_element()
     }
 
     fn scan_action_hint(&self, cx: &mut Context<Self>) -> AnyElement {

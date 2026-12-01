@@ -115,6 +115,9 @@ pub struct DiskloomApp {
     selected_volume: Option<usize>,
     volume_loading: bool,
     volumes_loaded: bool,
+    scan_depth: usize,
+    scan_entry_limit: usize,
+    clear_activity_confirm: bool,
 }
 
 impl DiskloomApp {
@@ -139,6 +142,9 @@ impl DiskloomApp {
             selected_volume: None,
             volume_loading: false,
             volumes_loaded: false,
+            scan_depth: 32,
+            scan_entry_limit: 200_000,
+            clear_activity_confirm: false,
         }
     }
 
@@ -231,6 +237,35 @@ impl DiskloomApp {
             })
     }
 
+    /// 调整扫描深度，下一次扫描使用新的有界参数。
+    fn adjust_scan_depth(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let next = (self.scan_depth as isize + delta).clamp(1, 64) as usize;
+        self.scan_depth = next;
+        cx.notify();
+    }
+
+    /// 调整目录项预算，避免扫描任务使用无界资源。
+    fn adjust_entry_limit(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let next = (self.scan_entry_limit as isize + delta).clamp(10_000, 1_000_000) as usize;
+        self.scan_entry_limit = next;
+        cx.notify();
+    }
+
+    /// 清除本地活动记录，第二次点击才执行清除。
+    fn clear_activity(&mut self, cx: &mut Context<Self>) {
+        if !self.clear_activity_confirm {
+            self.clear_activity_confirm = true;
+            cx.notify();
+            return;
+        }
+        self.activity.clear();
+        self.warning_log.clear();
+        self.warnings = 0;
+        self.clear_activity_confirm = false;
+        self.status = "活动记录已清除".to_owned();
+        cx.notify();
+    }
+
     fn start_scan(&mut self, cx: &mut Context<Self>) {
         if self.scanning {
             return;
@@ -242,7 +277,9 @@ impl DiskloomApp {
         self.selected_finding = None;
         self.warning_log.clear();
         self.scanning = true;
-        let request = ScanRequest::new(vec![PathBuf::from(self.root_path.clone())]);
+        let mut request = ScanRequest::new(vec![PathBuf::from(self.root_path.clone())]);
+        request.max_depth = self.scan_depth;
+        request.max_entries = self.scan_entry_limit;
         let control = ScanControl::new();
         let worker_control = control.clone();
         let ui_control = control.clone();
