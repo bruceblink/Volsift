@@ -1,5 +1,6 @@
 //! Diskloom 的 GPUI Kit 桌面界面。
 
+mod finding_list;
 mod pages;
 mod render;
 mod volume;
