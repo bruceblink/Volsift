@@ -111,6 +111,7 @@ pub struct DiskloomApp {
     activity: Vec<String>,
     warning_log: Vec<String>,
     selected_finding: Option<usize>,
+    cleanup_selected: Vec<usize>,
     volumes: Vec<VolumeInfo>,
     selected_volume: Option<usize>,
     volume_loading: bool,
@@ -138,6 +139,7 @@ impl DiskloomApp {
             activity: Vec::new(),
             warning_log: Vec::new(),
             selected_finding: None,
+            cleanup_selected: Vec::new(),
             volumes: Vec::new(),
             selected_volume: None,
             volume_loading: false,
@@ -266,6 +268,16 @@ impl DiskloomApp {
         cx.notify();
     }
 
+    /// 切换清理预览中的发现项选择状态。
+    fn toggle_cleanup_item(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(position) = self.cleanup_selected.iter().position(|item| *item == index) {
+            self.cleanup_selected.remove(position);
+        } else {
+            self.cleanup_selected.push(index);
+        }
+        cx.notify();
+    }
+
     fn start_scan(&mut self, cx: &mut Context<Self>) {
         if self.scanning {
             return;
@@ -275,6 +287,7 @@ impl DiskloomApp {
         self.warnings = 0;
         self.findings.clear();
         self.selected_finding = None;
+        self.cleanup_selected.clear();
         self.warning_log.clear();
         self.scanning = true;
         let mut request = ScanRequest::new(vec![PathBuf::from(self.root_path.clone())]);

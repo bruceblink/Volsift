@@ -40,7 +40,7 @@ cargo run -p diskloom-cli -- scan --json /path/to/project
 cargo run -p diskloom-desktop
 ```
 
-桌面启动会打开 GPUI Kit 原生窗口。当前窗口包含概览、扫描、发现项、清理预览、活动和设置页面，扫描入口复用独立 Rust 扫描核心。
+桌面启动会打开 GPUI Kit 原生窗口。当前窗口包含概览、扫描、发现项、清理预览、活动和设置页面。清理预览支持选择候选目录并显示估算总量，扫描入口复用独立 Rust 扫描核心。
 
 ## 验证
 

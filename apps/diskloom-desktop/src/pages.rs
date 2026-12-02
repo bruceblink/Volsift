@@ -19,7 +19,7 @@ impl DiskloomApp {
         match self.active_page.as_str() {
             "scan" => self.scan_page(cx),
             "findings" => self.findings_page(cx),
-            "cleanup" => self.cleanup_page(),
+            "cleanup" => self.cleanup_page(cx),
             "activity" => self.activity_page(cx),
             "settings" => self.settings_page(cx),
             _ => self.overview_page(cx),
@@ -105,17 +105,90 @@ impl DiskloomApp {
         )
     }
 
-    fn cleanup_page(&self) -> AnyElement {
+    fn cleanup_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let selected_bytes = self
+            .cleanup_selected
+            .iter()
+            .filter_map(|index| self.findings.get(*index))
+            .map(|finding| finding.bytes)
+            .sum::<u64>();
+        let rows = self
+            .findings
+            .iter()
+            .enumerate()
+            .map(|(index, finding)| {
+                let selected = self.cleanup_selected.contains(&index);
+                Button::new(format!("cleanup-item-{index}"))
+                    .ghost()
+                    .selected(selected)
+                    .label(format!(
+                        "{} {} · {} · {}",
+                        if selected { "✓" } else { "□" },
+                        category_label(finding.category),
+                        finding.path.display(),
+                        format_bytes(finding.bytes)
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_cleanup_item(index, cx);
+                    }))
+            })
+            .collect::<Vec<_>>();
+        let selection = if self.cleanup_selected.is_empty() {
+            "未选择发现项".to_owned()
+        } else {
+            format!(
+                "已选择 {} 项 · 估算 {}",
+                self.cleanup_selected.len(),
+                format_bytes(selected_bytes)
+            )
+        };
+        let item_list = v_flex()
+            .gap(px(8.0))
+            .max_h(px(360.0))
+            .overflow_y_scrollbar();
         self.panel(
             "清理预览",
             "清理执行需要清单预览、二次确认、回收站或隔离区，以及完成后的重新扫描。",
-            v_flex().gap(px(12.0)).child(
-                div()
-                    .p(px(14.0))
-                    .rounded(px(10.0))
-                    .bg(surface_raised())
-                    .child("当前版本只展示结果，不执行清理。"),
-            ),
+            v_flex()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .p(px(14.0))
+                        .rounded(px(10.0))
+                        .bg(surface())
+                        .border_1()
+                        .border_color(border())
+                        .child(selection),
+                )
+                .child(if rows.is_empty() {
+                    item_list
+                        .child(
+                            div()
+                                .p(px(14.0))
+                                .bg(surface_raised())
+                                .child("扫描后可以在这里选择候选目录"),
+                        )
+                        .into_any_element()
+                } else {
+                    item_list.children(rows).into_any_element()
+                })
+                .child(
+                    v_flex()
+                        .gap(px(8.0))
+                        .p(px(14.0))
+                        .rounded(px(10.0))
+                        .bg(surface_raised())
+                        .child("安全流程")
+                        .child("1. 复核原路径和规则原因")
+                        .child("2. 选择回收站或隔离区")
+                        .child("3. 二次确认后重新扫描并核验结果"),
+                )
+                .child(
+                    Button::new("cleanup-disabled")
+                        .primary()
+                        .disabled(true)
+                        .label("清理执行器尚未启用"),
+                ),
         )
     }
 
