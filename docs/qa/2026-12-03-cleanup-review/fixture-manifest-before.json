@@ -1,0 +1,194 @@
+{
+  "project-01/node_modules/fixture-data.bin": {
+    "bytes": 1024,
+    "sha256": "5a648d8015900d89664e00e125df179636301a2d8fa191c1aa2bd9358ea53a69"
+  },
+  "project-01/package.json": {
+    "bytes": 3,
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  },
+  "project-02/Cargo.toml": {
+    "bytes": 45,
+    "sha256": "80d39377237a08d06b666ee47aed0f7701fedd5dd1c7a48adf998e7e25f1e90a"
+  },
+  "project-02/target/fixture-data.bin": {
+    "bytes": 2048,
+    "sha256": "87c6ef44094279a252bdd25434f8dd51e22ca6d231011229e9be95d9ac7771b7"
+  },
+  "project-03/node_modules/fixture-data.bin": {
+    "bytes": 3072,
+    "sha256": "fdcd0dadf01e0f6a922af2a74b2b754649b439b3754f8c64c231e2fb21dc2ed1"
+  },
+  "project-03/package.json": {
+    "bytes": 3,
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  },
+  "project-04/Cargo.toml": {
+    "bytes": 45,
+    "sha256": "80d39377237a08d06b666ee47aed0f7701fedd5dd1c7a48adf998e7e25f1e90a"
+  },
+  "project-04/target/fixture-data.bin": {
+    "bytes": 4096,
+    "sha256": "39c080da1146fced48615c5577196a128f716fdb0ff952a615c0707989574eb3"
+  },
+  "project-05/node_modules/fixture-data.bin": {
+    "bytes": 5120,
+    "sha256": "71c6aa23f30af5d520d7d3179f4be45eb6a92d38c1e7d9452f39cf98cef48673"
+  },
+  "project-05/package.json": {
+    "bytes": 3,
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  },
+  "project-06/Cargo.toml": {
+    "bytes": 45,
+    "sha256": "80d39377237a08d06b666ee47aed0f7701fedd5dd1c7a48adf998e7e25f1e90a"
+  },
+  "project-06/target/fixture-data.bin": {
+    "bytes": 6144,
+    "sha256": "14a3286cae3962815126fba3cb0839c1206aa745d63ef546bc86429ea5ba329a"
+  },
+  "project-07/node_modules/fixture-data.bin": {
+    "bytes": 7168,
+    "sha256": "ba45e9d75127c277e1d0fbdd38da90b0849a5964a3c1e1eaefc50d665e3c0c5a"
+  },
+  "project-07/package.json": {
+    "bytes": 3,
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  },
+  "project-08/Cargo.toml": {
+    "bytes": 45,
+    "sha256": "80d39377237a08d06b666ee47aed0f7701fedd5dd1c7a48adf998e7e25f1e90a"
+  },
+  "project-08/target/fixture-data.bin": {
+    "bytes": 8192,
+    "sha256": "0cf2d5ccee2ee90c156500c36fcf04b2c21520ba30c1163898357fba9f31fb69"
+  },
+  "project-09/node_modules/fixture-data.bin": {
+    "bytes": 9216,
+    "sha256": "1a686321fd740c0f0905146ac0be02015574963650f1d406a3a0c8728a043423"
+  },
+  "project-09/package.json": {
+    "bytes": 3,
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  },
+  "project-10/Cargo.toml": {
+    "bytes": 45,
+    "sha256": "80d39377237a08d06b666ee47aed0f7701fedd5dd1c7a48adf998e7e25f1e90a"
+  },
+  "project-10/target/fixture-data.bin": {
+    "bytes": 10240,
+    "sha256": "9d875186a09545eea9041f8e784f8e6214928a1fc0574264187396ac89e76e20"
+  },
+  "project-11/node_modules/fixture-data.bin": {
+    "bytes": 11264,
+    "sha256": "2ef3d9101d958ac8a1cfcd959ea102f8f41b341cb0002d2d034e18deefca3664"
+  },
+  "project-11/package.json": {
+    "bytes": 3,
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  },
+  "project-12/Cargo.toml": {
+    "bytes": 45,
+    "sha256": "80d39377237a08d06b666ee47aed0f7701fedd5dd1c7a48adf998e7e25f1e90a"
+  },
+  "project-12/target/fixture-data.bin": {
+    "bytes": 12288,
+    "sha256": "e935643c995d644eab8b4bbc158bfeeebdd99eafad47022c91ed57dc6fe25210"
+  },
+  "project-13/node_modules/fixture-data.bin": {
+    "bytes": 13312,
+    "sha256": "ef12cd8672f605c9ab26c2956834e371b2d07d724420cd74f9a8ec8f01f05a80"
+  },
+  "project-13/package.json": {
+    "bytes": 3,
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  },
+  "project-14/Cargo.toml": {
+    "bytes": 45,
+    "sha256": "80d39377237a08d06b666ee47aed0f7701fedd5dd1c7a48adf998e7e25f1e90a"
+  },
+  "project-14/target/fixture-data.bin": {
+    "bytes": 14336,
+    "sha256": "e01ac50821675212c107922a7ac8665776f9be34096d8bb47b8cb426438a2240"
+  },
+  "project-15/node_modules/fixture-data.bin": {
+    "bytes": 15360,
+    "sha256": "1796ddb7a92fd38b4be313f3828536df9a7faecbde30f9c3079d9eee7a7a16cd"
+  },
+  "project-15/package.json": {
+    "bytes": 3,
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  },
+  "project-16/Cargo.toml": {
+    "bytes": 45,
+    "sha256": "80d39377237a08d06b666ee47aed0f7701fedd5dd1c7a48adf998e7e25f1e90a"
+  },
+  "project-16/target/fixture-data.bin": {
+    "bytes": 16384,
+    "sha256": "7a09f73ef0f67470cbf1f03a4bfebf6eddfbc886fc13c197ae4b4f48a4ac3388"
+  },
+  "project-17/node_modules/fixture-data.bin": {
+    "bytes": 17408,
+    "sha256": "f0b0955d862116e57eaef73512726156f9014485616d32024addd165cacf2094"
+  },
+  "project-17/package.json": {
+    "bytes": 3,
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  },
+  "project-18/Cargo.toml": {
+    "bytes": 45,
+    "sha256": "80d39377237a08d06b666ee47aed0f7701fedd5dd1c7a48adf998e7e25f1e90a"
+  },
+  "project-18/target/fixture-data.bin": {
+    "bytes": 18432,
+    "sha256": "5bbfdc40d3f505f10c73bcb552e78238f6f53e5228f59482bda672f98eeacadb"
+  },
+  "project-19/node_modules/fixture-data.bin": {
+    "bytes": 19456,
+    "sha256": "3e1827cf1672ace38065041ad2b2f2b5b4af34a1b5a1f0edb9dde62b86992082"
+  },
+  "project-19/package.json": {
+    "bytes": 3,
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  },
+  "project-20/Cargo.toml": {
+    "bytes": 45,
+    "sha256": "80d39377237a08d06b666ee47aed0f7701fedd5dd1c7a48adf998e7e25f1e90a"
+  },
+  "project-20/target/fixture-data.bin": {
+    "bytes": 20480,
+    "sha256": "24d6611da3baed139c16ae6bf874169dcea3e84012cbbf6f8ebbf9d6fc466c90"
+  },
+  "project-21/node_modules/fixture-data.bin": {
+    "bytes": 21504,
+    "sha256": "a8235bdfd2e0668664e480dfa1b587cb881b1ff2079bb7c47669eecd1fdb7a21"
+  },
+  "project-21/package.json": {
+    "bytes": 3,
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  },
+  "project-22/Cargo.toml": {
+    "bytes": 45,
+    "sha256": "80d39377237a08d06b666ee47aed0f7701fedd5dd1c7a48adf998e7e25f1e90a"
+  },
+  "project-22/target/fixture-data.bin": {
+    "bytes": 22528,
+    "sha256": "23b7f7df3b130774a2bd8f49fad3c89ec92b4ac5f47ff0906c5f20ed6102790e"
+  },
+  "project-23/node_modules/fixture-data.bin": {
+    "bytes": 23552,
+    "sha256": "6a92c72215cafc14dce224b8ece67777428042c317916e102fd32fe54e1698c5"
+  },
+  "project-23/package.json": {
+    "bytes": 3,
+    "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+  },
+  "project-24/Cargo.toml": {
+    "bytes": 45,
+    "sha256": "80d39377237a08d06b666ee47aed0f7701fedd5dd1c7a48adf998e7e25f1e90a"
+  },
+  "project-24/target/fixture-data.bin": {
+    "bytes": 24576,
+    "sha256": "0220cd75c148fac4135db29a3c55d4d9fc7ff2806af3ae1184064d9d21588834"
+  }
+}

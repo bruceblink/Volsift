@@ -1,0 +1,14 @@
+    Blocking waiting for file lock on package cache
+    Checking diskloom-core v0.1.0 (/home/sprite/diskloom-cleanup-review-mas-probe-20261203/crates/diskloom-core)
+    Checking diskloom-access-macos v0.1.0 (/home/sprite/diskloom-cleanup-review-mas-probe-20261203/crates/diskloom-access-macos)
+error[E0432]: unresolved import `diskloom_access`
+ --> crates/diskloom-access-macos/src/lib.rs:2:5
+  |
+2 | use diskloom_access::{AccessError, Broker, CatalogStore, FileStore, GrantRef, Job, JobEvent, JobFinished, ScanLimits};
+  |     ^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `diskloom_access`
+  |
+  = help: if you wanted to use a crate named `diskloom_access`, use `cargo add diskloom_access` to add it to your `Cargo.toml`
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `diskloom-access-macos` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

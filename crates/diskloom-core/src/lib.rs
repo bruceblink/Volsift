@@ -3,6 +3,8 @@
 //! 本 crate 不访问文件系统，也不依赖 GUI。它定义扫描请求、扫描事件和可解释结果，
 //! 供 CLI、扫描器和桌面界面共享。
 
+pub mod cleanup;
+
 use std::path::PathBuf;
 
 use serde::Serialize;

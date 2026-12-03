@@ -1,0 +1,209 @@
+{
+  "source_commit": "6198f6efdb941d0781648f0e20d9929ff1af2af1",
+  "source_tree": "6391aa406e7ed0f36f6d9cca4c1e112b44d5e511",
+  "remote_source_commit": "b4f22c4ea66df94d331c1ec54b7c07e69e6e974e",
+  "binary_sha256": "306a0f355c23832857ccca2b4ff3a07e132e59a4412616d620244f9f409da972",
+  "host": "Linux x86_64 / Xvfb / software Vulkan / LXQt native directory chooser / GPUI Kit 0.11.0",
+  "build": "ui-acceptance build; real directory session launched without synthetic scenario; separate partial scenario explicitly marked in the UI",
+  "real_scan": {
+    "status": "passed",
+    "findings": 24,
+    "entries": 96,
+    "warnings": 0,
+    "fixture_files": 48,
+    "expected_fixture_logical_bytes": 307200,
+    "fixture_directory": "fixture/清理预览 独立测试",
+    "directory_selection": "Explicitly selected through the system Open Folder dialog; scan then explicitly started in Diskloom."
+  },
+  "selection_and_pagination": {
+    "status": "passed",
+    "source_pages": 2,
+    "page_limit": 20,
+    "steps": [
+      "Selected project-04/target on page 1 (4096 bytes).",
+      "Changed to page 2; previous selection remained.",
+      "Selected project-18/target on page 2 (18432 bytes).",
+      "Changed to selected-only view; both original paths remained selected, one page, 22528 bytes total."
+    ]
+  },
+  "review": {
+    "status": "passed",
+    "steps": [
+      "Entered independent step 2. Frozen root, two original entries, 22528 bytes, and SystemTrash planning target matched the selection.",
+      "Returned to modify the list. The list showed awaiting review and no confirmed state.",
+      "Entered step 2 again and explicitly confirmed; returned to the list with reviewed-only status and revoke action.",
+      "Changed planning target from SystemTrash to Quarantine. Confirmation immediately disappeared while both selected entries remained.",
+      "Opened step 2 again. Frozen target displayed Quarantine and total remained 22528 bytes.",
+      "Confirmed Quarantine plan, then removed project-04/target. Status returned to awaiting review and remaining selected path was project-18/target, 18432 bytes.",
+      "Reviewed the one-item plan, then revoked review. Awaiting-review status returned.",
+      "In the 980x640 view, opened the frozen one-item plan, scrolled to its full details, copied the exact path, and confirmed from the fixed action bar."
+    ]
+  },
+  "compact_view": {
+    "status": "passed",
+    "dimensions": "980x640",
+    "observed": [
+      "Review title, return/confirm actions, and pagination remained visible while content scrolled.",
+      "Full real path, category, rule, logical bytes, completeness, and report-only label were readable.",
+      "Confirmed list state was visible with target and revoke action.",
+      "Separate partial synthetic session displayed the long unbroken path across wrapped lines without ellipsis."
+    ]
+  },
+  "rescan_invalidation": {
+    "status": "passed",
+    "observed": "After an explicitly requested second real scan completed with 24 findings, 96 entries and 0 warnings, the previous selection and reviewed state were cleared. Selected-only view correctly showed zero items and the review button was disabled."
+  },
+  "partial_report": {
+    "status": "passed",
+    "kind": "synthetic ui-acceptance partial scenario, not a live failure injection",
+    "observed": [
+      "UI displayed the explicit synthetic-fixture banner.",
+      "Two selected items, 402653184 logical bytes, one partial item, and a partial report were displayed.",
+      "The list showed both report-incomplete and item-incomplete blocker messages.",
+      "Review action remained disabled; clicking it did not enter step 2.",
+      "At 980x640, selected-only view and scrolling retained the disabled action and displayed the long path in full."
+    ]
+  },
+  "exclusions": [
+    "Actual cleanup execution, filesystem identity checks, write grants, Trash availability, or quarantine creation were not exercised; this feature is read-only planning.",
+    "Native macOS and Windows, sandbox grant lifecycle, full keyboard/focus/accessibility coverage, and prototype pixel parity were not validated here.",
+    "Candidate pagination was exercised across two pages. Frozen-review pagination displayed one page for one or two selected entries; more than 20 frozen entries were not exercised in native UI.",
+    "Changing root and cancellation while a scan worker was active were not repeated in this native pass; these state boundaries are covered separately by engineering tests."
+  ],
+  "operational_notes": [
+    "The X11 window title was empty, so the test window was identified by the task-owned process ID.",
+    "Direct simulated Unicode typing in the system chooser did not produce the intended path. The test replaced it with a clipboard paste, verified the complete selected root in the app, and only then started scanning. This was an automation input correction.",
+    "No code, binaries, original fixture files, unrelated services, or other projects were modified during native interaction."
+  ],
+  "screenshots": [
+    {
+      "file": "cleanup-selected-only.jpg",
+      "dimensions": "1440x900",
+      "original_png_sha256": "2ed6a905e7d23b1ebe17cee589df9cf1ffdf5b251f4a4cb9f7aab1d5d8025650",
+      "sha256": "c2caec6f018d863c6998c6e50a9c36f17f5eae14f3b207dfdbceda1c6ba7c00b",
+      "purpose": "Real selected-only list retains two original findings chosen on different candidate pages, total 22528 bytes."
+    },
+    {
+      "file": "cleanup-page2.jpg",
+      "dimensions": "1440x900",
+      "original_png_sha256": "5d1e56f1642beb43fee3f4f0c463fd5f6f14ecfacd1ec70bd5cc18ed94d48536",
+      "sha256": "c2435cb92513ebfe8cc2c3b3ca61337560eca17202775fde49f98d94874ea7ed",
+      "purpose": "Real second candidate page; earlier selection retained; first shown item project-18/target."
+    },
+    {
+      "file": "cleanup-review-trash.jpg",
+      "dimensions": "1440x900",
+      "original_png_sha256": "708a33bf76fbdd77d944b4c318cfff759509cd3016c286e766cd5dd667f71eb6",
+      "sha256": "3ab3ff4d94ba059e87c57adeb1abddb3dd9e063174f7a16a3d6e3e9553d53fe8",
+      "purpose": "Independent step 2 freezes both selected entries, full report root, total and SystemTrash planning target."
+    },
+    {
+      "file": "cleanup-review-returned.jpg",
+      "dimensions": "1440x900",
+      "original_png_sha256": "82becd2caaddc355c2b1285dcf82a041d851904dc14e52ead75f22af80fd8709",
+      "sha256": "2bb8eb87cc2d14407cbe6b28e4c631d36ab951c906a8d7c510534a811d764820",
+      "purpose": "Returning to modify leaves awaiting-review status, not a confirmed plan."
+    },
+    {
+      "file": "cleanup-confirmed-trash.jpg",
+      "dimensions": "1440x900",
+      "original_png_sha256": "4501669abab04813de2d6897ba7cb615f0ff769fc644e5dbfd43d87cf4d092e8",
+      "sha256": "2b0406d2cbdc3cb24c7a1de3289d455b974cc0a76d769da7b11170e800f48ed2",
+      "purpose": "Explicit confirmation returns to list with reviewed-only status and revoke action."
+    },
+    {
+      "file": "cleanup-destination-invalidated.jpg",
+      "dimensions": "1440x900",
+      "original_png_sha256": "07295984b1a9e0e17de72f852c9f1137b46bfbf017cdc63d7520152e18072b57",
+      "sha256": "509c1d217edb121987715e6f04a600e352380f06e5bde0ee95fb806e55fa49a5",
+      "purpose": "Changing to Quarantine clears the previous confirmation and preserves two selections."
+    },
+    {
+      "file": "cleanup-review-quarantine.jpg",
+      "dimensions": "1440x900",
+      "original_png_sha256": "37d9c75887f49674b70c1c909b4ec6c0172be744a29d33d840d84dcde366f8db",
+      "sha256": "ed025d7575a5ed3c7b3a3e70d2684a80ec09e71e332ec5ba4ce567078eb63299",
+      "purpose": "Step 2 freezes the Quarantine planning target and the unchanged two-entry total."
+    },
+    {
+      "file": "cleanup-selection-invalidated.jpg",
+      "dimensions": "1440x900",
+      "original_png_sha256": "e52fa41b84862912d9c01c849393534db078d35725bf435e173fbd44cf2f9c3c",
+      "sha256": "1707ce83103d36ea9d1be95700c518a8f9752b4d67a2dc0925b45bc7c7cbf1b8",
+      "purpose": "Removing one entry after confirmation invalidates review; remaining project-18/target totals 18432 bytes."
+    },
+    {
+      "file": "cleanup-review-revoked.jpg",
+      "dimensions": "1440x900",
+      "original_png_sha256": "97d54d284229d067bc6e515e8e947513f59720d1bb4267bddb76f3b17154b1ad",
+      "sha256": "e0828aae17ce0a0a51864e43b91395fc604b839040bb61a858690f05b2908e8c",
+      "purpose": "Explicit revoke returns the one-entry plan to awaiting-review state."
+    },
+    {
+      "file": "cleanup-review-compact-scrolled.jpg",
+      "dimensions": "980x640",
+      "original_png_sha256": "168a3ce09e472685677501d98607e43ae89e645aeb95c9b5f8364aab01e2c50c",
+      "sha256": "0734346b6228b15a50c76701c2bad16a9e974defb8a62557a73a72ec323bf6de",
+      "purpose": "980x640 review view keeps actions fixed and displays full selected entry; copied path matches exactly."
+    },
+    {
+      "file": "cleanup-rescan-invalidated.jpg",
+      "dimensions": "1440x900",
+      "original_png_sha256": "287520f60d2560fc5d3410c07a7f7523f61a6620b5c7dd1fd8405a36214f68fa",
+      "sha256": "c8b41335e6ae7ba7bea932fc0ebc7363be31d8b6743d85ef183bf589ffb1e312",
+      "purpose": "A second real scan clears the previous selection and review; selected-only view contains zero items."
+    },
+    {
+      "file": "cleanup-partial-blocked.jpg",
+      "dimensions": "1440x900",
+      "original_png_sha256": "a765a16206235bc118b2f38b3d4ce10216eaaca0f0f5e743bc52e02006da3c7a",
+      "sha256": "e6b5e8cfb22b709ac227deefc8be8200c7966c7263e3bd448a2a725ac3211745",
+      "purpose": "Explicitly synthetic partial report displays both blockers and disables review."
+    },
+    {
+      "file": "cleanup-partial-compact-scrolled.jpg",
+      "dimensions": "980x640",
+      "original_png_sha256": "5ef075dfe4e988d136f1a8442b7a7038447444296e7a941e6fd5b737050f2456",
+      "sha256": "8da28b04ae3a8048640a05fdd324ac47a2f5d4fbdc412ec3c2e8d9a11c5a6f56",
+      "purpose": "980x640 synthetic partial view keeps disabled review control visible and wraps a long path fully."
+    }
+  ],
+  "clipboard": {
+    "expected": "/home/sprite/diskloom-cleanup-review-qa-20261203/fixture/清理预览 独立测试/project-18/target",
+    "actual": "/home/sprite/diskloom-cleanup-review-qa-20261203/fixture/清理预览 独立测试/project-18/target",
+    "matches": true
+  },
+  "fixture_integrity": {
+    "files_before": 48,
+    "files_after": 48,
+    "unchanged": true,
+    "missing": [],
+    "added": [],
+    "changed": []
+  },
+  "environment_cleanup": {
+    "services_stopped": [
+      "diskloom-cleanup-review-native-20261203",
+      "diskloom-cleanup-review-partial-20261203"
+    ],
+    "scope": "Only the two task-owned native services were stopped. Xvfb and other projects were left unchanged.",
+    "scripts": [
+      {
+        "session": "diskloom-cleanup-review-qa-20261203",
+        "executed_name": "native-session.py",
+        "preserved_original": "native-session.validation.py",
+        "executed_script_sha256": "0c8ac96f7f4de5c6dda98a2dab69e06e52b2b3c8dd4ccaff44700f473fab0787",
+        "retirement_guard_installed": true
+      },
+      {
+        "session": "partial-session",
+        "executed_name": "native-session.py",
+        "preserved_original": "native-session.validation.py",
+        "executed_script_sha256": "104860c30da91e2d00beacea4f05072b2a84970685d9f3225514eb3067bdb4f5",
+        "retirement_guard_installed": true
+      }
+    ],
+    "archive_note": "Repository native-session.py preserves the script content actually executed. After stopping each service, the workspace entrypoint was replaced by a completion-marker guard; the original executed content is preserved unchanged as native-session.validation.py."
+  },
+  "recorded_at_utc": "2026-12-03T11:37:16.447841+00:00"
+}

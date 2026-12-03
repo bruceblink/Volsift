@@ -1,0 +1,35 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Checking diskloom-desktop v0.1.0 (/home/sprite/diskloom-cleanup-review-mas-probe-20261203/apps/diskloom-desktop)
+error[E0432]: unresolved imports `diskloom_access_macos::begin_pick_directory`, `diskloom_access_macos::open_bookmark_broker`, `diskloom_access_macos::run_job`
+  --> apps/diskloom-desktop/src/mas_access.rs:13:29
+   |
+13 | use diskloom_access_macos::{begin_pick_directory, open_bookmark_broker, run_job};
+   |                             ^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^  ^^^^^^^ no `run_job` in the root
+   |                             |                     |
+   |                             |                     no `open_bookmark_broker` in the root
+   |                             no `begin_pick_directory` in the root
+
+error: method call on a diverging inference variable
+   --> apps/diskloom-desktop/src/mas_access.rs:287:43
+    |
+287 |                     let grant = selection.persist(&broker, replacement)?;
+    |                                           ^^^^^^^
+    |
+    = help: consider providing a type annotation
+    = warning: this was previously accepted by the compiler but is being phased out; it will become a hard error in a future release!
+    = note: for more information, see issue #156047 <https://github.com/rust-lang/rust/issues/156047>
+    = note: `-D method-call-on-diverging-infer-var` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(method_call_on_diverging_infer_var)]`
+
+error[E0599]: no method named `persist` found for type `!` in the current scope
+   --> apps/diskloom-desktop/src/mas_access.rs:287:43
+    |
+287 |                     let grant = selection.persist(&broker, replacement)?;
+    |                                           ^^^^^^^ method not found in `!`
+
+Some errors have detailed explanations: E0432, E0599.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `diskloom-desktop` (lib) due to 4 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `diskloom-desktop` (lib test) due to 4 previous errors

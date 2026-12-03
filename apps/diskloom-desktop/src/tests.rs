@@ -190,11 +190,31 @@ fn cleanup_selection_rejects_stale_indices_and_totals_mark_partial_measurements(
     app.update_cleanup_selection(0);
     app.update_cleanup_selection(1);
     app.update_cleanup_selection(99);
-    assert_eq!(app.cleanup_totals(), (2, u64::MAX, 1));
+    let assessment = app.cleanup_assessment();
+    assert_eq!(assessment.selected_count, 2);
+    assert_eq!(assessment.logical_bytes, u128::from(u64::MAX) + 1);
+    assert_eq!(assessment.partial_count, 1);
+    assert!(!assessment.can_confirm());
     app.update_cleanup_selection(0);
-    assert_eq!(app.cleanup_totals(), (1, 1, 1));
+    let assessment = app.cleanup_assessment();
+    assert_eq!(
+        (
+            assessment.selected_count,
+            assessment.logical_bytes,
+            assessment.partial_count
+        ),
+        (1, 1, 1)
+    );
     app.update_cleanup_selection(1);
-    assert_eq!(app.cleanup_totals(), (0, 0, 0));
+    let assessment = app.cleanup_assessment();
+    assert_eq!(
+        (
+            assessment.selected_count,
+            assessment.logical_bytes,
+            assessment.partial_count
+        ),
+        (0, 0, 0)
+    );
 }
 
 #[test]

@@ -7,6 +7,8 @@ compile_error!("mas-sandbox cannot be combined with synthetic UI acceptance fixt
 
 #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]
 mod acceptance;
+mod cleanup_page;
+mod cleanup_review;
 mod finding_list;
 mod findings_browser;
 #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
@@ -24,6 +26,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use cleanup_review::CleanupReview;
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
 use diskloom_core::ScanRequest;
 use diskloom_core::{
@@ -166,6 +169,7 @@ pub struct DiskloomApp {
     findings_search: Option<Entity<InputState>>,
     findings_search_subscription: Option<Subscription>,
     cleanup_selected: Vec<usize>,
+    cleanup_review: CleanupReview,
     volumes: Vec<VolumeInfo>,
     selected_volume: Option<usize>,
     volume_loading: bool,
@@ -207,6 +211,7 @@ impl DiskloomApp {
             findings_search: None,
             findings_search_subscription: None,
             cleanup_selected: Vec::new(),
+            cleanup_review: CleanupReview::default(),
             volumes: Vec::new(),
             selected_volume: None,
             volume_loading: false,
@@ -266,6 +271,8 @@ impl DiskloomApp {
     }
 
     fn reset_report(&mut self) {
+        self.invalidate_cleanup_review();
+        self.cleanup_review.page = 0;
         self.entries = 0;
         self.warnings = 0;
         self.findings.clear();
@@ -348,19 +355,6 @@ impl DiskloomApp {
                 }
             }
         }
-    }
-
-    fn cleanup_totals(&self) -> (usize, u64, usize) {
-        self.cleanup_selected
-            .iter()
-            .filter_map(|index| self.findings.get(*index))
-            .fold((0, 0_u64, 0), |(count, bytes, partial), finding| {
-                (
-                    count + 1,
-                    bytes.saturating_add(finding.bytes),
-                    partial + usize::from(!finding.completeness.is_complete()),
-                )
-            })
     }
 
     /// Initial read runs only once; manual refresh is separate from scanning.
@@ -513,6 +507,7 @@ impl DiskloomApp {
     }
 
     fn fail_scan(&mut self, message: String) {
+        self.invalidate_cleanup_review();
         // A worker error supersedes any earlier terminal event. Keep received
         // findings for inspection, but do not present a successful report.
         self.scan_failed = true;
@@ -575,6 +570,7 @@ impl DiskloomApp {
         if !self.can_choose_directory() {
             return;
         }
+        self.invalidate_cleanup_review();
         self.choosing_directory = true;
         cx.notify();
         let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -673,6 +669,7 @@ impl DiskloomApp {
         if index >= self.findings.len() {
             return;
         }
+        self.invalidate_cleanup_review();
         if let Some(position) = self.cleanup_selected.iter().position(|item| *item == index) {
             self.cleanup_selected.remove(position);
         } else {
@@ -825,6 +822,7 @@ impl DiskloomApp {
         if self.scan_terminal.is_some() || self.scan_failed {
             return;
         }
+        self.invalidate_cleanup_review();
         match event {
             ScanEvent::Started { root } => {
                 self.selected_volume = volume_for_path(&self.volumes, &root);
