@@ -258,3 +258,85 @@ fn dropping_the_window_requests_worker_cancellation() {
     .unwrap();
     assert!(cancelled);
 }
+
+#[test]
+fn refreshing_capacity_preserves_the_report_and_clears_removed_mount_selection() {
+    let mut app = DiskloomApp::new();
+    let mount = PathBuf::from("/fixture");
+    let root = mount.join("project");
+    let disk = VolumeInfo {
+        name: "fixture".to_owned(),
+        filesystem: "test".to_owned(),
+        mount_point: mount,
+        total_space: 100,
+        available_space: 50,
+    };
+    app.apply_volume_snapshot(vec![disk.clone()], SystemTime::UNIX_EPOCH);
+    app.select_root(root.clone());
+    app.prepare_scan().unwrap();
+    app.apply_event(ScanEvent::Finding(finding(10, ScanCompleteness::Complete)));
+    app.apply_event(ScanEvent::Completed {
+        entries: 3,
+        findings: 1,
+        completeness: ScanCompleteness::Complete,
+    });
+    app.finish_scan(Ok(()));
+    app.update_cleanup_selection(0);
+    let timing = app.scan_timing_labels();
+    let sampled_at = SystemTime::UNIX_EPOCH + Duration::from_secs(60);
+    let mut new_disk = disk.clone();
+    new_disk.available_space = 40;
+    app.apply_volume_snapshot(vec![new_disk], sampled_at);
+    assert_eq!(app.selected_volume, Some(0));
+    assert_eq!(app.volumes[0].available_space, 40);
+    assert_eq!(app.volume_snapshot_at, Some(sampled_at));
+    assert_eq!(app.root_path, Some(root.clone()));
+    assert_eq!(app.findings.len(), 1);
+    assert_eq!(app.cleanup_selected, vec![0]);
+    assert_eq!(app.scan_timing_labels(), timing);
+    app.apply_volume_snapshot(Vec::new(), sampled_at);
+    assert_eq!(app.selected_volume, None);
+    assert_eq!(app.root_path, Some(root));
+    assert_eq!(app.findings.len(), 1);
+    assert!(app.volume_snapshot_label().contains("未取得可用卷容量"));
+}
+
+#[test]
+fn task_timing_stops_only_on_worker_exit_and_resets_with_the_report() {
+    let mut app = DiskloomApp::new();
+    assert!(app.scan_timing.is_none());
+    app.select_root(PathBuf::from("/fixture/project"));
+    app.prepare_scan().unwrap();
+    assert!(app.scan_timing.as_ref().unwrap().is_running());
+    app.apply_event(ScanEvent::Completed {
+        entries: 4,
+        findings: 0,
+        completeness: ScanCompleteness::Complete,
+    });
+    assert!(app.scan_timing.as_ref().unwrap().is_running());
+    app.finish_scan(Ok(()));
+    assert!(!app.scan_timing.as_ref().unwrap().is_running());
+    assert_eq!(app.scan_timing_labels().len(), 3);
+    app.prepare_scan().unwrap();
+    assert!(app.scan_timing.as_ref().unwrap().is_running());
+    app.finish_scan(Err("fixture failure".to_owned()));
+    assert!(!app.scan_timing.as_ref().unwrap().is_running());
+    app.select_root(PathBuf::from("/fixture/next"));
+    assert!(app.scan_timing.is_none());
+}
+
+#[test]
+fn cancel_does_not_finish_the_clock_until_the_worker_has_exited() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/project"));
+    app.prepare_scan().unwrap();
+    assert!(app.request_cancel());
+    app.apply_event(ScanEvent::Cancelled {
+        entries: 1,
+        findings: 0,
+        completeness: partial(IncompleteReason::Cancelled),
+    });
+    assert!(app.scan_timing.as_ref().unwrap().is_running());
+    app.finish_scan(Ok(()));
+    assert!(!app.scan_timing.as_ref().unwrap().is_running());
+}

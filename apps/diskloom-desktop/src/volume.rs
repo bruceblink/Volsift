@@ -47,6 +47,28 @@ pub fn volume_for_path(volumes: &[VolumeInfo], path: &Path) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
+/// Preserve the displayed mount across a snapshot refresh without relying on
+/// the previous list index. If the selected mount disappeared, leave it
+/// unselected rather than silently display another volume as the same one.
+/// This match is only a presentation identity, never a filesystem authority.
+pub(super) fn refreshed_volume_selection(
+    previous: Option<&VolumeInfo>,
+    volumes: &[VolumeInfo],
+    scan_root: Option<&Path>,
+) -> Option<usize> {
+    if let Some(previous) = previous {
+        return volumes.iter().position(|volume| {
+            volume.mount_point == previous.mount_point
+                && volume.name == previous.name
+                && volume.filesystem == previous.filesystem
+        });
+    }
+    match scan_root {
+        Some(root) => volume_for_path(volumes, root),
+        None => (!volumes.is_empty()).then_some(0),
+    }
+}
+
 /// 返回已用容量占比；未知总容量不生成虚构百分比。
 pub fn used_fraction(volume: &VolumeInfo) -> Option<f32> {
     if volume.total_space == 0 {
@@ -110,6 +132,41 @@ mod tests {
             volume_for_path(&volumes, Path::new("relative/project")),
             None
         );
+    }
+
+    #[test]
+    fn refresh_preserves_mount_identity_across_reordering_and_capacity_changes() {
+        let prior = volume("/data", 100, 50);
+        let refreshed = vec![volume("/", 100, 20), volume("/data", 200, 80)];
+        assert_eq!(
+            refreshed_volume_selection(Some(&prior), &refreshed, Some(Path::new("/other"))),
+            Some(1)
+        );
+        let mut replacement = refreshed[1].clone();
+        replacement.name = "different-volume".to_owned();
+        assert_eq!(
+            refreshed_volume_selection(Some(&prior), &[replacement], None),
+            None
+        );
+        assert_eq!(
+            refreshed_volume_selection(Some(&prior), &[volume("/", 10, 2)], None),
+            None
+        );
+    }
+
+    #[test]
+    fn refresh_with_no_previous_selection_does_not_invent_a_root_match() {
+        let volumes = vec![volume("/data", 100, 50), volume("/data/nested", 100, 60)];
+        assert_eq!(
+            refreshed_volume_selection(None, &volumes, Some(Path::new("/data/nested/project"))),
+            Some(1)
+        );
+        assert_eq!(
+            refreshed_volume_selection(None, &volumes, Some(Path::new("/unmatched"))),
+            None
+        );
+        assert_eq!(refreshed_volume_selection(None, &volumes, None), Some(0));
+        assert_eq!(refreshed_volume_selection(None, &[], None), None);
     }
 
     #[test]

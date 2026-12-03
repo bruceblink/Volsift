@@ -1,0 +1,4 @@
+fixture/project/package.json: OK
+fixture/project/Cargo.toml: OK
+fixture/project/node_modules/dependency.bin: OK
+fixture/project/target/artifact.bin: OK

@@ -1305,6 +1305,7 @@ dependencies = [
  "diskloom-core",
  "diskloom-scanner",
  "gpui-kit",
+ "jiff",
  "sysinfo",
 ]
 

@@ -60,7 +60,7 @@ impl DiskloomApp {
                         .w_full()
                         .min_w(px(0.0))
                         .gap(px(12.0))
-                        .child(self.disk_summary())
+                        .child(self.disk_summary(cx))
                         .child(self.volume_details()),
                 ),
         );
@@ -80,6 +80,11 @@ impl DiskloomApp {
                         .rounded(px(12.0))
                         .bg(surface())
                         .child(candidate_legend(&overview))
+                        .children(
+                            self.scan_timing_labels().into_iter().map(|line| {
+                                div().text_color(muted()).whitespace_normal().child(line)
+                            }),
+                        )
                         .child(
                             div()
                                 .text_color(muted())
@@ -130,6 +135,11 @@ impl DiskloomApp {
                         self.findings.len(),
                         self.warnings
                     )),
+            )
+            .children(
+                self.scan_timing_labels()
+                    .into_iter()
+                    .map(|line| div().text_color(muted()).whitespace_normal().child(line)),
             )
             .child(div().text_color(muted()).whitespace_normal().child(
                 "扫描会遍历目录、读取元数据并应用规则。总目录项数未知，因此不显示完成百分比。",
@@ -598,7 +608,7 @@ impl DiskloomApp {
             .into_any_element()
     }
 
-    fn disk_summary(&self) -> AnyElement {
+    fn disk_summary(&self, cx: &mut Context<Self>) -> AnyElement {
         let volume = self
             .selected_volume
             .and_then(|index| self.volumes.get(index));
@@ -627,7 +637,18 @@ impl DiskloomApp {
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(total_text),
             )
-            .child(div().whitespace_normal().child(self.volume_label()));
+            .child(div().whitespace_normal().child(self.volume_label()))
+            .child(
+                Button::new("refresh-volumes")
+                    .ghost()
+                    .disabled(!self.can_refresh_volumes())
+                    .label(if self.volume_loading {
+                        "正在刷新容量…"
+                    } else {
+                        "刷新卷容量"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_volumes(cx))),
+            );
         if let Some(volume) = volume {
             if let Some(fraction) = used_fraction(volume) {
                 summary = summary
@@ -650,7 +671,8 @@ impl DiskloomApp {
                             ),
                     )
                     .child(div().text_color(muted()).whitespace_normal().child(format!(
-                        "已用 {}% · 可用 {}",
+                        "已用 {}（{}%） · 可用 {}",
+                        format_bytes(volume.total_space.saturating_sub(volume.available_space)),
                         used_percent(volume).unwrap_or(0),
                         format_bytes(volume.available_space.min(volume.total_space))
                     )));
@@ -659,10 +681,17 @@ impl DiskloomApp {
                 div()
                     .text_color(muted())
                     .whitespace_normal()
-                    .child("容量为本次启动读取的卷快照。青色表示已用，绿色表示可用。"),
+                    .child("青色表示已用，绿色表示可用；卷容量不等于候选逻辑长度。"),
             );
         }
-        summary.into_any_element()
+        summary
+            .child(
+                div()
+                    .text_color(muted())
+                    .whitespace_normal()
+                    .child(self.volume_snapshot_label()),
+            )
+            .into_any_element()
     }
 
     fn volume_details(&self) -> AnyElement {
