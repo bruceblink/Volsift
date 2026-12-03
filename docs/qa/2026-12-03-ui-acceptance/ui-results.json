@@ -1,0 +1,94 @@
+{
+  "updated_at": "2026-12-02T22:31:41.598101+00:00",
+  "rendering": "native GPUI; Xvfb :100; software Vulkan lavapipe; Noto CJK",
+  "artifact": "diskloom-desktop-final-default",
+  "source_manifest": "final-source-sha256.txt",
+  "real_scan": {
+    "directory": "fixture-projects",
+    "files": 14,
+    "candidates": 7,
+    "entries": 28,
+    "warnings": 0,
+    "native_picker": "xdg-desktop-portal-lxqt",
+    "read_only_integrity": {
+      "files_before": 14,
+      "files_after": 14,
+      "identical": true
+    }
+  },
+  "fixed_size_detail": {
+    "size": [
+      980,
+      640
+    ],
+    "open_without_resize": true,
+    "close_icon_visible": true,
+    "close_icon_click": true,
+    "escape_close": "passed in same refresh implementation before asset registration",
+    "overlay_close": "passed in same refresh implementation before asset registration",
+    "screenshots": [
+      "19-assets-minimum-detail-open.png",
+      "20-assets-minimum-close-x.png"
+    ]
+  },
+  "cleanup_preview": {
+    "size": [
+      1440,
+      900
+    ],
+    "selected": 1,
+    "logical_bytes": 131072,
+    "partial": 0,
+    "executor_enabled": false,
+    "screenshot": "21-assets-wide-cleanup.png"
+  },
+  "directory_switch_clears_report": "passed before asset-only entry change",
+  "pending": [],
+  "fixtures": {
+    "artifact": "diskloom-desktop-acceptance",
+    "synthetic_data_marker_visible": true,
+    "partial": {
+      "scenario": "partial",
+      "size": [
+        980,
+        640
+      ],
+      "long_path_list_wrapping": "passed",
+      "long_path_sheet_wrapping": "passed",
+      "clipboard": {
+        "exact_match": true,
+        "characters": 143,
+        "contains_line_break": false
+      },
+      "partial_state_visible": true,
+      "cleanup_selected": 2,
+      "cleanup_logical_bytes": 402653184,
+      "cleanup_partial_count": 1,
+      "executor_enabled": false,
+      "screenshots": [
+        "22-fixture-partial-long-path.png",
+        "23-fixture-partial-detail.png",
+        "24-fixture-partial-cleanup.png"
+      ]
+    },
+    "warnings": {
+      "scenario": "warnings",
+      "size": [
+        980,
+        640
+      ],
+      "count_before_clear": 30,
+      "count_after_clear": 30,
+      "clear_requires_confirmation": true,
+      "operation_history_empty_after_clear": true,
+      "warning_details_preserved": 24,
+      "last_visible_warning_at_scroll_end": 6,
+      "header_and_clear_control_fixed_during_scroll": true,
+      "screenshots": [
+        "25-fixture-warnings-before-clear.png",
+        "26-fixture-warnings-after-clear.png",
+        "27-fixture-warnings-scrolled.png"
+      ]
+    }
+  }
+}

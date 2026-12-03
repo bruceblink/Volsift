@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# 仅用于原生窗口验收；正常构建不加载任何合成报告。
+ui-acceptance = []
+
 [dependencies]
 async-channel.workspace = true
 gpui-kit.workspace = true

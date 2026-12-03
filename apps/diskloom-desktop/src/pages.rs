@@ -3,272 +3,401 @@
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
-    Disableable as _, Selectable as _,
+    Disableable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
-use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px, relative};
 
+use super::finding_list::{copy_path_button, finding_card, selectable_text};
+use super::volume::{used_fraction, used_percent};
 use super::{
-    DiskloomApp, border, brand_cyan, brand_lime, canvas, category_label, confidence_label,
-    format_bytes, muted, success, surface, surface_raised, warning,
+    DiskloomApp, border, brand_cyan, brand_lime, canvas, completeness_label, format_bytes, muted,
+    success, surface, surface_raised, warning,
 };
 
+const SIZE_LIMITATION: &str = "逻辑长度只表示已统计文件的长度，不等于实际磁盘占用或可释放空间。硬链接、稀疏文件和共享数据块会影响实际占用。";
+
 impl DiskloomApp {
-    pub(super) fn page_content(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn page_content(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         match self.active_page.as_str() {
             "scan" => self.scan_page(cx),
-            "findings" => self.findings_page(cx),
+            "findings" => self.findings_page(compact, cx),
             "cleanup" => self.cleanup_page(cx),
             "activity" => self.activity_page(cx),
             "settings" => self.settings_page(cx),
-            _ => self.overview_page(cx),
+            _ => self.overview_page(compact, cx),
         }
     }
 
-    fn overview_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn overview_page(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        let cards = if compact {
+            v_flex()
+        } else {
+            h_flex().items_stretch()
+        }
+        .w_full()
+        .min_w(px(0.0))
+        .gap(px(16.0))
+        .child(
+            div()
+                .min_w(px(0.0))
+                .when(!compact, |this| this.flex_1())
+                .child(self.disk_summary()),
+        )
+        .child(
+            div()
+                .min_w(px(0.0))
+                .when(!compact, |this| this.flex_1())
+                .child(self.volume_details()),
+        );
         self.panel(
             "磁盘概览",
-            "了解磁盘空间使用情况，发现可解释的开发产物和缓存。",
+            "选择目录后分析开发产物与缓存。只读取元数据，不修改、移动或删除文件。",
             v_flex()
-                .gap(px(16.0))
-                .child(
-                    h_flex()
-                        .gap(px(16.0))
-                        .child(div().flex_1().child(self.disk_summary()))
-                        .child(div().flex_1().child(self.volume_details(cx))),
-                )
-                .child(
-                    Button::new("start-scan")
-                        .primary()
-                        .disabled(self.scanning)
-                        .label(if self.scanning {
-                            "正在扫描…"
-                        } else {
-                            "▶  开始只读扫描"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx))),
-                )
-                .child(self.scan_action_hint(cx))
-                .child(self.finding_list()),
+                .w_full()
+                .min_w(px(0.0))
+                .gap(px(20.0))
+                .child(cards)
+                .child(self.finding_list(cx)),
+            Some(self.scan_controls(cx)),
         )
     }
 
     fn scan_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = v_flex()
+            .gap(px(16.0))
+            .child(
+                v_flex()
+                    .gap(px(8.0))
+                    .p(px(18.0))
+                    .rounded(px(12.0))
+                    .bg(surface())
+                    .child(div().text_color(muted()).child("当前扫描范围"))
+                    .child(selectable_text("scan-root".to_owned(), self.root_label())),
+            )
+            .child(
+                div()
+                    .p(px(18.0))
+                    .rounded(px(12.0))
+                    .bg(surface_raised())
+                    .whitespace_normal()
+                    .child(format!(
+                        "已检查 {} 项 · 发现 {} 个候选目录 · 警告 {} 条",
+                        self.entries,
+                        self.findings.len(),
+                        self.warnings
+                    )),
+            )
+            .child(div().text_color(muted()).whitespace_normal().child(
+                "扫描会遍历目录、读取元数据并应用规则。总目录项数未知，因此不显示完成百分比。",
+            ));
+        if let Some(completeness) = &self.scan_completeness {
+            body = body.child(
+                div()
+                    .whitespace_normal()
+                    .text_color(if completeness.is_complete() {
+                        success()
+                    } else {
+                        warning()
+                    })
+                    .child(completeness_label(completeness)),
+            );
+        }
+        if self.warnings > 0 {
+            body = body.child(
+                Button::new("view-scan-warnings")
+                    .ghost()
+                    .label("查看扫描警告")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_page = "activity".to_owned();
+                        cx.notify();
+                    })),
+            );
+        }
+        if !self.scanning && !self.findings.is_empty() {
+            body = body.child(
+                Button::new("view-scan-results")
+                    .ghost()
+                    .label("查看发现项")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_page = "findings".to_owned();
+                        cx.notify();
+                    })),
+            );
+        }
         self.panel(
             "扫描",
-            "扫描器读取元数据，并按规则识别开发产物和工具缓存。",
-            v_flex()
-                .gap(px(12.0))
-                .children(["目录", "规则", "结果"].into_iter().map(|stage| {
-                    div()
-                        .p(px(14.0))
-                        .rounded(px(10.0))
-                        .bg(surface_raised())
-                        .child(stage)
-                }))
-                .child(format!("扫描范围  {}", self.root_path))
-                .child(div().text_color(muted()).child(self.status.clone()))
-                .child(format!(
-                    "已检查 {} 项 · 发现 {} 项 · 警告 {} 条",
-                    self.entries,
-                    self.findings.len(),
-                    self.warnings
-                ))
-                .child(
-                    h_flex()
-                        .gap(px(10.0))
-                        .child(
-                            Button::new("scan-now")
-                                .primary()
-                                .disabled(self.scanning)
-                                .label(if self.scanning {
-                                    "正在扫描…"
-                                } else {
-                                    "开始只读扫描"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx))),
-                        )
-                        .child(self.cancel_button(cx)),
-                ),
+            "扫描可随时请求取消。取消后保留已经收到的结果和完整性说明。",
+            body,
+            Some(self.scan_controls(cx)),
         )
     }
 
-    fn findings_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn findings_page(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        let content = if compact {
+            self.finding_browser(cx)
+        } else {
+            h_flex()
+                .w_full()
+                .min_w(px(0.0))
+                .items_start()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(self.finding_browser(cx)),
+                )
+                .child(div().flex_1().min_w(px(0.0)).child(self.finding_detail()))
+                .into_any_element()
+        };
         self.panel(
             "发现项",
-            "每条结果都包含规则依据、估算空间和可信度。",
-            h_flex()
-                .gap(px(16.0))
-                .child(div().flex_1().child(self.finding_browser(cx)))
-                .child(div().flex_1().child(self.finding_detail())),
+            "查看完整路径、规则依据与统计完整性。使用详情按钮打开抽屉，按 Escape 关闭。",
+            content,
+            None,
         )
     }
 
     fn cleanup_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let selected_bytes = self
-            .cleanup_selected
-            .iter()
-            .filter_map(|index| self.findings.get(*index))
-            .map(|finding| finding.bytes)
-            .sum::<u64>();
-        let rows = self
-            .findings
-            .iter()
-            .enumerate()
-            .map(|(index, finding)| {
-                let selected = self.cleanup_selected.contains(&index);
-                Button::new(format!("cleanup-item-{index}"))
-                    .ghost()
-                    .selected(selected)
-                    .label(format!(
-                        "{} {} · {} · {}",
-                        if selected { "✓" } else { "□" },
-                        category_label(finding.category),
-                        finding.path.display(),
-                        format_bytes(finding.bytes)
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_cleanup_item(index, cx);
-                    }))
-            })
-            .collect::<Vec<_>>();
-        let selection = if self.cleanup_selected.is_empty() {
-            "未选择发现项".to_owned()
+        let (selected_count, selected_bytes, partial_count) = self.cleanup_totals();
+        let summary = if selected_count == 0 {
+            "尚未选择发现项".to_owned()
         } else {
             format!(
-                "已选择 {} 项 · 估算 {}",
-                self.cleanup_selected.len(),
+                "已选择 {selected_count} 项 · 逻辑长度之和 {} · 其中 {partial_count} 项为部分统计",
                 format_bytes(selected_bytes)
             )
         };
-        let item_list = v_flex()
-            .gap(px(8.0))
-            .max_h(px(360.0))
-            .overflow_y_scrollbar();
-        self.panel(
-            "清理预览",
-            "清理执行需要清单预览、二次确认、回收站或隔离区，以及完成后的重新扫描。",
+        let mut body =
+            v_flex().gap(px(16.0)).child(
+                v_flex()
+                    .gap(px(8.0))
+                    .p(px(18.0))
+                    .rounded(px(12.0))
+                    .bg(surface())
+                    .border_1()
+                    .border_color(border())
+                    .child(div().whitespace_normal().child(summary))
+                    .child(div().text_color(muted()).whitespace_normal().child(
+                        "多个候选目录可能共享文件。此处为逻辑长度相加，不是可释放空间承诺。",
+                    ))
+                    .child(
+                        div()
+                            .text_color(muted())
+                            .whitespace_normal()
+                            .child(SIZE_LIMITATION),
+                    ),
+            );
+        if self.findings.is_empty() {
+            body = body.child(
+                div()
+                    .p(px(16.0))
+                    .bg(surface_raised())
+                    .whitespace_normal()
+                    .text_color(muted())
+                    .child(self.empty_findings_message()),
+            );
+        } else {
+            body = body.children(self.findings.iter().enumerate().map(|(index, finding)| {
+                let selected = self.cleanup_selected.contains(&index);
+                finding_card(finding, "cleanup", index, selected).child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(
+                            Button::new(format!("cleanup-item-{index}"))
+                                .ghost()
+                                .h(px(40.0))
+                                .label(if selected {
+                                    "移出预览"
+                                } else {
+                                    "加入预览"
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_cleanup_item(index, cx);
+                                })),
+                        )
+                        .child(copy_path_button(format!("cleanup-copy-{index}"), finding)),
+                )
+            }));
+        }
+        body = body.child(
             v_flex()
-                .gap(px(12.0))
+                .gap(px(8.0))
+                .p(px(18.0))
+                .rounded(px(12.0))
+                .bg(surface_raised())
+                .child("清理功能的后续安全要求")
+                .child(div().whitespace_normal().child(
+                    "复核路径和规则原因 → 选择回收站或隔离区 → 二次确认 → 重新扫描并核验结果。",
+                ))
                 .child(
                     div()
-                        .p(px(14.0))
-                        .rounded(px(10.0))
-                        .bg(surface())
-                        .border_1()
-                        .border_color(border())
-                        .child(selection),
-                )
-                .child(if rows.is_empty() {
-                    item_list
-                        .child(
-                            div()
-                                .p(px(14.0))
-                                .bg(surface_raised())
-                                .child("扫描后可以在这里选择候选目录"),
-                        )
-                        .into_any_element()
-                } else {
-                    item_list.children(rows).into_any_element()
-                })
-                .child(
-                    v_flex()
-                        .gap(px(8.0))
-                        .p(px(14.0))
-                        .rounded(px(10.0))
-                        .bg(surface_raised())
-                        .child("安全流程")
-                        .child("1. 复核原路径和规则原因")
-                        .child("2. 选择回收站或隔离区")
-                        .child("3. 二次确认后重新扫描并核验结果"),
-                )
-                .child(
-                    Button::new("cleanup-disabled")
-                        .primary()
-                        .disabled(true)
-                        .label("清理执行器尚未启用"),
+                        .text_color(muted())
+                        .whitespace_normal()
+                        .child("当前版本仅保存界面中的选择，不执行任何清理操作。"),
                 ),
+        );
+        self.panel(
+            "清理预览",
+            "选择和复核候选目录。当前版本没有删除、移动或清理执行器。",
+            body,
+            Some(
+                Button::new("cleanup-disabled")
+                    .primary()
+                    .disabled(true)
+                    .label("清理执行器尚未启用")
+                    .into_any_element(),
+            ),
         )
     }
 
     fn activity_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let records = if self.activity.is_empty() {
-            vec![
+        let mut controls = h_flex().flex_wrap().gap(px(10.0)).child(
+            Button::new("clear-activity")
+                .ghost()
+                .label(if self.clear_activity_confirm {
+                    "确认清除操作历史"
+                } else {
+                    "清除操作历史"
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.clear_activity(cx))),
+        );
+        if self.clear_activity_confirm {
+            controls = controls.child(
+                Button::new("cancel-clear-activity")
+                    .ghost()
+                    .label("取消")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.clear_activity_confirm = false;
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut body = v_flex()
+            .gap(px(10.0))
+            .child(div().text_lg().child("操作历史"))
+            .child(
                 div()
                     .text_color(muted())
-                    .child("完成一次扫描后将在这里显示活动记录"),
-            ]
+                    .whitespace_normal()
+                    .child("保留最近 24 条操作。清除历史不会改变当前扫描报告与警告。"),
+            );
+        if self.activity.is_empty() {
+            body = body.child(div().text_color(muted()).child("暂无操作历史"));
         } else {
-            self.activity
-                .iter()
-                .rev()
-                .map(|entry| div().p(px(10.0)).bg(surface_raised()).child(entry.clone()))
-                .collect()
-        };
+            body = body.children(
+                self.activity
+                    .iter()
+                    .rev()
+                    .enumerate()
+                    .map(|(index, entry)| {
+                        selectable_text(format!("activity-{index}"), entry.clone())
+                            .p(px(12.0))
+                            .rounded(px(8.0))
+                            .bg(surface_raised())
+                    }),
+            );
+        }
+        body = body.child(
+            div()
+                .mt(px(12.0))
+                .text_lg()
+                .child(format!("当前扫描警告 · {} 条", self.warnings)),
+        );
+        if self.warning_log.is_empty() {
+            body = body.child(div().text_color(muted()).child("暂无路径警告"));
+        } else {
+            body = body
+                .child(
+                    div()
+                        .text_color(muted())
+                        .child("以下保留最近 24 条警告详情。"),
+                )
+                .children(
+                    self.warning_log
+                        .iter()
+                        .rev()
+                        .enumerate()
+                        .map(|(index, entry)| {
+                            selectable_text(format!("warning-{index}"), entry.clone())
+                                .p(px(12.0))
+                                .rounded(px(8.0))
+                                .bg(surface_raised())
+                                .text_color(warning())
+                        }),
+                );
+        }
         self.panel(
             "活动",
-            "查看扫描开始、完成、取消和路径警告。",
-            v_flex()
-                .gap(px(12.0))
-                .child(format!("当前状态  {}", self.status))
-                .child(format!("已检查目录项  {}", self.entries))
-                .child(format!("路径警告  {}", self.warnings))
-                .child(
-                    Button::new("clear-activity")
-                        .ghost()
-                        .label(if self.clear_activity_confirm {
-                            "再次点击确认清除"
-                        } else {
-                            "清除活动记录"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.clear_activity(cx))),
-                )
-                .children(records)
-                .children(self.warning_log.iter().rev().map(|entry| {
-                    div()
-                        .p(px(10.0))
-                        .text_color(warning())
-                        .child(format!("⚠ {entry}"))
-                })),
+            "查看扫描开始、完成、取消与路径警告。记录不包含文件内容。",
+            body,
+            Some(controls.into_any_element()),
         )
     }
 
     fn settings_page(&self, cx: &mut Context<Self>) -> AnyElement {
         self.panel(
             "设置",
-            "控制扫描范围和资源上限。",
+            "调整下一次扫描的资源上限。扫描进行期间不能修改。",
             v_flex()
-                .gap(px(12.0))
+                .gap(px(16.0))
                 .child(
-                    div()
-                        .p(px(14.0))
-                        .rounded(px(10.0))
-                        .bg(surface_raised())
-                        .child(format!("扫描范围\n{}", self.root_path)),
+                    v_flex()
+                        .gap(px(10.0))
+                        .p(px(18.0))
+                        .rounded(px(12.0))
+                        .bg(surface())
+                        .child("扫描范围")
+                        .child(selectable_text(
+                            "settings-root".to_owned(),
+                            self.root_label(),
+                        ))
+                        .child(
+                            Button::new("settings-choose-directory")
+                                .ghost()
+                                .disabled(!self.can_choose_directory())
+                                .label("选择扫描目录")
+                                .on_click(cx.listener(|this, _, _, cx| this.choose_directory(cx))),
+                        ),
                 )
                 .child(self.scan_limits(cx))
                 .child(
-                    div()
-                        .p(px(14.0))
-                        .rounded(px(10.0))
+                    v_flex()
+                        .gap(px(8.0))
+                        .p(px(18.0))
+                        .rounded(px(12.0))
                         .bg(surface_raised())
-                        .text_color(success())
-                        .child("本地数据\n扫描内容不会上传，清理执行器尚未启用"),
+                        .child("本地数据")
+                        .child(
+                            div()
+                                .text_color(muted())
+                                .whitespace_normal()
+                                .child("扫描内容不会上传。活动与预览选择保存在当前应用会话中。"),
+                        )
+                        .child(
+                            div()
+                                .text_color(success())
+                                .child("只读扫描 · 清理执行器尚未启用"),
+                        ),
                 ),
+            None,
         )
     }
 
-    /// 提供可见且有边界的扫描资源设置。
     fn scan_limits(&self, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
-            .gap(px(8.0))
-            .p(px(14.0))
-            .rounded(px(10.0))
+            .gap(px(14.0))
+            .p(px(18.0))
+            .rounded(px(12.0))
             .bg(surface_raised())
             .child("扫描限制")
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap(px(8.0))
                     .child(
                         div()
@@ -278,74 +407,140 @@ impl DiskloomApp {
                     .child(
                         Button::new("depth-down")
                             .ghost()
-                            .label("−")
+                            .disabled(self.scanning || self.scan_depth <= 1)
+                            .label("减少深度")
                             .on_click(cx.listener(|this, _, _, cx| this.adjust_scan_depth(-1, cx))),
                     )
                     .child(
                         Button::new("depth-up")
                             .ghost()
-                            .label("+")
+                            .disabled(self.scanning || self.scan_depth >= 64)
+                            .label("增加深度")
                             .on_click(cx.listener(|this, _, _, cx| this.adjust_scan_depth(1, cx))),
                     ),
             )
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap(px(8.0))
                     .child(
                         div()
                             .flex_1()
                             .child(format!("最大目录项数  {}", self.scan_entry_limit)),
                     )
-                    .child(Button::new("entries-down").ghost().label("−10k").on_click(
-                        cx.listener(|this, _, _, cx| this.adjust_entry_limit(-10_000, cx)),
-                    ))
-                    .child(Button::new("entries-up").ghost().label("+10k").on_click(
-                        cx.listener(|this, _, _, cx| this.adjust_entry_limit(10_000, cx)),
-                    )),
+                    .child(
+                        Button::new("entries-down")
+                            .ghost()
+                            .disabled(self.scanning || self.scan_entry_limit <= 10_000)
+                            .label("减少 10,000")
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.adjust_entry_limit(-10_000, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("entries-up")
+                            .ghost()
+                            .disabled(self.scanning || self.scan_entry_limit >= 1_000_000)
+                            .label("增加 10,000")
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.adjust_entry_limit(10_000, cx)),
+                            ),
+                    ),
             )
             .into_any_element()
     }
 
-    fn scan_action_hint(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// 固定在页面滚动区上方，始终可开始或取消扫描。
+    fn scan_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         h_flex()
-            .gap(px(12.0))
+            .flex_wrap()
+            .gap(px(10.0))
             .child(
-                div()
-                    .text_color(muted())
-                    .child("✓ 只读安全：只读取文件和目录元数据，不修改文件。"),
+                Button::new("choose-directory")
+                    .ghost()
+                    .h(px(44.0))
+                    .disabled(!self.can_choose_directory())
+                    .label(if self.choosing_directory {
+                        "等待目录选择…"
+                    } else {
+                        "选择扫描目录"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.choose_directory(cx))),
             )
-            .child(self.cancel_button(cx))
+            .child(
+                Button::new("start-scan")
+                    .primary()
+                    .h(px(44.0))
+                    .min_w(px(176.0))
+                    .disabled(!self.can_start_scan())
+                    .label(if self.scanning {
+                        "正在扫描…"
+                    } else if self.scan_completeness.is_some() {
+                        "重新只读扫描"
+                    } else {
+                        "开始只读扫描"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx))),
+            )
+            .child(
+                Button::new("cancel-scan")
+                    .ghost()
+                    .h(px(44.0))
+                    .disabled(!self.scanning || self.cancel_requested)
+                    .label(if self.cancel_requested {
+                        "正在取消…"
+                    } else {
+                        "取消扫描"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_scan(cx))),
+            )
             .into_any_element()
     }
 
-    fn cancel_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        Button::new("cancel-scan")
-            .ghost()
-            .disabled(!self.scanning)
-            .label("取消扫描")
-            .on_click(cx.listener(|this, _, _, cx| this.cancel_scan(cx)))
-            .into_any_element()
-    }
-
+    /// 页面标题和操作保持可见，其余内容使用独立的纵向滚动区域。
     fn panel(
         &self,
         title: &'static str,
         description: &'static str,
         body: impl IntoElement,
+        controls: Option<AnyElement>,
     ) -> AnyElement {
         v_flex()
-            .size_full()
-            .gap(px(14.0))
-            .p(px(32.0))
+            .flex_1()
+            .h_full()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .gap(px(12.0))
+            .p(px(24.0))
             .bg(canvas())
             .child(
                 div()
-                    .text_xl()
+                    .flex_shrink_0()
+                    .text_2xl()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .child(div().text_color(muted()).child(description))
-            .child(body)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .whitespace_normal()
+                    .text_color(muted())
+                    .child(description),
+            )
+            .children(controls)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .min_w(px(0.0))
+                    .pr(px(10.0))
+                    .pb(px(16.0))
+                    .child(body)
+                    .overflow_y_scrollbar()
+                    .id(format!("page-scroll-{}", self.active_page)),
+            )
             .into_any_element()
     }
 
@@ -354,236 +549,186 @@ impl DiskloomApp {
             .selected_volume
             .and_then(|index| self.volumes.get(index));
         let total_text = volume
-            .map(|volume| format!("卷容量  {}", format_bytes(volume.total_space)))
-            .unwrap_or_else(|| "卷容量信息读取中".to_owned());
-        let used_text = volume
-            .map(|volume| {
-                let used = volume.total_space.saturating_sub(volume.available_space);
-                let percent = used
-                    .saturating_mul(100)
-                    .checked_div(volume.total_space)
-                    .unwrap_or(0);
-                format!(
-                    "已用 {}% · 可用 {}",
-                    percent,
-                    format_bytes(volume.available_space)
-                )
-            })
-            .unwrap_or_else(|| "使用率将在卷信息读取后显示".to_owned());
-        let used_width = volume
-            .map(|volume| {
-                let used = volume.total_space.saturating_sub(volume.available_space);
-                let percent = used
-                    .saturating_mul(100)
-                    .checked_div(volume.total_space)
-                    .unwrap_or(0);
-                220.0 * (percent as f32 / 100.0)
-            })
-            .unwrap_or(0.0);
-        v_flex()
+            .map(|volume| format_bytes(volume.total_space))
+            .unwrap_or_else(|| {
+                if self.volume_loading {
+                    "读取中".to_owned()
+                } else {
+                    "暂无容量信息".to_owned()
+                }
+            });
+        let mut summary = v_flex()
+            .w_full()
+            .min_w(px(0.0))
             .gap(px(14.0))
             .p(px(20.0))
             .rounded(px(12.0))
             .bg(surface())
             .border_1()
             .border_color(border())
+            .child(div().text_color(muted()).child("卷容量"))
             .child(
                 div()
                     .text_2xl()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(total_text),
             )
-            .child(div().text_lg().child(self.volume_label()))
-            .child(
-                h_flex()
-                    .h(px(12.0))
-                    .rounded(px(6.0))
-                    .bg(surface_raised())
+            .child(div().whitespace_normal().child(self.volume_label()));
+        if let Some(volume) = volume {
+            if let Some(fraction) = used_fraction(volume) {
+                summary = summary
                     .child(
                         div()
-                            .w(px(used_width))
-                            .h_full()
-                            .rounded(px(6.0))
-                            .bg(brand_cyan()),
+                            .relative()
+                            .w_full()
+                            .h(px(14.0))
+                            .rounded(px(7.0))
+                            .overflow_hidden()
+                            .bg(brand_lime())
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(0.0))
+                                    .top(px(0.0))
+                                    .w(relative(fraction))
+                                    .h_full()
+                                    .bg(brand_cyan()),
+                            ),
                     )
-                    .child(div().flex_1().h_full().rounded(px(6.0)).bg(brand_lime())),
-            )
-            .child(div().text_color(muted()).child(used_text))
-            .child(
+                    .child(div().text_color(muted()).whitespace_normal().child(format!(
+                        "已用 {}% · 可用 {}",
+                        used_percent(volume).unwrap_or(0),
+                        format_bytes(volume.available_space.min(volume.total_space))
+                    )));
+            }
+            summary = summary.child(
                 div()
                     .text_color(muted())
-                    .child(format!("当前目录  {}", self.root_path)),
-            )
-            .child(div().text_color(muted()).child(format!(
-                "已检查 {} 项 · 警告 {} 条",
-                self.entries, self.warnings
-            )))
-            .into_any_element()
+                    .whitespace_normal()
+                    .child("容量为本次启动读取的卷快照。青色表示已用，绿色表示可用。"),
+            );
+        }
+        summary.into_any_element()
     }
 
-    fn volume_details(&self, cx: &mut Context<Self>) -> AnyElement {
-        let volume = self
-            .selected_volume
-            .and_then(|index| self.volumes.get(index));
-        let volume_stats = volume.map(|volume| {
-            let used = volume.total_space.saturating_sub(volume.available_space);
-            let percent = used
-                .saturating_mul(100)
-                .checked_div(volume.total_space)
-                .unwrap_or(0);
-            format!(
-                "卷容量  {} · 可用 {} · 已用 {}%",
-                format_bytes(volume.total_space),
-                format_bytes(volume.available_space),
-                percent
-            )
-        });
+    fn volume_details(&self) -> AnyElement {
         v_flex()
+            .w_full()
+            .min_w(px(0.0))
             .gap(px(12.0))
             .p(px(20.0))
             .rounded(px(12.0))
             .bg(surface())
             .border_1()
             .border_color(border())
-            .child(
-                h_flex()
-                    .gap(px(8.0))
-                    .child(div().flex_1().text_lg().child("当前磁盘"))
-                    .child(
-                        Button::new("cycle-volume")
-                            .ghost()
-                            .disabled(self.scanning || self.volumes.is_empty())
-                            .label(self.volume_label())
-                            .on_click(cx.listener(|this, _, _, cx| this.cycle_volume(cx))),
-                    ),
-            )
+            .child(div().text_lg().child("扫描范围"))
+            .child(selectable_text(
+                "overview-root".to_owned(),
+                self.root_label(),
+            ))
             .child(
                 div()
                     .text_color(muted())
-                    .child(volume_stats.unwrap_or_else(|| "卷容量信息读取中".to_owned())),
-            )
-            .child(
-                div()
-                    .text_color(muted())
-                    .child(format!("扫描目录  {}", self.root_path)),
+                    .whitespace_normal()
+                    .child("使用上方按钮选择目录。切换容量显示卷不会改变扫描范围。"),
             )
             .child(
                 div()
                     .text_color(success())
-                    .child("✓ 本地优先 · 不上传扫描内容"),
-            )
-            .child(
-                Button::new("choose-directory")
-                    .ghost()
-                    .disabled(self.scanning)
-                    .label("选择扫描目录")
-                    .on_click(cx.listener(|this, _, _, cx| this.choose_directory(cx))),
+                    .whitespace_normal()
+                    .child("本地处理 · 不上传扫描内容 · 不修改文件"),
             )
             .into_any_element()
     }
 
-    /// 使用可聚焦按钮承载发现项，使鼠标和 Enter 都能打开详情。
     fn finding_browser(&self, cx: &mut Context<Self>) -> AnyElement {
-        let rows = self
-            .findings
-            .iter()
-            .enumerate()
-            .map(|(index, finding)| {
-                Button::new(format!("finding-{index}"))
-                    .ghost()
-                    .selected(self.selected_finding == Some(index))
-                    .label(format!(
-                        "{} · {} · {} 字节 · 可信度 {}",
-                        category_label(finding.category),
-                        finding.path.display(),
-                        finding.bytes,
-                        confidence_label(finding.confidence)
-                    ))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.selected_finding = Some(index);
-                        if let Some(finding) = this.findings.get(index).cloned() {
-                            let category = category_label(finding.category).to_owned();
-                            let path = finding.path.display().to_string();
-                            let rule_id = finding.rule_id;
-                            let bytes = format_bytes(finding.bytes);
-                            let item_count = finding.item_count;
-                            let confidence = confidence_label(finding.confidence).to_owned();
-                            let reason = finding.reason;
-                            window.open_sheet(cx, move |sheet, _, _| {
-                                sheet.title("发现项详情").size(px(420.0)).child(
-                                    v_flex()
-                                        .gap(px(10.0))
-                                        .p(px(20.0))
-                                        .child(category.clone())
-                                        .child(path.clone())
-                                        .child(format!("规则  {rule_id}"))
-                                        .child(format!("估算空间  {bytes}"))
-                                        .child(format!("目录项  {item_count}"))
-                                        .child(format!("可信度  {confidence}"))
-                                        .child(div().text_color(muted()).child(reason.clone()))
-                                        .child(
-                                            div()
-                                                .text_color(success())
-                                                .child("仅报告 · 当前不执行清理"),
-                                        ),
-                                )
-                            });
-                        }
-                        cx.notify();
-                    }))
-            })
-            .collect::<Vec<_>>();
-        let list = v_flex()
-            .gap(px(8.0))
-            .max_h(px(520.0))
-            .overflow_y_scrollbar();
-        if rows.is_empty() {
-            list.child(
+        let mut list = v_flex().w_full().min_w(px(0.0)).gap(px(12.0));
+        if self.findings.is_empty() {
+            list = list.child(
                 div()
-                    .p(px(14.0))
+                    .p(px(16.0))
                     .bg(surface_raised())
-                    .child("扫描后将在这里显示候选目录"),
-            )
-            .into_any_element()
+                    .whitespace_normal()
+                    .text_color(muted())
+                    .child(self.empty_findings_message()),
+            );
         } else {
-            list.children(rows).into_any_element()
+            list = list.children(self.findings.iter().enumerate().map(|(index, finding)| {
+                finding_card(
+                    finding,
+                    "finding",
+                    index,
+                    self.selected_finding == Some(index),
+                )
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(
+                            Button::new(format!("finding-{index}"))
+                                .ghost()
+                                .h(px(40.0))
+                                .label("查看详情")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.selected_finding = Some(index);
+                                    if let Some(finding) = this.findings.get(index).cloned() {
+                                        window.open_sheet(cx, move |sheet, _, _| {
+                                            sheet
+                                                .title("发现项详情")
+                                                .size(px(480.0))
+                                                .on_close(|_, window, _| window.refresh())
+                                                .child(
+                                                    finding_card(&finding, "sheet", index, false)
+                                                        .child(copy_path_button(
+                                                            "sheet-copy-path".to_owned(),
+                                                            &finding,
+                                                        ))
+                                                        .child(
+                                                            div()
+                                                                .text_color(muted())
+                                                                .whitespace_normal()
+                                                                .child(SIZE_LIMITATION),
+                                                        ),
+                                                )
+                                        });
+                                    }
+                                    cx.notify();
+                                    // 窗口层的抽屉必须在当前尺寸下立即重绘。
+                                    window.refresh();
+                                })),
+                        )
+                        .child(copy_path_button(format!("finding-copy-{index}"), finding)),
+                )
+            }));
         }
+        list.into_any_element()
     }
 
-    /// 展示当前选中发现项的规则依据和只读清理边界。
     fn finding_detail(&self) -> AnyElement {
-        let Some(finding) = self
+        let Some((index, finding)) = self
             .selected_finding
-            .and_then(|index| self.findings.get(index))
+            .and_then(|index| self.findings.get(index).map(|finding| (index, finding)))
         else {
-            return v_flex()
-                .gap(px(10.0))
+            return div()
                 .p(px(18.0))
                 .rounded(px(12.0))
                 .bg(surface())
+                .text_color(muted())
                 .child("选择一条发现项查看详情")
                 .into_any_element();
         };
         v_flex()
-            .gap(px(10.0))
-            .p(px(18.0))
-            .rounded(px(12.0))
-            .bg(surface())
-            .border_1()
-            .border_color(border())
-            .child(div().text_lg().child("发现项详情"))
+            .min_w(px(0.0))
+            .gap(px(12.0))
+            .child(div().text_lg().child("所选发现项"))
+            .child(finding_card(finding, "detail", index, true))
+            .child(copy_path_button("detail-copy-path".to_owned(), finding))
             .child(
                 div()
-                    .text_color(brand_cyan())
-                    .child(category_label(finding.category)),
+                    .text_color(muted())
+                    .whitespace_normal()
+                    .child(SIZE_LIMITATION),
             )
-            .child(finding.path.display().to_string())
-            .child(format!("规则  {}", finding.rule_id))
-            .child(format!("估算空间  {}", format_bytes(finding.bytes)))
-            .child(format!("目录项  {}", finding.item_count))
-            .child(format!("可信度  {}", confidence_label(finding.confidence)))
-            .child(div().text_color(muted()).child(finding.reason.clone()))
-            .child(div().text_color(success()).child("仅报告 · 当前不执行清理"))
             .into_any_element()
     }
 }

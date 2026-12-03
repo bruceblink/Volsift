@@ -1,14 +1,15 @@
 //! Diskloom 的 GPUI Kit 桌面界面。
 
+#[cfg(feature = "ui-acceptance")]
+mod acceptance;
 mod finding_list;
 mod pages;
 mod render;
 mod volume;
 
 use std::{
-    env,
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use diskloom_core::{
@@ -82,6 +83,21 @@ fn incomplete_reason_label(reason: &IncompleteReason) -> &'static str {
     }
 }
 
+/// 统计完整性在所有结果视图中采用相同的文字含义。
+fn completeness_label(completeness: &ScanCompleteness) -> String {
+    match completeness {
+        ScanCompleteness::Complete => "范围内统计完整".to_owned(),
+        ScanCompleteness::Partial { reasons } => format!(
+            "部分统计：{}",
+            reasons
+                .iter()
+                .map(incomplete_reason_label)
+                .collect::<Vec<_>>()
+                .join("、")
+        ),
+    }
+}
+
 fn category_label(category: FindingCategory) -> &'static str {
     match category {
         FindingCategory::GeneratedArtifact => "构建产物",
@@ -101,13 +117,18 @@ fn confidence_label(confidence: Confidence) -> &'static str {
 
 /// Diskloom 的桌面状态和界面。
 pub struct DiskloomApp {
+    acceptance_fixture: bool,
     active_page: String,
-    root_path: String,
+    root_path: Option<PathBuf>,
+    choosing_directory: bool,
     status: String,
     entries: u64,
     warnings: u64,
     findings: Vec<Finding>,
     scanning: bool,
+    cancel_requested: bool,
+    scan_failed: bool,
+    scan_completeness: Option<ScanCompleteness>,
     scan_control: Option<ScanControl>,
     activity: Vec<String>,
     warning_log: Vec<String>,
@@ -125,17 +146,19 @@ pub struct DiskloomApp {
 impl DiskloomApp {
     /// 创建初始界面状态。
     pub fn new() -> Self {
-        Self {
+        let app = Self {
+            acceptance_fixture: false,
             active_page: "overview".to_owned(),
-            root_path: env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .display()
-                .to_string(),
-            status: "准备扫描".to_owned(),
+            root_path: None,
+            choosing_directory: false,
+            status: "请先选择扫描目录".to_owned(),
             entries: 0,
             warnings: 0,
             findings: Vec::new(),
             scanning: false,
+            cancel_requested: false,
+            scan_failed: false,
+            scan_completeness: None,
             scan_control: None,
             activity: Vec::new(),
             warning_log: Vec::new(),
@@ -148,7 +171,87 @@ impl DiskloomApp {
             scan_depth: 32,
             scan_entry_limit: 200_000,
             clear_activity_confirm: false,
+        };
+        #[cfg(feature = "ui-acceptance")]
+        let app = acceptance::configure(app);
+        app
+    }
+
+    fn root_label(&self) -> String {
+        self.root_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "尚未选择目录".to_owned())
+    }
+
+    fn can_choose_directory(&self) -> bool {
+        !self.scanning && !self.choosing_directory
+    }
+
+    fn can_start_scan(&self) -> bool {
+        self.can_choose_directory() && self.root_path.is_some()
+    }
+
+    /// 新的扫描范围必须同时使旧报告和清理预览失效。
+    fn select_root(&mut self, path: PathBuf) {
+        if self.scanning || self.root_path.as_ref() == Some(&path) {
+            return;
         }
+        self.selected_volume = volume_for_path(&self.volumes, &path);
+        self.root_path = Some(path);
+        self.reset_report();
+        self.status = "已选择目录，可以开始只读扫描".to_owned();
+        self.record_activity(format!("选择扫描目录 · {}", self.root_label()));
+    }
+
+    fn reset_report(&mut self) {
+        self.entries = 0;
+        self.warnings = 0;
+        self.findings.clear();
+        self.selected_finding = None;
+        self.cleanup_selected.clear();
+        self.warning_log.clear();
+        self.scan_completeness = None;
+        self.scan_failed = false;
+        self.cancel_requested = false;
+    }
+
+    fn empty_findings_message(&self) -> &'static str {
+        if self.root_path.is_none() {
+            "选择扫描目录后，开始只读扫描。"
+        } else if self.scan_failed {
+            "扫描失败。请查看状态说明，检查目录后重试。"
+        } else if self.scanning && self.cancel_requested {
+            "正在取消扫描，尚未收到候选目录。"
+        } else if self.scanning {
+            "正在扫描，尚未发现匹配规则的候选目录。"
+        } else {
+            match &self.scan_completeness {
+                None => "尚未扫描当前目录。",
+                Some(ScanCompleteness::Complete) => "本次扫描已完成，未发现匹配规则的候选目录。",
+                Some(ScanCompleteness::Partial { reasons })
+                    if reasons.contains(&IncompleteReason::Cancelled) =>
+                {
+                    "扫描已取消，尚未发现候选目录。可以重新扫描。"
+                }
+                Some(ScanCompleteness::Partial { .. }) => {
+                    "本次扫描未发现候选目录，但统计不完整。请查看状态说明。"
+                }
+            }
+        }
+    }
+
+    fn cleanup_totals(&self) -> (usize, u64, usize) {
+        self.cleanup_selected
+            .iter()
+            .filter_map(|index| self.findings.get(*index))
+            .fold((0, 0_u64, 0), |(count, bytes, partial), finding| {
+                (
+                    count + 1,
+                    bytes.saturating_add(finding.bytes),
+                    partial + usize::from(!finding.completeness.is_complete()),
+                )
+            })
     }
 
     /// 在后台读取卷信息，避免磁盘枚举阻塞窗口线程。
@@ -161,8 +264,11 @@ impl DiskloomApp {
         cx.spawn(async move |this, cx| {
             let volumes = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.selected_volume =
-                    volume_for_path(&volumes, PathBuf::from(&this.root_path).as_path());
+                this.selected_volume = this
+                    .root_path
+                    .as_deref()
+                    .and_then(|path| volume_for_path(&volumes, path))
+                    .or_else(|| (!volumes.is_empty()).then_some(0));
                 this.volumes = volumes;
                 this.volume_loading = false;
                 this.volumes_loaded = true;
@@ -174,56 +280,47 @@ impl DiskloomApp {
 
     /// 打开平台目录选择器，并把用户选择的目录设为下一次扫描范围。
     fn choose_directory(&mut self, cx: &mut Context<Self>) {
-        if self.scanning {
+        if !self.can_choose_directory() {
             return;
         }
+        self.choosing_directory = true;
+        cx.notify();
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
             prompt: Some("选择扫描目录".into()),
         });
-        cx.spawn(async move |this, cx| match receiver.await {
-            Ok(Ok(Some(paths))) => {
-                if let Some(path) = paths.into_iter().next() {
-                    let _ = this.update(cx, |this, cx| {
-                        if path.is_dir() {
-                            this.root_path = path.display().to_string();
-                            this.selected_volume = volume_for_path(&this.volumes, path.as_path());
-                            this.status = "已选择扫描目录".to_owned();
-                            this.record_activity(format!("选择扫描目录 · {}", path.display()));
-                        } else {
-                            this.status = "选择的路径不是目录".to_owned();
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            let _ = this.update(cx, |this, cx| {
+                this.choosing_directory = false;
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            // 路径保留原始字节，目录有效性由后台扫描器检查。
+                            this.select_root(path);
                         }
-                        cx.notify();
-                    });
+                    }
+                    Ok(Err(error)) => this.status = format!("目录选择失败：{error}"),
+                    Err(_) => this.status = "目录选择器已关闭，请重新选择目录".to_owned(),
+                    Ok(Ok(None)) => {}
                 }
-            }
-            Ok(Err(error)) => {
-                let _ = this.update(cx, |this, cx| {
-                    this.status = format!("目录选择失败：{error}");
-                    cx.notify();
-                });
-            }
-            Err(_) => {}
-            Ok(Ok(None)) => {}
+                cx.notify();
+            });
         })
         .detach();
     }
 
-    /// 在可用卷之间切换扫描根目录，作为跨平台卷选择器的最小实现。
+    /// 卷选择仅查看容量，不改变用户通过目录选择器确定的扫描范围。
     fn cycle_volume(&mut self, cx: &mut Context<Self>) {
-        if self.scanning || self.volumes.is_empty() {
+        if !self.can_choose_directory() || self.volumes.is_empty() {
             return;
         }
         let next = self
             .selected_volume
             .map_or(0, |index| (index + 1) % self.volumes.len());
-        let volume = &self.volumes[next];
         self.selected_volume = Some(next);
-        self.root_path = volume.mount_point.display().to_string();
-        self.status = "已选择扫描卷".to_owned();
-        self.record_activity(format!("选择扫描卷 · {}", volume.mount_point.display()));
         cx.notify();
     }
 
@@ -261,44 +358,66 @@ impl DiskloomApp {
             cx.notify();
             return;
         }
-        self.activity.clear();
-        self.warning_log.clear();
-        self.warnings = 0;
-        self.clear_activity_confirm = false;
-        self.status = "活动记录已清除".to_owned();
+        self.clear_activity_history();
         cx.notify();
+    }
+
+    fn clear_activity_history(&mut self) {
+        self.activity.clear();
+        self.clear_activity_confirm = false;
     }
 
     /// 切换清理预览中的发现项选择状态。
     fn toggle_cleanup_item(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.update_cleanup_selection(index);
+        cx.notify();
+    }
+
+    fn update_cleanup_selection(&mut self, index: usize) {
+        if index >= self.findings.len() {
+            return;
+        }
         if let Some(position) = self.cleanup_selected.iter().position(|item| *item == index) {
             self.cleanup_selected.remove(position);
         } else {
             self.cleanup_selected.push(index);
         }
-        cx.notify();
+    }
+
+    /// 在启动后台任务前一次性冻结扫描范围和限制。
+    fn prepare_scan(&mut self) -> Option<(ScanRequest, ScanControl)> {
+        if !self.can_start_scan() {
+            return None;
+        }
+        let mut request = ScanRequest::new(vec![self.root_path.clone()?]);
+        request.max_depth = self.scan_depth;
+        request.max_entries = self.scan_entry_limit;
+        self.reset_report();
+        self.status = "正在扫描".to_owned();
+        self.scanning = true;
+        let control = ScanControl::new();
+        self.scan_control = Some(control.clone());
+        self.record_activity("扫描任务已启动".to_owned());
+        Some((request, control))
+    }
+
+    fn finish_scan(&mut self, result: Result<(), String>) {
+        self.scanning = false;
+        self.scan_control = None;
+        self.cancel_requested = false;
+        if let Err(error) = result {
+            self.scan_failed = true;
+            self.status = format!("扫描失败：{error}");
+            self.record_activity(self.status.clone());
+        }
     }
 
     fn start_scan(&mut self, cx: &mut Context<Self>) {
-        if self.scanning {
+        let Some((request, control)) = self.prepare_scan() else {
             return;
-        }
-        self.status = "正在扫描".to_owned();
-        self.entries = 0;
-        self.warnings = 0;
-        self.findings.clear();
-        self.selected_finding = None;
-        self.cleanup_selected.clear();
-        self.warning_log.clear();
-        self.scanning = true;
-        let mut request = ScanRequest::new(vec![PathBuf::from(self.root_path.clone())]);
-        request.max_depth = self.scan_depth;
-        request.max_entries = self.scan_entry_limit;
-        let control = ScanControl::new();
+        };
         let worker_control = control.clone();
         let ui_control = control.clone();
-        self.scan_control = Some(control);
-        self.record_activity("扫描任务已启动".to_owned());
         let (sender, receiver) = async_channel::bounded(64);
         let worker = cx.background_spawn(async move {
             let result = scan(&request, &worker_control, |event| {
@@ -310,9 +429,18 @@ impl DiskloomApp {
         });
         cx.spawn(async move |this, cx| {
             while let Ok(event) = receiver.recv().await {
+                let mut events = vec![event];
+                while events.len() < 64 {
+                    match receiver.try_recv() {
+                        Ok(event) => events.push(event),
+                        Err(_) => break,
+                    }
+                }
                 if this
                     .update(cx, |this, cx| {
-                        this.apply_event(event);
+                        for event in events {
+                            this.apply_event(event);
+                        }
                         cx.notify();
                     })
                     .is_err()
@@ -321,29 +449,40 @@ impl DiskloomApp {
                     receiver.close();
                     break;
                 }
+                // recv() 在通道非空时不会让出。每批显式让出，确保绘制和取消输入可运行。
+                cx.background_executor()
+                    .timer(Duration::from_millis(1))
+                    .await;
             }
             let result = worker.await;
             let _ = this.update(cx, |this, cx| {
-                this.scanning = false;
-                this.scan_control = None;
-                if let Err(error) = result {
-                    this.status = format!("扫描失败：{error}");
-                    this.record_activity(this.status.clone());
-                }
+                this.finish_scan(result);
                 cx.notify();
             });
         })
         .detach();
+        cx.notify();
     }
 
     /// 请求当前扫描停止，并保留扫描器已经发送的结果。
     fn cancel_scan(&mut self, cx: &mut Context<Self>) {
-        if let Some(control) = &self.scan_control {
-            control.cancel();
-            self.status = "正在取消扫描".to_owned();
-            self.record_activity("用户请求取消扫描".to_owned());
+        if self.request_cancel() {
             cx.notify();
         }
+    }
+
+    fn request_cancel(&mut self) -> bool {
+        if self.cancel_requested || self.scan_completeness.is_some() {
+            return false;
+        }
+        if let Some(control) = &self.scan_control {
+            control.cancel();
+            self.cancel_requested = true;
+            self.status = "正在取消扫描".to_owned();
+            self.record_activity("用户请求取消扫描".to_owned());
+            return true;
+        }
+        false
     }
 
     /// 保存有限长度的活动记录，避免长时间运行导致界面状态无限增长。
@@ -351,7 +490,13 @@ impl DiskloomApp {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_secs());
-        self.activity.push(format!("[{timestamp}] {message}"));
+        let seconds = timestamp % 86_400;
+        self.activity.push(format!(
+            "[{:02}:{:02}:{:02} UTC] {message}",
+            seconds / 3_600,
+            (seconds / 60) % 60,
+            seconds % 60
+        ));
         if self.activity.len() > 24 {
             self.activity.remove(0);
         }
@@ -360,20 +505,26 @@ impl DiskloomApp {
     fn apply_event(&mut self, event: ScanEvent) {
         match event {
             ScanEvent::Started { root } => {
-                self.root_path = root.display().to_string();
+                self.selected_volume = volume_for_path(&self.volumes, &root);
+                self.root_path = Some(root.clone());
                 self.record_activity(format!("开始扫描 · {}", root.display()));
             }
             ScanEvent::Progress { entries, findings } => {
                 self.entries = entries;
-                self.status = format!("正在扫描，已检查 {entries} 项，发现 {findings} 个候选目录");
+                if !self.cancel_requested {
+                    self.status =
+                        format!("正在扫描，已检查 {entries} 项，发现 {findings} 个候选目录");
+                }
             }
             ScanEvent::Finding(finding) => {
                 self.findings.push(finding);
                 self.selected_finding.get_or_insert(0);
-                self.status = format!("正在扫描，已发现 {} 个候选目录", self.findings.len());
+                if !self.cancel_requested {
+                    self.status = format!("正在扫描，已发现 {} 个候选目录", self.findings.len());
+                }
             }
             ScanEvent::Warning { path, message } => {
-                self.warnings += 1;
+                self.warnings = self.warnings.saturating_add(1);
                 let warning = format!("{} · {}", path.display(), message);
                 self.warning_log.push(warning.clone());
                 if self.warning_log.len() > 24 {
@@ -388,6 +539,7 @@ impl DiskloomApp {
             } => {
                 self.entries = entries;
                 self.status = completion_status("扫描完成", findings, &completeness);
+                self.scan_completeness = Some(completeness);
                 self.record_activity(self.status.clone());
             }
             ScanEvent::Cancelled {
@@ -397,6 +549,7 @@ impl DiskloomApp {
             } => {
                 self.entries = entries;
                 self.status = completion_status("扫描已取消，保留", findings, &completeness);
+                self.scan_completeness = Some(completeness);
                 self.record_activity(self.status.clone());
             }
         }
@@ -409,43 +562,13 @@ impl Default for DiskloomApp {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn progress_event_updates_visible_scan_state() {
-        let mut app = DiskloomApp::new();
-        app.scanning = true;
-        app.apply_event(ScanEvent::Progress {
-            entries: 128,
-            findings: 2,
-        });
-        assert_eq!(app.entries, 128);
-        assert!(app.status.contains("发现 2 个候选目录"));
-    }
-
-    #[test]
-    fn partial_completion_explains_incomplete_reason() {
-        let mut app = DiskloomApp::new();
-        let mut completeness = ScanCompleteness::default();
-        completeness.mark(IncompleteReason::EntryLimit);
-        app.apply_event(ScanEvent::Completed {
-            entries: 200_000,
-            findings: 4,
-            completeness,
-        });
-        assert!(app.status.contains("部分路径跳过"));
-        assert!(app.status.contains("目录项达到上限"));
-    }
-
-    #[test]
-    fn activity_history_stays_bounded() {
-        let mut app = DiskloomApp::new();
-        for index in 0..30 {
-            app.record_activity(format!("事件 {index}"));
+impl Drop for DiskloomApp {
+    fn drop(&mut self) {
+        if let Some(control) = &self.scan_control {
+            control.cancel();
         }
-        assert_eq!(app.activity.len(), 24);
-        assert!(app.activity[0].contains("事件 6"));
     }
 }
+
+#[cfg(test)]
+mod tests;

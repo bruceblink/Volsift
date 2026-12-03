@@ -1,0 +1,71 @@
+{
+  "updated_at": "2026-12-03T00:12:52.407837+00:00",
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "environment": {
+    "RUSTUP_TOOLCHAIN": "1.99.1",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_BUILD_JOBS": "4"
+  },
+  "current_step": "complete",
+  "gates": {
+    "final-fmt": {
+      "command": "cargo +1.99.1 fmt --all -- --check",
+      "status": "passed",
+      "exit_code": 0,
+      "log": "final-fmt.log"
+    },
+    "final-build": {
+      "command": "cargo +1.99.1 build -p diskloom-desktop --locked",
+      "status": "passed",
+      "exit_code": 0,
+      "log": "final-build.log"
+    },
+    "final-acceptance-build": {
+      "command": "cargo +1.99.1 build -p diskloom-desktop --features ui-acceptance --locked",
+      "status": "passed",
+      "exit_code": 0,
+      "log": "final-acceptance-build.log"
+    },
+    "final-test": {
+      "command": "cargo +1.99.1 test --workspace --locked",
+      "status": "passed",
+      "exit_code": 0,
+      "log": "final-test.log",
+      "test_summaries": [
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 8 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+      ]
+    },
+    "final-clippy": {
+      "command": "cargo +1.99.1 clippy --workspace --all-targets --locked -- -D warnings",
+      "status": "passed",
+      "exit_code": 0,
+      "log": "final-clippy.log"
+    },
+    "final-acceptance-clippy": {
+      "command": "cargo +1.99.1 clippy -p diskloom-desktop --all-targets --features ui-acceptance --locked -- -D warnings",
+      "status": "passed",
+      "exit_code": 0,
+      "log": "final-acceptance-clippy.log"
+    },
+    "scanner-unprivileged": {
+      "command": "setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all target/debug/deps/diskloom_scanner-ce74bdfada9e2aa9 --ignored --test-threads=1",
+      "status": "passed",
+      "exit_code": 0,
+      "log": "scanner-unprivileged.log",
+      "test_summaries": [
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s"
+      ]
+    }
+  },
+  "source_sha256_manifest": "final-source-sha256.txt",
+  "scope": "final source including explicit sheet redraw and asset registration; scanner unprivileged gate reused from same unchanged scanner source"
+}

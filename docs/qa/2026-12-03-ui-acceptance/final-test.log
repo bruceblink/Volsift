@@ -1,0 +1,92 @@
+   Compiling diskloom-scanner v0.1.0 (/home/sprite/diskloom-ui-20261203/crates/diskloom-scanner)
+   Compiling diskloom-cli v0.1.0 (/home/sprite/diskloom-ui-20261203/crates/diskloom-cli)
+   Compiling diskloom-desktop v0.1.0 (/home/sprite/diskloom-ui-20261203/apps/diskloom-desktop)
+   Compiling diskloom-rules v0.1.0 (/home/sprite/diskloom-ui-20261203/crates/diskloom-rules)
+   Compiling diskloom-core v0.1.0 (/home/sprite/diskloom-ui-20261203/crates/diskloom-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8m 36s
+     Running unittests src/main.rs (target/debug/deps/diskloom_cli-7ef50f553d580a1c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/diskloom_core-85b5f3280c06192c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/diskloom_desktop-265467d1c211a196)
+
+running 15 tests
+test tests::active_scan_freezes_scope_and_captures_limits ... ok
+test tests::changing_directory_invalidates_report_and_cleanup_selection_together ... ok
+test tests::cleanup_selection_rejects_stale_indices_and_totals_mark_partial_measurements ... ok
+test tests::activity_and_warning_history_stay_bounded_without_losing_total_warning_count ... ok
+test tests::completion_already_received_cannot_be_overwritten_by_late_cancel ... ok
+test tests::clearing_history_cannot_erase_current_report_warnings_or_state ... ok
+test tests::dropping_the_window_requests_worker_cancellation ... ok
+test tests::errors_are_visible_and_a_retry_resets_failed_state ... ok
+test tests::non_unicode_directory_survives_into_the_scan_request ... ok
+test tests::partial_completion_and_empty_state_explain_incomplete_reason ... ok
+test tests::queued_progress_cannot_overwrite_cancellation_and_partial_results_survive ... ok
+test tests::startup_requires_an_explicit_directory_and_picker_blocks_scan_start ... ok
+test volume::tests::capacity_ratio_handles_empty_full_unknown_and_extreme_volumes ... ok
+test volume::tests::chooses_the_longest_mount_prefix_without_accessing_the_path ... ok
+test volume::tests::formats_binary_units_through_large_volumes ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/deps/diskloom_desktop-3d4d107e4283a6ff)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/diskloom_rules-9f9c9d78d0780c35)
+
+running 1 test
+test tests::requires_project_marker_for_node_modules ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/diskloom_scanner-ed117247e6845005)
+
+running 10 tests
+test tests::cancel_during_measurement_marks_partial_finding ... ignored, requires unprivileged filesystem access; run explicitly as non-root
+test tests::permission_error_marks_finding_and_scan_partial ... ignored, requires unprivileged filesystem access; run explicitly as non-root
+test tests::cancel_on_started_prevents_enumeration_and_completed_event ... ok
+test tests::zero_budget_does_not_enumerate ... ok
+test tests::depth_limit_applies_inside_candidates ... ok
+test tests::hard_links_count_once_inside_a_finding ... ok
+test tests::independent_equal_size_and_mtime_files_are_counted_separately ... ok
+test tests::candidate_trees_and_roots_share_one_budget ... ok
+test tests::finds_project_artifacts_without_modifying_files ... ok
+test tests::symlinks_are_not_followed_but_debit_the_budget ... ok
+
+test result: ok. 8 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests diskloom_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests diskloom_desktop
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests diskloom_rules
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests diskloom_scanner
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

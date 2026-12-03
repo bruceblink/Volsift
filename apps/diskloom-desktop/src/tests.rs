@@ -1,0 +1,260 @@
+use super::*;
+use diskloom_core::{CleanupDisposition, SafetyClass};
+
+fn finding(bytes: u64, completeness: ScanCompleteness) -> Finding {
+    Finding {
+        rule_id: "rust.target".to_owned(),
+        path: PathBuf::from("/fixture/project/target"),
+        category: FindingCategory::GeneratedArtifact,
+        bytes,
+        item_count: 3,
+        completeness,
+        confidence: Confidence::High,
+        reason: "同级目录包含 Cargo.toml".to_owned(),
+        safety_class: SafetyClass::ReviewRequired,
+        cleanup_disposition: CleanupDisposition::ReportOnly,
+    }
+}
+
+fn partial(reason: IncompleteReason) -> ScanCompleteness {
+    let mut completeness = ScanCompleteness::default();
+    completeness.mark(reason);
+    completeness
+}
+
+#[test]
+fn startup_requires_an_explicit_directory_and_picker_blocks_scan_start() {
+    let mut app = DiskloomApp::new();
+    assert!(app.root_path.is_none());
+    assert!(app.prepare_scan().is_none());
+    assert!(!app.scanning);
+    app.select_root(PathBuf::from("/fixture/project"));
+    app.choosing_directory = true;
+    assert!(!app.can_choose_directory());
+    assert!(app.prepare_scan().is_none());
+    app.choosing_directory = false;
+    assert!(app.can_start_scan());
+    assert!(app.prepare_scan().is_some());
+    assert!(
+        app.prepare_scan().is_none(),
+        "a second worker must not start"
+    );
+}
+
+#[test]
+fn changing_directory_invalidates_report_and_cleanup_selection_together() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/a"));
+    app.apply_event(ScanEvent::Finding(finding(
+        1_024,
+        ScanCompleteness::Complete,
+    )));
+    app.apply_event(ScanEvent::Warning {
+        path: PathBuf::from("/fixture/a/private"),
+        message: "denied".to_owned(),
+    });
+    app.apply_event(ScanEvent::Completed {
+        entries: 7,
+        findings: 1,
+        completeness: partial(IncompleteReason::IoError),
+    });
+    app.update_cleanup_selection(0);
+    app.select_root(PathBuf::from("/fixture/b"));
+    assert!(app.findings.is_empty());
+    assert!(app.cleanup_selected.is_empty());
+    assert!(app.selected_finding.is_none());
+    assert!(app.scan_completeness.is_none());
+    assert_eq!((app.entries, app.warnings), (0, 0));
+    assert!(app.warning_log.is_empty());
+    assert!(app.empty_findings_message().contains("尚未扫描"));
+    assert!(
+        !app.activity.is_empty(),
+        "changing scope must preserve the audit history"
+    );
+}
+
+#[test]
+fn active_scan_freezes_scope_and_captures_limits() {
+    let mut app = DiskloomApp::new();
+    let original = PathBuf::from("/fixture/研究目录");
+    app.select_root(original.clone());
+    app.scan_depth = 7;
+    app.scan_entry_limit = 10_000;
+    let (request, _) = app.prepare_scan().unwrap();
+    app.select_root(PathBuf::from("/fixture/other"));
+    app.scan_depth = 30;
+    assert_eq!(app.root_path.as_ref(), Some(&original));
+    assert_eq!(request.roots, vec![original]);
+    assert_eq!((request.max_depth, request.max_entries), (7, 10_000));
+}
+
+#[test]
+fn queued_progress_cannot_overwrite_cancellation_and_partial_results_survive() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/project"));
+    app.prepare_scan().unwrap();
+    assert!(app.request_cancel());
+    assert!(!app.request_cancel());
+    app.apply_event(ScanEvent::Progress {
+        entries: 128,
+        findings: 1,
+    });
+    app.apply_event(ScanEvent::Finding(finding(
+        512,
+        partial(IncompleteReason::Cancelled),
+    )));
+    assert_eq!(app.status, "正在取消扫描");
+    assert_eq!(app.entries, 128);
+    app.apply_event(ScanEvent::Cancelled {
+        entries: 129,
+        findings: 1,
+        completeness: partial(IncompleteReason::Cancelled),
+    });
+    app.finish_scan(Ok(()));
+    assert!(!app.scanning);
+    assert!(app.scan_control.is_none());
+    assert_eq!(app.findings.len(), 1);
+    assert!(app.status.contains("扫描已取消"));
+    assert_eq!(
+        app.scan_completeness,
+        Some(partial(IncompleteReason::Cancelled))
+    );
+    assert!(app.can_start_scan());
+}
+
+#[test]
+fn completion_already_received_cannot_be_overwritten_by_late_cancel() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/project"));
+    app.prepare_scan().unwrap();
+    app.apply_event(ScanEvent::Completed {
+        entries: 12,
+        findings: 0,
+        completeness: ScanCompleteness::Complete,
+    });
+    let completed = app.status.clone();
+    assert!(!app.request_cancel());
+    assert_eq!(app.status, completed);
+    app.finish_scan(Ok(()));
+    assert!(app.empty_findings_message().contains("已完成，未发现"));
+}
+
+#[test]
+fn errors_are_visible_and_a_retry_resets_failed_state() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/missing"));
+    app.prepare_scan().unwrap();
+    app.finish_scan(Err("扫描根目录不是目录".to_owned()));
+    assert!(app.scan_failed);
+    assert!(app.status.contains("扫描失败"));
+    assert!(app.empty_findings_message().contains("扫描失败"));
+    assert!(app.can_start_scan());
+    app.prepare_scan().unwrap();
+    assert!(!app.scan_failed);
+    assert!(app.scan_completeness.is_none());
+}
+
+#[test]
+fn clearing_history_cannot_erase_current_report_warnings_or_state() {
+    let mut app = DiskloomApp::new();
+    app.apply_event(ScanEvent::Warning {
+        path: PathBuf::from("/fixture/private"),
+        message: "denied".to_owned(),
+    });
+    app.apply_event(ScanEvent::Completed {
+        entries: 18,
+        findings: 0,
+        completeness: partial(IncompleteReason::IoError),
+    });
+    let status = app.status.clone();
+    app.clear_activity_confirm = true;
+    app.clear_activity_history();
+    assert!(app.activity.is_empty());
+    assert!(!app.clear_activity_confirm);
+    assert_eq!(app.warnings, 1);
+    assert_eq!(app.warning_log.len(), 1);
+    assert_eq!(app.status, status);
+    assert_eq!(
+        app.scan_completeness,
+        Some(partial(IncompleteReason::IoError))
+    );
+}
+
+#[test]
+fn cleanup_selection_rejects_stale_indices_and_totals_mark_partial_measurements() {
+    let mut app = DiskloomApp::new();
+    app.findings
+        .push(finding(u64::MAX, ScanCompleteness::Complete));
+    app.findings
+        .push(finding(1, partial(IncompleteReason::DepthLimit)));
+    app.update_cleanup_selection(0);
+    app.update_cleanup_selection(1);
+    app.update_cleanup_selection(99);
+    assert_eq!(app.cleanup_totals(), (2, u64::MAX, 1));
+    app.update_cleanup_selection(0);
+    assert_eq!(app.cleanup_totals(), (1, 1, 1));
+    app.update_cleanup_selection(1);
+    assert_eq!(app.cleanup_totals(), (0, 0, 0));
+}
+
+#[test]
+fn partial_completion_and_empty_state_explain_incomplete_reason() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/project"));
+    app.apply_event(ScanEvent::Completed {
+        entries: 200_000,
+        findings: 0,
+        completeness: partial(IncompleteReason::EntryLimit),
+    });
+    assert!(app.status.contains("部分路径跳过"));
+    assert!(app.status.contains("目录项达到上限"));
+    assert!(app.empty_findings_message().contains("统计不完整"));
+    assert!(
+        completeness_label(&partial(IncompleteReason::DepthLimit)).contains("目录深度达到上限")
+    );
+}
+
+#[test]
+fn activity_and_warning_history_stay_bounded_without_losing_total_warning_count() {
+    let mut app = DiskloomApp::new();
+    for index in 0..30 {
+        app.apply_event(ScanEvent::Warning {
+            path: PathBuf::from(format!("/fixture/{index}")),
+            message: "denied".to_owned(),
+        });
+    }
+    assert_eq!(app.activity.len(), 24);
+    assert_eq!(app.warning_log.len(), 24);
+    assert_eq!(app.warnings, 30);
+    assert!(app.activity[0].contains("/fixture/6"));
+}
+
+#[cfg(unix)]
+#[test]
+fn non_unicode_directory_survives_into_the_scan_request() {
+    use std::os::unix::ffi::OsStringExt;
+    let mut app = DiskloomApp::new();
+    let path = PathBuf::from(std::ffi::OsString::from_vec(
+        b"/fixture/project-\xff".to_vec(),
+    ));
+    app.select_root(path.clone());
+    let (request, _) = app.prepare_scan().unwrap();
+    assert_eq!(request.roots, vec![path]);
+}
+
+#[test]
+fn dropping_the_window_requests_worker_cancellation() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/does-not-need-to-exist"));
+    let (request, control) = app.prepare_scan().unwrap();
+    drop(app);
+    let mut cancelled = false;
+    // A cancelled scanner exits before touching its root; no private control internals are needed.
+    scan(&request, &control, |event| {
+        if matches!(event, ScanEvent::Cancelled { .. }) {
+            cancelled = true;
+        }
+    })
+    .unwrap();
+    assert!(cancelled);
+}
