@@ -1,0 +1,31 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Checking diskloom-desktop v0.1.0 (/home/sprite/diskloom-access-20261203/apps/diskloom-desktop)
+error: this `if` statement can be collapsed
+   --> apps/diskloom-desktop/src/pages.rs:757:9
+    |
+757 | /         if let Some(volume) = volume {
+758 | |             if let Some(fraction) = used_fraction(volume) {
+759 | |                 summary = summary
+760 | |                     .child(
+...   |
+793 | |         }
+    | |_________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#collapsible_if
+    = note: `-D clippy::collapsible-if` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::collapsible_if)]`
+help: collapse nested if block
+    |
+757 ~         if let Some(volume) = volume
+758 ~             && let Some(fraction) = used_fraction(volume) {
+759 |                 summary = summary
+...
+791 |                     );
+792 ~             }
+    |
+
+error: could not compile `diskloom-desktop` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `diskloom-desktop` (lib test) due to 1 previous error

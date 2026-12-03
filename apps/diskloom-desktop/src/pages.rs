@@ -1,5 +1,6 @@
 //! Diskloom 页面内容和扫描结果组件。
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
@@ -7,11 +8,13 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px, relative};
+use gpui_kit::{
+    AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px, relative,
+};
 
 use super::finding_list::{copy_path_button, finding_card, selectable_text};
 use super::overview::{OverviewSummary, candidate_legend, space_chart};
+use super::path_text::PathText;
 use super::volume::{used_fraction, used_percent};
 use super::{
     DiskloomApp, border, brand_cyan, brand_lime, canvas, completeness_label, format_bytes, muted,
@@ -37,41 +40,75 @@ impl DiskloomApp {
         let volume = self
             .selected_volume
             .and_then(|index| self.volumes.get(index));
+        // The wide hero is fixed; only its context and the report below
+        // scroll. At minimum sizes keep the existing fixed top action strip,
+        // so a long path or tall chart cannot push cancellation out of view.
+        let context = v_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(10.0))
+            .child(self.disk_summary(cx))
+            .child(self.volume_details());
         let cards = if compact {
-            v_flex()
-        } else {
-            h_flex().items_stretch()
-        }
-        .w_full()
-        .min_w(px(0.0))
-        .gap(px(16.0))
-        .child(
-            div()
-                .min_w(px(0.0))
-                .when(!compact, |this| this.flex_1())
-                .child(space_chart(volume, &overview)),
-        )
-        .child(
-            div()
-                .min_w(px(0.0))
-                .when(!compact, |this| this.flex_1())
-                .child(
-                    v_flex()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .gap(px(12.0))
-                        .child(self.disk_summary(cx))
-                        .child(self.volume_details()),
-                ),
-        );
-        self.panel(
-            "磁盘概览",
-            "选择目录后分析开发产物与缓存。只读取元数据，不修改、移动或删除文件。",
             v_flex()
                 .w_full()
                 .min_w(px(0.0))
-                .gap(px(20.0))
-                .child(cards)
+                .gap(px(12.0))
+                .child(space_chart(volume, &overview, true))
+                .child(context)
+                .into_any_element()
+        } else {
+            h_flex()
+                .w_full()
+                .h(px(344.0))
+                .min_w(px(0.0))
+                .flex_shrink_0()
+                .items_stretch()
+                .gap(px(16.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .h_full()
+                        .child(space_chart(volume, &overview, false)),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .min_h(px(0.0))
+                        .gap(px(8.0))
+                        .p(px(12.0))
+                        .rounded(px(12.0))
+                        .bg(surface())
+                        .border_1()
+                        .border_color(border())
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .min_w(px(0.0))
+                                .pr(px(8.0))
+                                .child(context)
+                                .overflow_y_scrollbar()
+                                .id("overview-context-scroll"),
+                        )
+                        .child(self.overview_controls(false, cx)),
+                )
+                .into_any_element()
+        };
+        let (body, controls) = if compact {
+            (
+                v_flex().w_full().min_w(px(0.0)).gap(px(12.0)).child(cards),
+                self.overview_controls(true, cx),
+            )
+        } else {
+            (v_flex().w_full().min_w(px(0.0)).gap(px(12.0)), cards)
+        };
+        self.panel(
+            "磁盘概览",
+            "选择目录后分析开发产物与缓存。只读取元数据，不修改、移动或删除文件。",
+            body.child(self.finding_list(&overview.top_indices, cx))
                 .child(
                     v_flex()
                         .w_full()
@@ -105,9 +142,8 @@ impl DiskloomApp {
                                     "尚未完成扫描，选择目录后手动启动。"
                                 }),
                         ),
-                )
-                .child(self.finding_list(&overview.top_indices, cx)),
-            Some(self.scan_controls(cx)),
+                ),
+            Some(controls),
         )
     }
 
@@ -512,6 +548,68 @@ impl DiskloomApp {
             .into_any_element()
     }
 
+    /// Overview has one main task action. During scanning the same area
+    /// presents a cancellation control, not a second scan admission path.
+    fn overview_controls(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        let choose = Button::new("overview-choose-directory")
+            .ghost()
+            .icon(IconName::FolderOpen)
+            .h(px(44.0))
+            .disabled(!self.can_choose_directory())
+            .label(if self.choosing_directory {
+                "等待目录选择…"
+            } else if cfg!(feature = "mas-sandbox") {
+                "添加授权目录"
+            } else {
+                "选择扫描目录"
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.choose_directory(cx)));
+        let task = if self.scanning {
+            Button::new("overview-cancel-scan")
+                .secondary()
+                .h(px(44.0))
+                .disabled(self.cancel_requested || self.scan_completeness.is_some())
+                .label(if self.cancel_requested {
+                    "正在取消…"
+                } else if self.scan_completeness.is_some() {
+                    "等待任务退出…"
+                } else {
+                    "取消扫描"
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_scan(cx)))
+        } else {
+            Button::new("overview-start-scan")
+                .primary()
+                .h(px(44.0))
+                .min_w(px(176.0))
+                .icon(IconName::Play)
+                .disabled(!self.can_start_scan())
+                .label(if self.scan_completeness.is_some() || self.scan_failed {
+                    "重新只读扫描"
+                } else {
+                    "开始只读扫描"
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx)))
+        };
+        if compact {
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(choose)
+                .child(task)
+                .into_any_element()
+        } else {
+            h_flex()
+                .w_full()
+                .gap(px(8.0))
+                .flex_wrap()
+                .child(choose)
+                .child(task.flex_1())
+                .into_any_element()
+        }
+    }
+
     /// 固定在页面滚动区上方，始终可开始或取消扫描。
     fn scan_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         h_flex()
@@ -612,82 +710,90 @@ impl DiskloomApp {
         let volume = self
             .selected_volume
             .and_then(|index| self.volumes.get(index));
-        let total_text = volume
-            .map(|volume| format_bytes(volume.total_space))
-            .unwrap_or_else(|| {
-                if self.volume_loading {
-                    "读取中".to_owned()
-                } else {
-                    "暂无容量信息".to_owned()
-                }
-            });
-        let mut summary = v_flex()
-            .w_full()
-            .min_w(px(0.0))
-            .gap(px(14.0))
-            .p(px(20.0))
-            .rounded(px(12.0))
-            .bg(surface())
-            .border_1()
-            .border_color(border())
-            .child(div().text_color(muted()).child("卷容量"))
-            .child(
-                div()
-                    .text_2xl()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(total_text),
-            )
-            .child(div().whitespace_normal().child(self.volume_label()))
-            .child(
-                Button::new("refresh-volumes")
-                    .ghost()
-                    .disabled(!self.can_refresh_volumes())
-                    .label(if self.volume_loading {
-                        "正在刷新容量…"
-                    } else {
-                        "刷新卷容量"
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh_volumes(cx))),
-            );
-        if let Some(volume) = volume {
-            if let Some(fraction) = used_fraction(volume) {
-                summary = summary
-                    .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .h(px(14.0))
-                            .rounded(px(7.0))
-                            .overflow_hidden()
-                            .bg(brand_lime())
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(px(0.0))
-                                    .top(px(0.0))
-                                    .w(relative(fraction))
-                                    .h_full()
-                                    .bg(brand_cyan()),
-                            ),
-                    )
-                    .child(div().text_color(muted()).whitespace_normal().child(format!(
-                        "已用 {}（{}%） · 可用 {}",
-                        format_bytes(volume.total_space.saturating_sub(volume.available_space)),
-                        used_percent(volume).unwrap_or(0),
-                        format_bytes(volume.available_space.min(volume.total_space))
-                    )));
-            }
-            summary = summary.child(
-                div()
-                    .text_color(muted())
-                    .whitespace_normal()
-                    .child("青色表示已用，绿色表示可用；卷容量不等于候选逻辑长度。"),
-            );
+        let total = volume
+            .map(|v| format_bytes(v.total_space))
+            .unwrap_or_else(|| "未知".to_owned());
+        let mut summary = v_flex().w_full().min_w(px(0.0)).gap(px(6.0)).child(
+            h_flex()
+                .w_full()
+                .min_w(px(0.0))
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .whitespace_normal()
+                                .child(total),
+                        )
+                        .child(
+                            div()
+                                .text_color(muted())
+                                .text_sm()
+                                .whitespace_normal()
+                                .child(self.volume_label()),
+                        ),
+                )
+                .child(
+                    Button::new("refresh-volumes")
+                        .ghost()
+                        .icon(IconName::RefreshCw)
+                        .h(px(40.0))
+                        .disabled(!self.can_refresh_volumes())
+                        .label(if self.volume_loading {
+                            "正在刷新容量…"
+                        } else {
+                            "刷新卷容量"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh_volumes(cx))),
+                ),
+        );
+        if let Some(volume) = volume
+            && let Some(fraction) = used_fraction(volume)
+        {
+            summary = summary
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(12.0))
+                        .rounded(px(6.0))
+                        .overflow_hidden()
+                        .bg(brand_lime())
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(0.0))
+                                .top(px(0.0))
+                                .w(relative(fraction))
+                                .h_full()
+                                .bg(brand_cyan()),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_color(muted())
+                        .text_sm()
+                        .whitespace_normal()
+                        .child(format!(
+                            "已用 {}（{}%） · 可用 {}",
+                            format_bytes(volume.total_space.saturating_sub(volume.available_space)),
+                            used_percent(volume).unwrap_or(0),
+                            format_bytes(volume.available_space.min(volume.total_space))
+                        )),
+                );
         }
         summary
             .child(
                 div()
                     .text_color(muted())
+                    .text_sm()
                     .whitespace_normal()
                     .child(self.volume_snapshot_label()),
             )
@@ -698,28 +804,33 @@ impl DiskloomApp {
         v_flex()
             .w_full()
             .min_w(px(0.0))
-            .gap(px(12.0))
-            .p(px(20.0))
-            .rounded(px(12.0))
-            .bg(surface())
-            .border_1()
+            .gap(px(4.0))
+            .border_t_1()
             .border_color(border())
-            .child(div().text_lg().child("扫描范围"))
+            .pt(px(8.0))
+            .child(div().text_color(muted()).text_sm().child("扫描范围"))
             .child(selectable_text(
                 "overview-root".to_owned(),
                 self.root_label(),
             ))
-            .child(
-                div()
-                    .text_color(muted())
-                    .whitespace_normal()
-                    .child("使用上方按钮选择目录。切换容量显示卷不会改变扫描范围。"),
+            .children(
+                self.root_path
+                    .as_deref()
+                    .is_some_and(|path| PathText::new(path).encoded)
+                    .then(|| {
+                        div()
+                            .text_color(muted())
+                            .text_sm()
+                            .whitespace_normal()
+                            .child("扫描范围使用无损原生路径编码。")
+                    }),
             )
             .child(
                 div()
-                    .text_color(success())
+                    .text_color(muted())
+                    .text_sm()
                     .whitespace_normal()
-                    .child("本地处理 · 不上传扫描内容 · 不修改文件"),
+                    .child("切换容量显示卷不会改变扫描范围。"),
             )
             .into_any_element()
     }
@@ -753,31 +864,7 @@ impl DiskloomApp {
                                 .h(px(40.0))
                                 .label("查看详情")
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.selected_finding = Some(index);
-                                    if let Some(finding) = this.findings.get(index).cloned() {
-                                        window.open_sheet(cx, move |sheet, _, _| {
-                                            sheet
-                                                .title("发现项详情")
-                                                .size(px(480.0))
-                                                .on_close(|_, window, _| window.refresh())
-                                                .child(
-                                                    finding_card(&finding, "sheet", index, false)
-                                                        .child(copy_path_button(
-                                                            "sheet-copy-path".to_owned(),
-                                                            &finding,
-                                                        ))
-                                                        .child(
-                                                            div()
-                                                                .text_color(muted())
-                                                                .whitespace_normal()
-                                                                .child(SIZE_LIMITATION),
-                                                        ),
-                                                )
-                                        });
-                                    }
-                                    cx.notify();
-                                    // 窗口层的抽屉必须在当前尺寸下立即重绘。
-                                    window.refresh();
+                                    this.open_finding_detail(index, window, cx);
                                 })),
                         )
                         .child(copy_path_button(format!("finding-copy-{index}"), finding)),
@@ -785,6 +872,44 @@ impl DiskloomApp {
             }));
         }
         list.into_any_element()
+    }
+
+    pub(super) fn select_finding_for_detail(
+        &mut self,
+        index: usize,
+    ) -> Option<diskloom_core::Finding> {
+        let finding = self.findings.get(index)?.clone();
+        self.selected_finding = Some(index);
+        Some(finding)
+    }
+
+    pub(super) fn open_finding_detail(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(finding) = self.select_finding_for_detail(index) else {
+            return;
+        };
+        window.open_sheet(cx, move |sheet, _, _| {
+            sheet
+                .title("发现项详情")
+                .size(px(480.0))
+                .on_close(|_, window, _| window.refresh())
+                .child(
+                    finding_card(&finding, "sheet", index, false)
+                        .child(copy_path_button("sheet-copy-path".to_owned(), &finding))
+                        .child(
+                            div()
+                                .text_color(muted())
+                                .whitespace_normal()
+                                .child(SIZE_LIMITATION),
+                        ),
+                )
+        });
+        cx.notify();
+        window.refresh();
     }
 
     fn finding_detail(&self) -> AnyElement {

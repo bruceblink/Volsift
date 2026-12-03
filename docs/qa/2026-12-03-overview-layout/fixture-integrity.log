@@ -1,0 +1,16 @@
+fixture/project-01/node_modules/artifact.bin: OK
+fixture/project-01/package.json: OK
+fixture/project-02/Cargo.toml: OK
+fixture/project-02/target/artifact.bin: OK
+fixture/project-03/node_modules/artifact.bin: OK
+fixture/project-03/package.json: OK
+fixture/project-04/Cargo.toml: OK
+fixture/project-04/target/artifact.bin: OK
+fixture/project-05/node_modules/artifact.bin: OK
+fixture/project-05/package.json: OK
+fixture/project-06/Cargo.toml: OK
+fixture/project-06/target/artifact.bin: OK
+fixture/project-07/node_modules/artifact.bin: OK
+fixture/project-07/package.json: OK
+fixture/project-08/Cargo.toml: OK
+fixture/project-08/target/artifact.bin: OK

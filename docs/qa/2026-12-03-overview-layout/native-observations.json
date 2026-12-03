@@ -1,0 +1,57 @@
+{
+  "host": "Linux x86_64 / Xvfb :100 / software Vulkan / LXQt native directory chooser / GPUI Kit 0.11.0",
+  "build": "ui-acceptance binary without synthetic scenario variables",
+  "source_commit": "3c5ed9954cd31de55616a4a03fb11aaca399dbfa",
+  "selection": "User-selected isolated fixture directory via actual native picker",
+  "scan": {
+    "entries": 32,
+    "findings": 8,
+    "warnings": 0,
+    "expected_logical_bytes": 1179648,
+    "expected_fixture_files": 16,
+    "fixture_files_unchanged": 16
+  },
+  "ranked_detail": {
+    "first": "project-08/target",
+    "first_bytes": 262144,
+    "second": "project-07/node_modules",
+    "second_bytes": 229376,
+    "drawer": "First row opened actual project-08/target, rule rust.target, 262144 bytes; Escape dismissed the sheet before resizing."
+  },
+  "layout": "First iteration exposed fixed hero clipping; corrected full-size capture shows chart, scope and controls without overlap. At minimum size controls remain fixed and content scrolls. Final screenshot compared with the original prototype and earlier captures. Exact styling, ring geometry and compact content density still differ.",
+  "scope_exclusions": "No actual cancellation, permission-denial UI, refresh repeat, screen reader or native macOS/Windows execution in this increment. No 1:1 pixel parity. Screenshots are JPEG conversions at original dimensions; unmodified PNG originals remain in the QA workspace.",
+  "screenshots": [
+    {
+      "file": "overview-wide-final.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Corrected initial layout: no chart overlap, capacity/root/actions simultaneously visible",
+      "sha256": "38c273dc2875f0fc56b70c5228cc488747a8788018498dfdae8de4913d8430ca",
+      "original_png": "overview-wide-final.png",
+      "original_png_sha256": "21b88a6559fde2a5f5a730628a49bdf7686ae7d7f67dd1e8fe45a5b4af9df7f7"
+    },
+    {
+      "file": "overview-wide-scanned.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Real eight-finding scan, descending ranked rows and fixed right action area",
+      "sha256": "1ed228c47b2cd63d104e5fa8c24f43a277954c5757d9a55ebacc517ee8a212d7",
+      "original_png": "overview-wide-scanned.png",
+      "original_png_sha256": "3f6e1bded93f12ba25aef0a3164dd859f0503f5c3d351ed1f1e62f169a7bf8d3"
+    },
+    {
+      "file": "overview-wide-detail.jpg",
+      "dimensions": "1440x900",
+      "purpose": "First ranked row opens detail for project-08/target (262144 bytes)",
+      "sha256": "408346de2184262c38b1ce44f237007d3d069209826f9e6a4a212d1f23d3fbd7",
+      "original_png": "overview-wide-detail.png",
+      "original_png_sha256": "587a26774643f80b19ff1a88a8eb4fd2c0abb3594ea4c5b48c22e5ea690bb326"
+    },
+    {
+      "file": "overview-compact.jpg",
+      "dimensions": "980x640",
+      "purpose": "After Escape and resize: three rings and fixed task action remain visible",
+      "sha256": "729c7b4bc28fdfe03191b7bcc8b86638e00f3da5d9cd7a4e110af509a01b7f7f",
+      "original_png": "overview-compact.png",
+      "original_png_sha256": "ec186e285b9d5103530957f45275af86c39085053a418de8dfc7a7f2872610bf"
+    }
+  ]
+}

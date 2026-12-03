@@ -1,9 +1,10 @@
 //! GPUI Kit 窗口布局和全局导航。
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{
-    Disableable as _, Selectable as _,
-    button::{Button, ButtonVariants as _},
+    Disableable as _, Icon, Selectable as _,
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex, v_flex,
 };
 use gpui_kit::{
@@ -31,13 +32,52 @@ impl Render for DiskloomApp {
             .bg(surface())
             .border_r_1()
             .border_color(border())
+            .child(
+                h_flex()
+                    .gap(px(10.0))
+                    .items_center()
+                    .p(px(8.0))
+                    .child(Icon::new(IconName::LayoutDashboard).text_color(brand_cyan()))
+                    .child(
+                        v_flex()
+                            .min_w(px(0.0))
+                            .gap(px(3.0))
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .child("Diskloom"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted())
+                                    .whitespace_normal()
+                                    .child("本地磁盘分析"),
+                            ),
+                    ),
+            )
             .children(NAV_ITEMS.into_iter().map(|(key, label)| {
+                let icon = match key {
+                    "overview" => IconName::ChartPie,
+                    "scan" => IconName::Search,
+                    "findings" => IconName::Folder,
+                    "cleanup" => IconName::Inbox,
+                    "activity" => IconName::FileText,
+                    _ => IconName::Settings,
+                };
                 let key = key.to_owned();
                 let selected = active_page == key;
                 Button::new(format!("nav-{key}"))
-                    .ghost()
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .foreground(rgb(0xF6F8FB).into())
+                            .hover(rgb(0x26354D).into())
+                            .active(rgb(0x2563BE).into()),
+                    )
                     .h(px(44.0))
                     .selected(selected)
+                    .icon(icon)
                     .label(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.active_page = key.clone();

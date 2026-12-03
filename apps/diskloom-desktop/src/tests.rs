@@ -340,3 +340,37 @@ fn cancel_does_not_finish_the_clock_until_the_worker_has_exited() {
     app.finish_scan(Ok(()));
     assert!(!app.scan_timing.as_ref().unwrap().is_running());
 }
+
+#[test]
+fn overview_detail_uses_the_original_report_index_and_rejects_stale_indices() {
+    let mut app = DiskloomApp::new();
+    let mut small = finding(10, ScanCompleteness::Complete);
+    small.path = PathBuf::from("/fixture/project/a/target");
+    let mut large = finding(900, ScanCompleteness::Complete);
+    large.path = PathBuf::from("/fixture/project/b/target");
+    app.apply_event(ScanEvent::Finding(small.clone()));
+    app.apply_event(ScanEvent::Finding(large.clone()));
+    let overview = crate::overview::OverviewSummary::from_findings(&app.findings);
+    assert_eq!(overview.top_indices, vec![1, 0]);
+    assert_eq!(
+        app.select_finding_for_detail(overview.top_indices[0]),
+        Some(large)
+    );
+    assert_eq!(app.selected_finding, Some(1));
+    assert_eq!(app.select_finding_for_detail(99), None);
+    assert_eq!(app.selected_finding, Some(1));
+    app.reset_report();
+    assert!(app.select_finding_for_detail(1).is_none());
+    assert!(app.selected_finding.is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn overview_root_label_preserves_non_unicode_path_bytes() {
+    use std::os::unix::ffi::OsStringExt;
+    let mut app = DiskloomApp::new();
+    let path = PathBuf::from(std::ffi::OsString::from_vec(b"/fixture/\xff".to_vec()));
+    app.select_root(path.clone());
+    assert_eq!(app.root_path, Some(path));
+    assert_eq!(app.root_label(), "unix-bytes-hex:2f666978747572652fff");
+}

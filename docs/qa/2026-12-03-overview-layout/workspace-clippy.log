@@ -1,0 +1,4 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Checking diskloom-desktop v0.1.0 (/home/sprite/diskloom-access-20261203/apps/diskloom-desktop)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 28.24s

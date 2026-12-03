@@ -1,0 +1,69 @@
+{
+  "baseline": "879d773314203ab8f69da091f86b451117726c41",
+  "source_commit": "3c5ed9954cd31de55616a4a03fb11aaca399dbfa",
+  "source_tree": "d920417f200541b4567f3ef3effffd6e43391f79",
+  "host": "Linux x86_64",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "gates": {
+    "fmt": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo fmt --all -- --check",
+      "log": "fmt.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "workspace-test": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo test --workspace --lib --bins --locked --offline",
+      "log": "workspace-test.log",
+      "log_sha256": "ec5ff2bf660232bb5adf443417abcc56988602748881823fee7a7e56edf677a2"
+    },
+    "workspace-clippy": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo clippy --workspace --all-targets --locked --offline -- -D warnings",
+      "log": "workspace-clippy.log",
+      "log_sha256": "15f9b53803f5c5b11f34ecbb15ca98ccd791269adfe05254a4c56a351cd97081"
+    },
+    "fixture-clippy": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo clippy -p diskloom-desktop --all-targets --features ui-acceptance --locked --offline -- -D warnings",
+      "log": "fixture-clippy.log",
+      "log_sha256": "6a73b1d23a986fb1146cbfd0383a6bf2ab0e3239bd7d73a9a37bab05add0c70b"
+    },
+    "fixture-build": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo build -p diskloom-desktop --features ui-acceptance --locked --offline",
+      "log": "fixture-build.log",
+      "log_sha256": "0dc3c4c4ee99dd8877f067d64ffaa113ba2f3dfd6a7163f748ee20315bf0e014"
+    },
+    "scanner-unprivileged": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all /home/sprite/diskloom-ui-20261203/target/debug/deps/diskloom_scanner-ed117247e6845005 --ignored --test-threads=1",
+      "log": "scanner-unprivileged.log",
+      "log_sha256": "7d1c9b97ab2f2412f7f2078458ec3d643fbaeb3cac2c65a3a0f07009902231b9"
+    }
+  },
+  "workspace_tests": {
+    "passed": 66,
+    "failed": 0,
+    "ignored": 2,
+    "scope": "--lib --bins on final source; full workspace including doc-tests passed before the final equivalent let-chain lint correction"
+  },
+  "separate_scanner_tests": {
+    "passed": 2,
+    "failed": 0
+  },
+  "distinct_passed": 68,
+  "native_ui_acceptance": {
+    "status": "passed_scoped",
+    "observations": "native-observations.json",
+    "capture_count": 4
+  },
+  "native_macos_runtime": "not_run",
+  "prototype_pixel_parity": "not_established"
+}

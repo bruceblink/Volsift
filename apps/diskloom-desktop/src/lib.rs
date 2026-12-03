@@ -207,7 +207,7 @@ impl DiskloomApp {
     fn root_label(&self) -> String {
         self.root_path
             .as_ref()
-            .map(|path| path.display().to_string())
+            .map(|path| path_text::PathText::new(path).text)
             .unwrap_or_else(|| "尚未选择目录".to_owned())
     }
 

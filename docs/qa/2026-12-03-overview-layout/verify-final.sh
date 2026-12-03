@@ -1,0 +1,21 @@
+#!/bin/bash
+set -u
+cd /home/sprite/diskloom-access-20261203
+q=/home/sprite/diskloom-overview-layout-qa-20261203
+export RUSTUP_TOOLCHAIN=1.99.1 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=/home/sprite/diskloom-ui-20261203/target
+exec 9>"$q/final-validation.lock"
+flock -n 9 || exit 0
+run() {
+  name="$1"; shift
+  if [ -f "$q/$name.exit" ]; then return; fi
+  printf '%s\n' "$name" > "$q/step"
+  printf '%s\n' "$*" > "$q/$name.command"
+  "$@" > "$q/$name.log" 2>&1
+  printf '%s\n' "$?" > "$q/$name.exit"
+}
+run fmt cargo fmt --all -- --check
+run workspace-test cargo test --workspace --lib --bins --locked --offline
+run workspace-clippy cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+run fixture-clippy cargo clippy -p diskloom-desktop --all-targets --features ui-acceptance --locked --offline -- -D warnings
+run fixture-build cargo build -p diskloom-desktop --features ui-acceptance --locked --offline
+printf '%s\n' complete > "$q/step"
