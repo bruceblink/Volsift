@@ -1,0 +1,16 @@
+{
+  "样例项目-02-长路径验收/package.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+  "样例项目-04-长路径验收/package.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+  "rust项目/Cargo.toml": "0e05481a149afa6ff51767f6113ef304ac72881d8aafe2563fa73dae078c750e",
+  "样例项目-05-长路径验收/package.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+  "样例项目-01-长路径验收/package.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+  "样例项目-03-长路径验收/package.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+  "样例项目-06-长路径验收/package.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+  "样例项目-06-长路径验收/node_modules/fixture.dat": "46eea57c5736893fe9554f53f08b53c20e6772f693e4abb343d2d2aeb4d730db",
+  "样例项目-03-长路径验收/node_modules/fixture.dat": "30c16fc2546e973bb4d516edbfcdc92b15ad2dec07f6758c42a7ae344f9ea856",
+  "样例项目-01-长路径验收/node_modules/fixture.dat": "916b144867c340614f515c7b0e5415c74832d899c05264ded2a277a6e81d81ff",
+  "样例项目-05-长路径验收/node_modules/fixture.dat": "dc6870ba3f764a80c3a65d19f0af9f1e2349613719e41babe0b5f913c0dd52b0",
+  "rust项目/target/fixture.bin": "29253e4a699712fa2e7c53548a57027ec2de33d51e7a51d2b75fdbd102eb50e5",
+  "样例项目-04-长路径验收/node_modules/fixture.dat": "de8aca1d7b8910126b9b62a261f5eaa8f8a68cb245dbd9c7b05db3db3c71dbab",
+  "样例项目-02-长路径验收/node_modules/fixture.dat": "964e0165a36948b60ea2e603b1641612b64713783b789275dc51b4f260d5e0a1"
+}

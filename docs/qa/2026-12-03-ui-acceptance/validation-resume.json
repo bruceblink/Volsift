@@ -1,0 +1,10 @@
+{
+  "reason": "The validation environment restarted and relaunched retained services. The interrupted Clippy run had no exit result. Duplicate build/UI services were stopped and their task-owned entry scripts retired.",
+  "source": "All 11 source/manifest files still match final-source-sha256.txt.",
+  "retained_results": "Previously completed format, default/feature builds, workspace tests and native UI evidence are reused. The original passed default-build log was restored from the locally preserved copy; the duplicate interrupted build log is archived separately.",
+  "resumed_gates": [
+    "final-clippy",
+    "final-acceptance-clippy"
+  ],
+  "guard": "The resume script checks source hashes and skips already passed Clippy gates on restart."
+}
