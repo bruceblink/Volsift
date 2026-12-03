@@ -1,0 +1,96 @@
+{
+  "host": "Linux x86_64 / Xvfb :100 / software Vulkan / LXQt native chooser / GPUI Kit 0.11.0",
+  "build": "ui-acceptance binary launched without synthetic scenario variables",
+  "source_commit": "7a4305b3359f2d974716d51dbc53439784a316df",
+  "scan": {
+    "entries": 96,
+    "findings": 24,
+    "warnings": 0,
+    "dependency_count": 12,
+    "artifact_count": 12,
+    "expected_fixture_logical_bytes": 307200,
+    "fixture_files_unchanged": 48
+  },
+  "pagination": {
+    "page_count": 2,
+    "page_size": 20,
+    "first_page_first_bytes": 24576,
+    "second_page_first_bytes": 4096
+  },
+  "search": {
+    "query": "project-07",
+    "category": "dependency",
+    "confidence": "high",
+    "completeness": "complete",
+    "match_count": 1,
+    "path_suffix": "project-07/node_modules",
+    "logical_bytes": 7168,
+    "partial_only_match_count": 0,
+    "submit_methods": [
+      "Enter",
+      "search button"
+    ]
+  },
+  "detail": "Actual selected finding, full path, reason, 7168 bytes, report task timestamps; Escape dismissed sheet. Filter excluding it cleared inline detail.",
+  "selection": "Added original matching finding to read-only preview, changed completeness filter, reset all filters, changed capacity sort, then searched again; minimum-window scrolled screenshot still displayed remove-from-preview action.",
+  "sorting": "Default descending; after reset and ascending, 1 KiB then 2 KiB. Other sort orders exercised by tests.",
+  "scope_exclusions": "Native macOS/Windows, actual large-report UI performance, all keyboard/focus/accessibility flows and pixel-perfect prototype parity not verified. 100003-finding index/page test uses generated report data. No file modification or cleanup authorization. JPEG evidence converted at original dimensions without crop/redraw; original PNGs retained in QA workspace.",
+  "screenshots": [
+    {
+      "file": "findings-default.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Actual report: 24 findings, 96 checked entries, 0 warnings; category counts 12+12; page 1/2, 24 KiB first",
+      "sha256": "a2a191d4f484476842bd8865ec7f08264f61518521894cf2a3ebe06d9d4ae7d7",
+      "original_png_sha256": "422cd3a40973a8d275cc141efde8528ea647fb165cd085c7cc65bb894aec43c4"
+    },
+    {
+      "file": "findings-page2.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Page 2/2, 4 KiB first, prior/next availability",
+      "sha256": "cbbd57417a8c6a1f38387c30cec7ac0c071a992d590407e05614eae3fa255d7e",
+      "original_png_sha256": "8bc9e18dadb34d4a04681521191ac2ebf8a1222232b111302052f1e21b77a6b2"
+    },
+    {
+      "file": "findings-category.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Dependency category: 12 matches out of 24",
+      "sha256": "656ef9cb96aa8475c4c54b2ea7c0808a4f18c12549789a5f4a4d777026b69844",
+      "original_png_sha256": "9d6bb4e9cf041154cad70ff2a8a7707964a629c0f948d2c9df7d26203324a8fa"
+    },
+    {
+      "file": "findings-combined.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Project-07 search submitted via Enter, dependency category, high confidence and complete; one correct match and preview selected",
+      "sha256": "95559869281be4651c25fe9858361065c72e7a0b0bb11886904f9fe2bdb2a1ce",
+      "original_png_sha256": "d8890227ded66d229982b2692fb0ab4fa2536cc8d3a46e578dea67b8925aa146"
+    },
+    {
+      "file": "findings-detail.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Correct original path project-07/node_modules, 7168 bytes, actual task time in shared drawer",
+      "sha256": "60185a053de77aab5ef6e094ddfd8d1027b796af732cd943728ac8443e1d1a30",
+      "original_png_sha256": "eb0c1cbc620f8770a480296baa0d6c8294ec2278a3a15bd8c7b262e6c8435542"
+    },
+    {
+      "file": "findings-empty-filter.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Partial-only combined filter excludes complete finding, no matches and no stale inline selection",
+      "sha256": "9d49c11a7781f807e7481f7a468c884382f239887b33124d7cc8638edc77339a",
+      "original_png_sha256": "7f7e7bab5c7460e788a2eda11361ae5e1546ddac8290500d1a0f1f3f4e26794b"
+    },
+    {
+      "file": "findings-ascending.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Reset and capacity ascending, first 1 KiB, second 2 KiB",
+      "sha256": "50d35146ce2230d76f1b86ea58b6331822c445cd8d25bfa23cf83fad596126b9",
+      "original_png_sha256": "6f72729dd028b59f1574625766be006c8233eb248bedc9f6d21f6d268fbc69c9"
+    },
+    {
+      "file": "findings-compact-scrolled.jpg",
+      "dimensions": "980x640",
+      "purpose": "Search button submission after reset/sort; same 7 KiB result remains selected for preview; fixed filter bar and scrollable result",
+      "sha256": "e98869992168385dc75164a24546b1b145ea2295c2830e44a34a19db54308dac",
+      "original_png_sha256": "b8b2203df527d1b513fe974e1097075484854b8ffcd3390e51b490a6ed587841"
+    }
+  ]
+}
