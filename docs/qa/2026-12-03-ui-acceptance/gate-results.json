@@ -1,12 +1,12 @@
 {
-  "updated_at": "2026-12-02T23:59:01.454279+00:00",
+  "updated_at": "2026-12-03T00:12:52.407837+00:00",
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "environment": {
     "RUSTUP_TOOLCHAIN": "1.99.1",
     "CARGO_INCREMENTAL": "0",
     "CARGO_BUILD_JOBS": "4"
   },
-  "current_step": "final-clippy",
+  "current_step": "complete",
   "gates": {
     "final-fmt": {
       "command": "cargo +1.99.1 fmt --all -- --check",
@@ -46,14 +46,14 @@
     },
     "final-clippy": {
       "command": "cargo +1.99.1 clippy --workspace --all-targets --locked -- -D warnings",
-      "status": "running",
-      "exit_code": null,
+      "status": "passed",
+      "exit_code": 0,
       "log": "final-clippy.log"
     },
     "final-acceptance-clippy": {
       "command": "cargo +1.99.1 clippy -p diskloom-desktop --all-targets --features ui-acceptance --locked -- -D warnings",
-      "status": "not_run",
-      "exit_code": null,
+      "status": "passed",
+      "exit_code": 0,
       "log": "final-acceptance-clippy.log"
     },
     "scanner-unprivileged": {

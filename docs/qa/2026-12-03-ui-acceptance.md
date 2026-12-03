@@ -21,10 +21,10 @@
 | ui-acceptance 构建 | 通过 |
 | workspace 测试 | 24 通过，0 失败，2 忽略 |
 | 移除 Linux capabilities 后单独执行忽略的扫描器测试 | 2 通过，0 失败 |
-| workspace Clippy（-D warnings） | 尚无最终结果 |
-| ui-acceptance Clippy（-D warnings） | 尚无最终结果 |
+| workspace Clippy（-D warnings） | 通过，退出码 0（13m 48s） |
+| ui-acceptance Clippy（-D warnings） | 通过，退出码 0（1.25s） |
 
-隔离环境重启后出现重复构建和文件系统切换，已恢复通过的构建、测试记录。Clippy 仍需取得实际退出结果；不能将其视为已通过。详见 [gate-results.json](2026-12-03-ui-acceptance/gate-results.json) 和 [源码指纹](2026-12-03-ui-acceptance/final-source-sha256.txt)。
+隔离环境重启后出现重复构建和文件系统切换，已恢复通过的构建、测试记录。2026-12-03 00:12:52 UTC，两套严格 Clippy 均取得退出码 0，未修改已验收源码。原始日志：[workspace Clippy](2026-12-03-ui-acceptance/final-clippy.log)、[ui-acceptance Clippy](2026-12-03-ui-acceptance/final-acceptance-clippy.log)。详见 [gate-results.json](2026-12-03-ui-acceptance/gate-results.json) 和 [源码指纹](2026-12-03-ui-acceptance/final-source-sha256.txt)。
 
 ## Linux 原生窗口
 
@@ -44,4 +44,4 @@ Linux Xvfb、软件 Vulkan lavapipe、Noto CJK，使用真实 GPUI 窗口和 LXQ
 
 ## 合并门槛
 
-两套 Clippy 必须取得实际通过结果，完成 PR 审查，并确认无未处理的阻塞问题，才能标记本阶段完成。
+两套 Clippy 已通过。合并前仍须完成 PR 审查，并确认无未处理的阻塞问题。
