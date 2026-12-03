@@ -119,6 +119,7 @@ impl DiskloomApp {
                         .ghost()
                         .label(format!("查看全部 {} 项", self.findings.len()))
                         .on_click(cx.listener(|this, _, _, cx| {
+                            this.reset_findings_browser();
                             this.active_page = "findings".to_owned();
                             cx.notify();
                         })),

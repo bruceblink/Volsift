@@ -4,15 +4,19 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
-    Disableable as _,
+    Disableable as _, Selectable as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    input::Input,
+    v_flex,
 };
 use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px, relative,
 };
 
+use super::category_label;
 use super::finding_list::{copy_path_button, finding_card, selectable_text};
+use super::findings_browser::CATEGORIES;
 use super::overview::{OverviewSummary, candidate_legend, space_chart};
 use super::path_text::PathText;
 use super::volume::{used_fraction, used_percent};
@@ -340,10 +344,151 @@ impl DiskloomApp {
         };
         self.panel(
             "发现项",
-            "查看完整路径、规则依据与统计完整性。使用详情按钮打开抽屉，按 Escape 关闭。",
+            "输入关键词后按 Enter 或搜索；点击筛选、排序按钮切换条件。每页最多 20 项。",
             content,
-            None,
+            Some(self.findings_controls(cx)),
         )
+    }
+
+    fn findings_controls(&self, cx: &mut Context<Self>) -> AnyElement {
+        let browser = &self.findings_browser;
+        let filter = browser.filter();
+        let mut search = h_flex().w_full().min_w(px(0.0)).gap(px(8.0)).items_center();
+        if let Some(input) = &self.findings_search {
+            search = search.child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(Input::new(input).id("findings-search")),
+            );
+        }
+        search = search
+            .child(
+                Button::new("apply-findings-search")
+                    .primary()
+                    .label("搜索")
+                    .on_click(cx.listener(|this, _, _, cx| this.submit_findings_search(cx))),
+            )
+            .child(
+                Button::new("reset-findings-filter")
+                    .ghost()
+                    .label("重置")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.reset_findings_browser();
+                        cx.notify();
+                    })),
+            );
+        let mut categories = h_flex().flex_wrap().gap(px(4.0)).child(
+            Button::new("category-all")
+                .ghost()
+                .selected(filter.category.is_none())
+                .label(format!("全部 {}", self.findings.len()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.findings_browser.set_category(None);
+                    cx.notify();
+                })),
+        );
+        for (index, category) in CATEGORIES.into_iter().enumerate() {
+            categories = categories.child(
+                Button::new(format!("category-{index}"))
+                    .ghost()
+                    .selected(filter.category == Some(category))
+                    .label(format!(
+                        "{} {}",
+                        category_label(category),
+                        browser.category_count(index)
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.findings_browser.set_category(Some(category));
+                        cx.notify();
+                    })),
+            );
+        }
+        let options = h_flex()
+            .flex_wrap()
+            .gap(px(4.0))
+            .child(
+                Button::new("filter-confidence")
+                    .ghost()
+                    .label(format!("可信度：{}", browser.confidence_label()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.findings_browser.cycle_confidence();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("filter-completeness")
+                    .ghost()
+                    .label(format!("完整性：{}", filter.completeness.label()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.findings_browser.cycle_completeness();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("sort-findings")
+                    .ghost()
+                    .label(format!("排序：{}", filter.sort.label()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.findings_browser.cycle_sort();
+                        cx.notify();
+                    })),
+            );
+        v_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .flex_shrink_0()
+            .gap(px(6.0))
+            .child(search)
+            .child(categories)
+            .child(options)
+            .children(browser.query_error.then(|| {
+                div()
+                    .text_color(warning())
+                    .whitespace_normal()
+                    .child("搜索词超过 4096 字节，未应用；仍显示上次搜索结果。")
+            }))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .whitespace_normal()
+                            .text_color(muted())
+                            .child(format!(
+                                "匹配 {} / {} 项 · 第 {} / {} 页",
+                                browser.match_count(),
+                                self.findings.len(),
+                                browser.page_number(),
+                                browser.page_count()
+                            )),
+                    )
+                    .child(
+                        Button::new("findings-prev")
+                            .ghost()
+                            .label("上一页")
+                            .disabled(browser.page_number() == 1)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.findings_browser.move_page(-1);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("findings-next")
+                            .ghost()
+                            .label("下一页")
+                            .disabled(browser.page_number() == browser.page_count())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.findings_browser.move_page(1);
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn cleanup_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -775,7 +920,14 @@ impl DiskloomApp {
                     .pb(px(16.0))
                     .child(body)
                     .overflow_y_scrollbar()
-                    .id(format!("page-scroll-{}", self.active_page)),
+                    .id(if self.active_page == "findings" {
+                        format!(
+                            "page-scroll-findings-{}",
+                            self.findings_browser.scroll_revision
+                        )
+                    } else {
+                        format!("page-scroll-{}", self.active_page)
+                    }),
             )
             .into_any_element()
     }
@@ -920,30 +1072,75 @@ impl DiskloomApp {
                     .text_color(muted())
                     .child(self.empty_findings_message()),
             );
+        } else if self.findings_browser.match_count() == 0 {
+            list = list.child(
+                div()
+                    .p(px(16.0))
+                    .bg(surface_raised())
+                    .whitespace_normal()
+                    .text_color(muted())
+                    .child("没有符合当前条件的发现项。可重置筛选；原始报告没有改变。"),
+            );
         } else {
-            list = list.children(self.findings.iter().enumerate().map(|(index, finding)| {
-                finding_card(
-                    finding,
-                    "finding",
-                    index,
-                    self.selected_finding == Some(index),
-                )
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap(px(8.0))
-                        .child(
-                            Button::new(format!("finding-{index}"))
-                                .ghost()
-                                .h(px(40.0))
-                                .label("查看详情")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_finding_detail(index, window, cx);
-                                })),
+            list = list.children(self.findings_browser.page_indices().iter().filter_map(
+                |&index| {
+                    let finding = self.findings.get(index)?;
+                    let selected = self.cleanup_selected.contains(&index);
+                    Some(
+                        finding_card(
+                            finding,
+                            "finding",
+                            index,
+                            self.selected_finding == Some(index),
                         )
-                        .child(copy_path_button(format!("finding-copy-{index}"), finding)),
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap(px(8.0))
+                                .child(
+                                    Button::new(format!("finding-{index}"))
+                                        .ghost()
+                                        .h(px(40.0))
+                                        .label("查看详情")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_finding_detail(index, window, cx)
+                                        })),
+                                )
+                                .child(copy_path_button(format!("finding-copy-{index}"), finding))
+                                .child(
+                                    Button::new(format!("finding-preview-{index}"))
+                                        .ghost()
+                                        .h(px(40.0))
+                                        .label(if selected {
+                                            "移出预览"
+                                        } else {
+                                            "加入预览"
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.toggle_cleanup_item(index, cx)
+                                        })),
+                                ),
+                        ),
+                    )
+                },
+            ));
+        }
+        if !self.findings_browser.filter().query.is_empty() {
+            list = v_flex()
+                .w_full()
+                .min_w(px(0.0))
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_color(muted())
+                        .whitespace_normal()
+                        .child("已应用搜索："),
                 )
-            }));
+                .child(selectable_text(
+                    "applied-query".to_owned(),
+                    self.findings_browser.filter().query.clone(),
+                ))
+                .child(list);
         }
         list.into_any_element()
     }
@@ -966,6 +1163,8 @@ impl DiskloomApp {
         let Some(finding) = self.select_finding_for_detail(index) else {
             return;
         };
+        let timing = self.scan_timing_labels();
+        let report_status = self.scan_phase().label();
         window.open_sheet(cx, move |sheet, _, _| {
             sheet
                 .title("发现项详情")
@@ -979,6 +1178,23 @@ impl DiskloomApp {
                                 .text_color(muted())
                                 .whitespace_normal()
                                 .child(SIZE_LIMITATION),
+                        )
+                        .child(
+                            div()
+                                .text_color(muted())
+                                .whitespace_normal()
+                                .child(format!("打开详情时的任务状态：{report_status}")),
+                        )
+                        .children(
+                            timing.iter().cloned().map(|line| {
+                                div().text_color(muted()).whitespace_normal().child(line)
+                            }),
+                        )
+                        .child(
+                            div()
+                                .text_color(muted())
+                                .whitespace_normal()
+                                .child("此处为报告快照，不是实时文件状态。"),
                         ),
                 )
         });
@@ -1010,6 +1226,11 @@ impl DiskloomApp {
                     .text_color(muted())
                     .whitespace_normal()
                     .child(SIZE_LIMITATION),
+            )
+            .children(
+                self.scan_timing_labels()
+                    .into_iter()
+                    .map(|line| div().text_color(muted()).whitespace_normal().child(line)),
             )
             .into_any_element()
     }
