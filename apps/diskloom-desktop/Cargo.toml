@@ -9,6 +9,8 @@ license.workspace = true
 [features]
 # 仅用于原生窗口验收；正常构建不加载任何合成报告。
 ui-acceptance = []
+# Mac App Store candidate: explicit native bookmark authorization only.
+mas-sandbox = ["dep:diskloom-access", "dep:diskloom-access-macos"]
 
 [dependencies]
 async-channel.workspace = true
@@ -16,6 +18,10 @@ gpui-kit.workspace = true
 sysinfo.workspace = true
 diskloom-core.workspace = true
 diskloom-scanner.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+diskloom-access = { path = "../../crates/diskloom-access", optional = true }
+diskloom-access-macos = { path = "../../crates/diskloom-access-macos", optional = true }
 
 [lints]
 workspace = true

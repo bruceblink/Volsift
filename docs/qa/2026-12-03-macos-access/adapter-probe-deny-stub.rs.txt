@@ -1,0 +1,18 @@
+//! Fail-closed test double for Linux desktop adapter type checking only.
+use diskloom_access::{AccessError, Broker, CatalogStore, FileStore, GrantRef, Job, JobEvent, JobFinished, ScanLimits};
+/// Never created by this test double.
+pub struct DirectorySelection;
+impl DirectorySelection {
+    /// Always rejects access.
+    pub fn persist<S: CatalogStore>(self, _: &Broker<S>, _: Option<GrantRef>) -> Result<GrantRef, AccessError> { Err(AccessError::Unsupported) }
+}
+/// Rejects every native picker request.
+pub fn begin_pick_directory(_: impl FnOnce(Result<Option<DirectorySelection>, AccessError>) + 'static) -> Result<(), AccessError> { Err(AccessError::Unsupported) }
+/// Rejects every native broker open.
+pub fn open_bookmark_broker() -> Result<Broker<FileStore>, AccessError> { Err(AccessError::Unsupported) }
+/// Drops the job without resolving a path or acquiring access.
+pub fn run_job<S: CatalogStore>(job: Job<S>, _: ScanLimits, _: impl FnMut(JobEvent)) -> JobFinished {
+    let id = job.id();
+    drop(job);
+    JobFinished { job: id, result: Err(AccessError::Unsupported) }
+}

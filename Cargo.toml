@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
     "crates/diskloom-core",
+    "crates/diskloom-access",
+    "crates/diskloom-access-macos",
     "crates/diskloom-rules",
     "crates/diskloom-scanner",
     "crates/diskloom-cli",

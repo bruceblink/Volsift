@@ -18,6 +18,8 @@ Diskloom 是一个跨平台、本地优先的磁盘分析与安全清理工具�
 
 ```text
 crates/diskloom-core       领域类型、扫描事件和安全边界
+crates/diskloom-access     授权目录记录、扫描租约与撤销协调
+crates/diskloom-access-macos  macOS 原生只读书签和目录选择桥
 crates/diskloom-rules      纯规则匹配，不访问文件内容
 crates/diskloom-scanner    有界、可取消、只读的文件系统扫描
 crates/diskloom-cli        文本或 JSON 扫描入口
@@ -50,6 +52,18 @@ cargo run -p diskloom-desktop
 - Windows：`windows-utf16-hex:` 后每四个小写十六进制字符表示一个原始 UTF-16 代码单元，包括未配对代理项。
 
 编码保留原始单元的顺序和前导零，不是可直接粘贴至文件管理器的路径，也不是 Shell 命令。恢复时应按平台前缀解析固定宽度的单元，并在 Unix 使用 `OsStringExt::from_vec`，在 Windows 使用 `OsStringExt::from_wide`。应用不执行解码后的路径，也不增加任何文件操作权限。
+
+## macOS 沙箱支持
+
+默认桌面构建为普通跨平台只读扫描。需要 macOS App Sandbox 时，在原生 macOS 上使用现有独立特性（历史名称 mas-sandbox）：
+
+```text
+cargo build --locked -p diskloom-desktop --features mas-sandbox
+```
+
+该配置仅接受保存的只读安全书签，支持显式添加目录、手动选择、重新授权、取消和移除本应用授权。不能与 ui-acceptance 合成夹具同时启用，不得给默认普通路径扫描版本使用沙箱 Entitlement。编译特性本身不启用操作系统沙箱；真实 App Sandbox 及授权生命周期仍需在带正确 Entitlement 的原生应用中验收。packaging/macos/build-mas-candidate.sh 是可选的历史测试包入口，不是日常开发门槛。App Store 发行不属于当前功能路线。
+
+详见 [macOS 文件访问授权架构与实现](docs/macos-file-access.md)。
 
 ## 验证
 
