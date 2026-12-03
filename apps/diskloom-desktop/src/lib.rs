@@ -4,6 +4,7 @@
 mod acceptance;
 mod finding_list;
 mod pages;
+mod path_text;
 mod render;
 mod volume;
 
