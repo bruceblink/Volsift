@@ -53,16 +53,15 @@ cargo run -p diskloom-desktop
 
 编码保留原始单元的顺序和前导零，不是可直接粘贴至文件管理器的路径，也不是 Shell 命令。恢复时应按平台前缀解析固定宽度的单元，并在 Unix 使用 `OsStringExt::from_vec`，在 Windows 使用 `OsStringExt::from_wide`。应用不执行解码后的路径，也不增加任何文件操作权限。
 
-## macOS App Store 候选配置
+## macOS 沙箱支持
 
-当前默认桌面构建仍为普通跨平台只读扫描。商店候选配置必须在原生 macOS 上使用：
+默认桌面构建为普通跨平台只读扫描。需要 macOS App Sandbox 时，在原生 macOS 上使用现有独立特性（历史名称 mas-sandbox）：
 
 ```text
 cargo build --locked -p diskloom-desktop --features mas-sandbox
-bash packaging/macos/build-mas-candidate.sh
 ```
 
-该配置仅接受保存的只读安全书签，支持显式添加目录、手动选择、重新授权、取消和移除本应用授权。不能与 ui-acceptance 合成夹具同时启用，不得给默认普通路径扫描版本使用商店 Entitlement。构建脚本生成未签名的开发候选包；必须在真实签名应用中完成 App Sandbox 和授权生命周期验收，当前不代表可提交 App Store。
+该配置仅接受保存的只读安全书签，支持显式添加目录、手动选择、重新授权、取消和移除本应用授权。不能与 ui-acceptance 合成夹具同时启用，不得给默认普通路径扫描版本使用沙箱 Entitlement。编译特性本身不启用操作系统沙箱；真实 App Sandbox 及授权生命周期仍需在带正确 Entitlement 的原生应用中验收。packaging/macos/build-mas-candidate.sh 是可选的历史测试包入口，不是日常开发门槛。App Store 发行不属于当前功能路线。
 
 详见 [macOS 文件访问授权架构与实现](docs/macos-file-access.md)。
 

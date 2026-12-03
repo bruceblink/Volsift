@@ -44,6 +44,6 @@ diskloom-scanner ──► diskloom-rules
 
 所有根目录及候选目录共享目录项预算；链接和目录项读取错误也消耗预算。根深度为 0，最大深度限制可枚举的目录。达到预算边界时保守标记部分结果，即使可能恰好枚举完毕。发现项与结束事件均携带完整性及原因。内部符号链接及 Windows 重解析点不跟随；显式选择的根路径仍规范化。扫描不是文件系统快照，不能保证并发修改时的身份或路径一致性。
 
-## macOS 商店候选授权边界
+## macOS 沙箱授权边界
 
-参见 [macOS 文件访问授权架构与实现](docs/macos-file-access.md)。mas-sandbox 配置经 diskloom-access 管理授权记录、世代、租约和任务生命周期，经 diskloom-access-macos 调用原生 AppKit/Foundation。普通 PathBuf 只用于展示，不能作为商店版扫描权限。默认跨平台版本与商店候选配置分离；签名后 OS sandbox 验收仍是发布前独立门槛。
+参见 [macOS 文件访问授权架构与实现](docs/macos-file-access.md)。mas-sandbox 配置经 diskloom-access 管理授权记录、世代、租约和任务生命周期，经 diskloom-access-macos 调用原生 AppKit/Foundation。普通 PathBuf 只用于展示，不能作为沙箱扫描权限。默认跨平台版本与沙箱配置分离；真实 OS sandbox 验收独立于日常功能开发和发行渠道选择。
