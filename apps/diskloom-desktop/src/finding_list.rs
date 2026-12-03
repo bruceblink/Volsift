@@ -106,7 +106,7 @@ pub(super) fn finding_card(finding: &Finding, prefix: &str, index: usize, select
 
 impl DiskloomApp {
     /// 概览只呈现少量重点发现，完整列表通过明确入口打开。
-    pub(crate) fn finding_list(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn finding_list(&self, top_indices: &[usize], cx: &mut Context<Self>) -> AnyElement {
         let mut list = v_flex().w_full().min_w(px(0.0)).gap(px(12.0)).child(
             h_flex()
                 .flex_wrap()
@@ -133,17 +133,16 @@ impl DiskloomApp {
             );
         } else {
             list = list.children(
-                self.findings
+                top_indices
                     .iter()
-                    .take(6)
-                    .enumerate()
+                    .filter_map(|&index| self.findings.get(index).map(|finding| (index, finding)))
                     .map(|(index, finding)| finding_card(finding, "overview", index, false)),
             );
             if self.findings.len() > 6 {
                 list = list.child(
                     div()
                         .text_color(muted())
-                        .child("此处展示前 6 项，其余结果可在发现项页面查看。"),
+                        .child("按逻辑长度降序展示前 6 项，其余结果可在发现项页面查看。"),
                 );
             }
         }

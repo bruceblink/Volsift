@@ -10,6 +10,7 @@ mod acceptance;
 mod finding_list;
 #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
 mod mas_access;
+mod overview;
 mod pages;
 mod path_text;
 mod render;
