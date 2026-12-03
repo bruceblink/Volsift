@@ -219,12 +219,25 @@ fn ring_segments(
 }
 
 /// Native three-layer space chart. No file system access or animations.
-pub(super) fn space_chart(volume: Option<&VolumeInfo>, summary: &OverviewSummary) -> AnyElement {
+pub(super) fn space_chart(
+    volume: Option<&VolumeInfo>,
+    summary: &OverviewSummary,
+    compact: bool,
+) -> AnyElement {
     let capacity = volume.and_then(used_fraction);
     let capacity_text = volume
         .filter(|v| v.total_space > 0)
         .map(|v| format_bytes(v.total_space))
         .unwrap_or_else(|| "未知".to_owned());
+    let volume_name = volume
+        .map(|v| {
+            if v.name.chars().count() <= 10 {
+                v.name.clone()
+            } else {
+                "卷总容量".to_owned()
+            }
+        })
+        .unwrap_or_else(|| "未选择卷".to_owned());
     let category_segments: Vec<_> = summary
         .categories
         .iter()
@@ -250,7 +263,7 @@ pub(super) fn space_chart(volume: Option<&VolumeInfo>, summary: &OverviewSummary
             div()
                 .relative()
                 .w_full()
-                .h(px(280.0))
+                .h(px(if compact { 260.0 } else { 196.0 }))
                 .child(
                     canvas(
                         |_, _, _| {},
@@ -317,30 +330,41 @@ pub(super) fn space_chart(volume: Option<&VolumeInfo>, summary: &OverviewSummary
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .child(capacity_text),
                         )
-                        .child(div().text_color(muted()).text_xs().child("卷总容量")),
+                        .child(
+                            div()
+                                .text_color(muted())
+                                .text_xs()
+                                .max_w(px(86.0))
+                                .whitespace_normal()
+                                .text_center()
+                                .child(volume_name),
+                        ),
                 ),
         )
         .child(
             div()
                 .text_color(muted())
+                .text_sm()
                 .whitespace_normal()
-                .child("内环：卷容量 · 中环：候选类别 · 外环：候选目录"),
+                .child("内环：青色已用 / 绿色可用；中环：候选类别；外环：候选目录。"),
         )
         .child(
             div()
                 .text_color(muted())
+                .text_sm()
                 .whitespace_normal()
                 .child(if summary.bytes == 0 {
-                    "未取得非零候选长度，暂不绘制外两环。"
+                    "暂无非零候选长度，不绘制外两环。"
                 } else {
-                    "外两环按候选逻辑长度归一化；每类最多单独显示 6 个目录，其余合并。"
+                    "外两环按候选逻辑长度归一化，每类最多单列 6 个目录。"
                 }),
         )
         .child(
             div()
                 .text_color(muted())
+                .text_sm()
                 .whitespace_normal()
-                .child("候选构成与卷容量的分母不同，不代表真实占用或可释放空间。"),
+                .child("候选与卷容量分母不同，不代表实际占用或可释放空间。"),
         )
         .into_any_element()
 }

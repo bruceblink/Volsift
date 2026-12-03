@@ -3,8 +3,10 @@
 use std::path::Path;
 
 use diskloom_core::Finding;
+use gpui_kit::assets::IconName;
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
+    Icon,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -136,7 +138,76 @@ impl DiskloomApp {
                 top_indices
                     .iter()
                     .filter_map(|&index| self.findings.get(index).map(|finding| (index, finding)))
-                    .map(|(index, finding)| finding_card(finding, "overview", index, false)),
+                    .map(|(index, finding)| {
+                        let path = PathText::new(&finding.path);
+                        let name = finding
+                            .path
+                            .file_name()
+                            .map(|name| PathText::new(Path::new(name)).text)
+                            .unwrap_or_else(|| path.text.clone());
+                        v_flex()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .gap(px(4.0))
+                            .p(px(10.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(border())
+                            .bg(surface_raised())
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(Icon::new(IconName::Folder).text_color(brand_cyan()))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .whitespace_normal()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .child(name),
+                                    )
+                                    .child(
+                                        div()
+                                            .whitespace_normal()
+                                            .child(format_bytes(finding.bytes)),
+                                    )
+                                    .child(div().text_color(muted()).whitespace_normal().child(
+                                        format!("可信度 {}", confidence_label(finding.confidence)),
+                                    ))
+                                    .child(
+                                        Button::new(format!("overview-detail-{index}"))
+                                            .ghost()
+                                            .h(px(40.0))
+                                            .label("查看详情")
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_finding_detail(index, window, cx)
+                                            })),
+                                    ),
+                            )
+                            .child(selectable_text(format!("overview-path-{index}"), path.text))
+                            .child(
+                                div()
+                                    .text_color(muted())
+                                    .text_sm()
+                                    .whitespace_normal()
+                                    .child(format!(
+                                        "{} · {} · {}",
+                                        category_label(finding.category),
+                                        finding.rule_id,
+                                        completeness_label(&finding.completeness)
+                                    )),
+                            )
+                            .children(path.encoded.then(|| {
+                                div()
+                                    .text_color(muted())
+                                    .whitespace_normal()
+                                    .child("无损编码路径")
+                            }))
+                    }),
             );
             if self.findings.len() > 6 {
                 list = list.child(
