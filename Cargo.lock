@@ -1255,6 +1255,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "diskloom-access"
+version = "0.1.0"
+dependencies = [
+ "diskloom-core",
+ "diskloom-scanner",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "diskloom-access-macos"
+version = "0.1.0"
+dependencies = [
+ "block2 0.6.2",
+ "diskloom-access",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "diskloom-cli"
 version = "0.1.0"
 dependencies = [
@@ -1275,6 +1300,8 @@ name = "diskloom-desktop"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "diskloom-access",
+ "diskloom-access-macos",
  "diskloom-core",
  "diskloom-scanner",
  "gpui-kit",

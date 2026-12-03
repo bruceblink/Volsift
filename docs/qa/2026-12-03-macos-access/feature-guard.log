@@ -1,0 +1,12 @@
+    Blocking waiting for file lock on package cache
+    Checking diskloom-core v0.1.0 (/home/sprite/diskloom-access-20261203/crates/diskloom-core)
+    Checking diskloom-rules v0.1.0 (/home/sprite/diskloom-access-20261203/crates/diskloom-rules)
+    Checking diskloom-scanner v0.1.0 (/home/sprite/diskloom-access-20261203/crates/diskloom-scanner)
+    Checking diskloom-desktop v0.1.0 (/home/sprite/diskloom-access-20261203/apps/diskloom-desktop)
+error: mas-sandbox requires the macOS target
+ --> apps/diskloom-desktop/src/lib.rs:4:1
+  |
+4 | compile_error!("mas-sandbox requires the macOS target");
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: could not compile `diskloom-desktop` (lib) due to 1 previous error

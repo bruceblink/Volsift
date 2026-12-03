@@ -1,0 +1,116 @@
+{
+  "baseline": "f9d801a087adde836d74283a5d5ecebf2697380e",
+  "host": "Linux x86_64",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "gates": {
+    "fmt": {
+      "command": "cargo fmt --all -- --check",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "fmt.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "core-test": {
+      "command": "cargo test -p diskloom-access --offline --locked",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "core-test.log",
+      "log_sha256": "d06bd1537ff27fa009d3a104ed48dc762be749936186a7dc89dfa82d99bc6b5e"
+    },
+    "core-clippy": {
+      "command": "cargo clippy -p diskloom-access --all-targets --offline --locked -- -D warnings",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "core-clippy.log",
+      "log_sha256": "c20550e176e538ec9bf26f5172c89b826d505c2ec42becb8e6c07603e50f5d44"
+    },
+    "workspace-test": {
+      "command": "cargo test --workspace --locked --offline",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "workspace-test.log",
+      "log_sha256": "9c464ff207be0d3137ad76730ff06383b57ae9b0bc4589d8f4b87d039ce64967"
+    },
+    "workspace-clippy": {
+      "command": "cargo clippy --workspace --all-targets --locked --offline -- -D warnings",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "workspace-clippy.log",
+      "log_sha256": "442bc598798c3559be326d40be4868fc6cdd07da24c9602c2e5dd2cd67284bcc"
+    },
+    "fixture-clippy": {
+      "command": "cargo clippy -p diskloom-desktop --all-targets --features ui-acceptance --locked --offline -- -D warnings",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "fixture-clippy.log",
+      "log_sha256": "5265a778a0d315d2cf216f31a55a99f3bf557432fe2cbc02926c828d09188e11"
+    },
+    "scanner-unprivileged": {
+      "command": "setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all diskloom_scanner-ed117247e6845005 --ignored --test-threads=1",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "scanner-unprivileged.log",
+      "log_sha256": "7d1c9b97ab2f2412f7f2078458ec3d643fbaeb3cac2c65a3a0f07009902231b9"
+    },
+    "entitlements": {
+      "command": "python3 packaging/macos/check-entitlements.py",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "entitlements.log",
+      "log_sha256": "e3209f985eef2eeda045c8e713ba98a174847b6ce5bb263a30c991bde5942b7c"
+    },
+    "mac-bridge-check": {
+      "command": "cargo check -p diskloom-access-macos --all-targets --target aarch64-apple-darwin --offline --locked",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "mac-bridge-check.log",
+      "log_sha256": "b664dc71f1103309acd97a39b3e62ee5ea030111b1cbd56399472384786d0051"
+    },
+    "mac-bridge-clippy": {
+      "command": "cargo clippy -p diskloom-access -p diskloom-access-macos --all-targets --target aarch64-apple-darwin --offline --locked -- -D warnings",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "mac-bridge-clippy.log",
+      "log_sha256": "1bb71ee01def76a5dfd4ff1ae8b615a1920f0e5ff68eca80697bda4c8294d0e2"
+    },
+    "mas-desktop-check": {
+      "command": "cargo check -p diskloom-desktop --all-targets --features mas-sandbox --target aarch64-apple-darwin --offline --locked",
+      "exit_code": 101,
+      "status": "blocked_dependency_build",
+      "log": "mas-desktop-check.log",
+      "log_sha256": "1e01ede713958647649cb9ef51ef0c5d3816f4237ea6b309dccbf1a631f669ec"
+    },
+    "adapter-typecheck": {
+      "command": "cargo clippy -p diskloom-desktop --all-targets --features mas-sandbox --locked --offline -- -D warnings (isolated Linux source copy; native bridge replaced by fail-closed stub)",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "adapter-typecheck.log",
+      "log_sha256": "3e43b255d4b20a7b309afeb5012d5088aa471e53c75606d9df8a98bab335f40e",
+      "scope": "Linux GPUI type check of isolated source copy; native bridge replaced by always-denying signature-compatible stub. No native permission or GUI execution tested."
+    },
+    "package-syntax": {
+      "command": "bash -n packaging/macos/build-mas-candidate.sh",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "package-syntax.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "package-linux-rejection": {
+      "command": "bash packaging/macos/build-mas-candidate.sh (Linux rejection; expected exit 2)",
+      "exit_code": 2,
+      "status": "passed_expected_rejection",
+      "log": "package-linux-rejection.log",
+      "log_sha256": "9ac26d2fcb56535bc806d5cf32c5104a84fefc24d8059b44592e3406d5d4c2f2"
+    },
+    "feature-guard": {
+      "command": "cargo check -p diskloom-desktop --features mas-sandbox --locked --offline (expected compile-time rejection on Linux)",
+      "exit_code": 101,
+      "status": "passed_expected_rejection",
+      "log": "feature-guard.log",
+      "log_sha256": "0ee3128508a81b2f2f01bcce54a2491052451a79afa72d4c9a1e0e2e03f5a87f"
+    }
+  },
+  "native_macos_runtime": "not_run",
+  "native_signed_app": "not_run",
+  "app_store_acceptance": "not_run"
+}

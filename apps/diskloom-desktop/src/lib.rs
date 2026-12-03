@@ -1,8 +1,15 @@
 //! Diskloom 的 GPUI Kit 桌面界面。
 
-#[cfg(feature = "ui-acceptance")]
+#[cfg(all(feature = "mas-sandbox", not(target_os = "macos")))]
+compile_error!("mas-sandbox requires the macOS target");
+#[cfg(all(feature = "mas-sandbox", feature = "ui-acceptance"))]
+compile_error!("mas-sandbox cannot be combined with synthetic UI acceptance fixtures");
+
+#[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]
 mod acceptance;
 mod finding_list;
+#[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
+mod mas_access;
 mod pages;
 mod path_text;
 mod render;
@@ -10,15 +17,21 @@ mod volume;
 
 use std::{
     path::PathBuf,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+use diskloom_core::ScanRequest;
 use diskloom_core::{
     Confidence, Finding, FindingCategory, IncompleteReason, ScanCompleteness, ScanEvent,
-    ScanRequest,
 };
+#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
 use diskloom_scanner::{ScanControl, scan};
-use gpui_kit::{AppContext as _, Context, PathPromptOptions, rgb};
+#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+use gpui_kit::PathPromptOptions;
+use gpui_kit::{AppContext as _, Context, rgb};
+#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+use std::time::Duration;
 use volume::{VolumeInfo, discover_volumes, format_bytes, volume_for_path};
 
 const NAV_ITEMS: [(&str, &str); 6] = [
@@ -130,7 +143,10 @@ pub struct DiskloomApp {
     cancel_requested: bool,
     scan_failed: bool,
     scan_completeness: Option<ScanCompleteness>,
+    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     scan_control: Option<ScanControl>,
+    #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
+    mas: mas_access::MasAccess,
     activity: Vec<String>,
     warning_log: Vec<String>,
     selected_finding: Option<usize>,
@@ -160,7 +176,10 @@ impl DiskloomApp {
             cancel_requested: false,
             scan_failed: false,
             scan_completeness: None,
+            #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
             scan_control: None,
+            #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
+            mas: mas_access::MasAccess::default(),
             activity: Vec::new(),
             warning_log: Vec::new(),
             selected_finding: None,
@@ -173,7 +192,7 @@ impl DiskloomApp {
             scan_entry_limit: 200_000,
             clear_activity_confirm: false,
         };
-        #[cfg(feature = "ui-acceptance")]
+        #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]
         let app = acceptance::configure(app);
         app
     }
@@ -186,14 +205,31 @@ impl DiskloomApp {
     }
 
     fn can_choose_directory(&self) -> bool {
-        !self.scanning && !self.choosing_directory
+        let idle = !self.scanning && !self.choosing_directory;
+        #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
+        {
+            idle && self.mas.can_choose()
+        }
+        #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+        {
+            idle
+        }
     }
 
     fn can_start_scan(&self) -> bool {
-        self.can_choose_directory() && self.root_path.is_some()
+        let ready = self.can_choose_directory() && self.root_path.is_some();
+        #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
+        {
+            ready && self.mas.has_selected_grant()
+        }
+        #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+        {
+            ready
+        }
     }
 
     /// 新的扫描范围必须同时使旧报告和清理预览失效。
+    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     fn select_root(&mut self, path: PathBuf) {
         if self.scanning || self.root_path.as_ref() == Some(&path) {
             return;
@@ -280,6 +316,7 @@ impl DiskloomApp {
     }
 
     /// 打开平台目录选择器，并把用户选择的目录设为下一次扫描范围。
+    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     fn choose_directory(&mut self, cx: &mut Context<Self>) {
         if !self.can_choose_directory() {
             return;
@@ -386,6 +423,7 @@ impl DiskloomApp {
     }
 
     /// 在启动后台任务前一次性冻结扫描范围和限制。
+    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     fn prepare_scan(&mut self) -> Option<(ScanRequest, ScanControl)> {
         if !self.can_start_scan() {
             return None;
@@ -402,6 +440,7 @@ impl DiskloomApp {
         Some((request, control))
     }
 
+    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     fn finish_scan(&mut self, result: Result<(), String>) {
         self.scanning = false;
         self.scan_control = None;
@@ -413,6 +452,7 @@ impl DiskloomApp {
         }
     }
 
+    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     fn start_scan(&mut self, cx: &mut Context<Self>) {
         let Some((request, control)) = self.prepare_scan() else {
             return;
@@ -472,6 +512,7 @@ impl DiskloomApp {
         }
     }
 
+    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     fn request_cancel(&mut self) -> bool {
         if self.cancel_requested || self.scan_completeness.is_some() {
             return false;
@@ -565,11 +606,14 @@ impl Default for DiskloomApp {
 
 impl Drop for DiskloomApp {
     fn drop(&mut self) {
+        #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
         if let Some(control) = &self.scan_control {
             control.cancel();
         }
+        #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
+        self.mas.cancel_on_drop();
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(all(feature = "mas-sandbox", target_os = "macos"))))]
 mod tests;

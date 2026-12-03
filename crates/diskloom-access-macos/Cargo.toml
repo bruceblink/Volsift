@@ -1,0 +1,27 @@
+[package]
+name = "diskloom-access-macos"
+description = "Minimal macOS security-scoped bookmark and directory picker bridge."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+diskloom-access = { path = "../diskloom-access" }
+objc2 = "0.6.5"
+block2 = "0.6.2"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "NSArray", "NSData", "NSError", "NSFileManager",
+    "NSPathUtilities", "NSString", "NSURL",
+] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "NSApplication", "NSOpenPanel", "NSSavePanel",
+    "NSPanel", "NSResponder", "NSWindow", "block2",
+] }
+
+# Unsafe is denied by default in this bridge, with narrow audited function
+# exceptions for the native URL pointer and the Objective-C scope contract.
+# All other workspace members retain workspace unsafe_code = "forbid".
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "deny"

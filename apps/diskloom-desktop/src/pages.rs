@@ -127,6 +127,10 @@ impl DiskloomApp {
                     })),
             );
         }
+        #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
+        {
+            body = body.child(self.authorization_panel(cx));
+        }
         self.panel(
             "扫描",
             "扫描可随时请求取消。取消后保留已经收到的结果和完整性说明。",
@@ -340,50 +344,57 @@ impl DiskloomApp {
     }
 
     fn settings_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let body = v_flex()
+            .gap(px(16.0))
+            .child(
+                v_flex()
+                    .gap(px(10.0))
+                    .p(px(18.0))
+                    .rounded(px(12.0))
+                    .bg(surface())
+                    .child("扫描范围")
+                    .child(selectable_text(
+                        "settings-root".to_owned(),
+                        self.root_label(),
+                    ))
+                    .child(
+                        Button::new("settings-choose-directory")
+                            .ghost()
+                            .disabled(!self.can_choose_directory())
+                            .label(if cfg!(feature = "mas-sandbox") {
+                                "添加授权目录"
+                            } else {
+                                "选择扫描目录"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.choose_directory(cx))),
+                    ),
+            )
+            .child(self.scan_limits(cx))
+            .child(
+                v_flex()
+                    .gap(px(8.0))
+                    .p(px(18.0))
+                    .rounded(px(12.0))
+                    .bg(surface_raised())
+                    .child("本地数据")
+                    .child(
+                        div()
+                            .text_color(muted())
+                            .whitespace_normal()
+                            .child("扫描内容不会上传。活动与预览选择保存在当前应用会话中。"),
+                    )
+                    .child(
+                        div()
+                            .text_color(success())
+                            .child("只读扫描 · 清理执行器尚未启用"),
+                    ),
+            );
+        #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
+        let body = body.child(self.authorization_panel(cx));
         self.panel(
             "设置",
             "调整下一次扫描的资源上限。扫描进行期间不能修改。",
-            v_flex()
-                .gap(px(16.0))
-                .child(
-                    v_flex()
-                        .gap(px(10.0))
-                        .p(px(18.0))
-                        .rounded(px(12.0))
-                        .bg(surface())
-                        .child("扫描范围")
-                        .child(selectable_text(
-                            "settings-root".to_owned(),
-                            self.root_label(),
-                        ))
-                        .child(
-                            Button::new("settings-choose-directory")
-                                .ghost()
-                                .disabled(!self.can_choose_directory())
-                                .label("选择扫描目录")
-                                .on_click(cx.listener(|this, _, _, cx| this.choose_directory(cx))),
-                        ),
-                )
-                .child(self.scan_limits(cx))
-                .child(
-                    v_flex()
-                        .gap(px(8.0))
-                        .p(px(18.0))
-                        .rounded(px(12.0))
-                        .bg(surface_raised())
-                        .child("本地数据")
-                        .child(
-                            div()
-                                .text_color(muted())
-                                .whitespace_normal()
-                                .child("扫描内容不会上传。活动与预览选择保存在当前应用会话中。"),
-                        )
-                        .child(
-                            div()
-                                .text_color(success())
-                                .child("只读扫描 · 清理执行器尚未启用"),
-                        ),
-                ),
+            body,
             None,
         )
     }
@@ -462,6 +473,8 @@ impl DiskloomApp {
                     .disabled(!self.can_choose_directory())
                     .label(if self.choosing_directory {
                         "等待目录选择…"
+                    } else if cfg!(feature = "mas-sandbox") {
+                        "添加授权目录"
                     } else {
                         "选择扫描目录"
                     })

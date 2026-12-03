@@ -17,6 +17,8 @@ impl Render for DiskloomApp {
     /// 保留全局状态和导航，为当前页面分配可滚动的剩余空间。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_volumes(cx);
+        #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
+        self.ensure_authorization(cx);
         let viewport = window.viewport_size();
         let compact = viewport.width < px(1200.0) || viewport.height < px(760.0);
         let active_page = self.active_page.clone();
@@ -96,7 +98,16 @@ fn header(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> impl IntoElement 
             app.acceptance_fixture
                 .then(|| div().text_color(warning()).child("UI 验收夹具 · 合成数据")),
         )
-        .child(div().flex_1().text_color(muted()).child("本地磁盘分析"))
+        .child(
+            div()
+                .flex_1()
+                .text_color(muted())
+                .child(if cfg!(feature = "mas-sandbox") {
+                    "书签授权模式"
+                } else {
+                    "本地磁盘分析"
+                }),
+        )
         .child(
             Button::new("header-volume")
                 .ghost()
