@@ -1,0 +1,73 @@
+{
+  "host": "Linux x86_64 / Xvfb :100 / software Vulkan / LXQt native chooser",
+  "build": "ui-acceptance binary launched without synthetic scenario variables, Linux capabilities removed with setpriv",
+  "source_commit": "a1d308682fa3a2d6da26657c7d2e2b06713b3067",
+  "selection": "Explicit native picker selection of the isolated test fixture only",
+  "permission_error": {
+    "entries": 8,
+    "findings": 2,
+    "warnings": 1,
+    "status": "Partial",
+    "warning": "Permission denied (os error 13)",
+    "elapsed_ms": 3,
+    "warning_entry_verified": true
+  },
+  "invalid_root": {
+    "method": "Temporary rename of disposable test fixture directory, then manual scan",
+    "status": "Failed",
+    "entries": 0,
+    "findings": 0,
+    "warnings": 0
+  },
+  "manual_recovery": {
+    "method": "Restore fixture root, restore test restricted directory permission, click retry",
+    "status": "Completed",
+    "entries": 9,
+    "findings": 2,
+    "warnings": 0,
+    "elapsed_ms": 52,
+    "fixture_files_unchanged": 5
+  },
+  "cancellation": {
+    "actual_scanner_test": "passed: cancellation on Started and existing measurement cancellation test",
+    "native_cancel_click": "not_run"
+  },
+  "scope_exclusions": "Native macOS/Windows, actual UI cancellation on long-running task, accessibility/keyboard beyond existing behavior and pixel parity not verified. JPEG evidence converted without crop/redraw; originals remain in QA workspace.",
+  "screenshots": [
+    {
+      "file": "scan-partial.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Actual permission-denied partial report; 8 entries, 2 findings, 1 warning",
+      "sha256": "0552b1772ad9c4bb64ac108041e3e3303cc8201ba6a9741eb52fd35f94d68798",
+      "original_png_sha256": "54c76d3b461f65777214bede189e2a554acd60086e3fbbbd111f0fd648399cec"
+    },
+    {
+      "file": "scan-warning-entry.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Actual navigation to Activity showing the corresponding retained warning",
+      "sha256": "65a9de8366dc8e609138a6948637847355aec8f5a1affe6bf607e85ff5c63593",
+      "original_png_sha256": "3625f3cbeaf9fe02b2f91f642e9fd28f28676532a189141891aaa3ce41e7224d"
+    },
+    {
+      "file": "scan-failed.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Actual invalid root after temporary fixture directory rename; manual retry enabled",
+      "sha256": "f3620e655fb1891226e03badf86bb875b711ac3170d987365db5bf57b093feaa",
+      "original_png_sha256": "d6f9f8f5d3ae0a865565ad81a4d8125780eb8f38ac5688271527971f92cf5d20"
+    },
+    {
+      "file": "scan-recovered.jpg",
+      "dimensions": "1440x900",
+      "purpose": "Actual complete report after restoring fixture and directory permission; 9 entries, 2 findings, 0 warnings",
+      "sha256": "c34af2b50840691a0525743be8cf1caa6ec3be8982ff214323e0ac9aaa5d0408",
+      "original_png_sha256": "06de9b3cc78835c996c3924840c2875783b6ac91908feb210c6a2c26c62d47a9"
+    },
+    {
+      "file": "scan-compact.jpg",
+      "dimensions": "980x640",
+      "purpose": "Minimum window with fixed controls and actual completed task metrics",
+      "sha256": "dee8b2138837066dfce6e7c98cab92fe1d9096553159612cc5b17b97359be70c",
+      "original_png_sha256": "458fe8f7f68054db489571696fb471736ff0d245c18bbdff2b479203fe0accb4"
+    }
+  ]
+}

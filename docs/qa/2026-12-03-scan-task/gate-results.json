@@ -1,0 +1,77 @@
+{
+  "baseline": "168a2e6c088951ad1e5ff3849850bf4f4cceb975",
+  "source_commit": "a1d308682fa3a2d6da26657c7d2e2b06713b3067",
+  "source_tree": "f564f2691029e69582419aca45c93f998e83934a",
+  "host": "Linux x86_64",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "gates": {
+    "fmt": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo fmt --all -- --check",
+      "log": "fmt.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "workspace-test": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo test --workspace --locked --offline",
+      "log": "workspace-test.log",
+      "log_sha256": "ec62bc7d761c3e61ab7d85055b80213e11f976c04f87ca1deaae03c3fc16629d"
+    },
+    "workspace-clippy": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo clippy --workspace --all-targets --locked --offline -- -D warnings",
+      "log": "workspace-clippy.log",
+      "log_sha256": "b64c447580634c61c9e2b6f497ddbccbc5711a007c852385bdb8a60d4ebc81f5"
+    },
+    "fixture-clippy": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo clippy -p diskloom-desktop --all-targets --features ui-acceptance --locked --offline -- -D warnings",
+      "log": "fixture-clippy.log",
+      "log_sha256": "9b5c842b5e42b70db09d07f61dec4225e0b7acdd4058cb912f21806db3a9d7b1"
+    },
+    "fixture-build": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo build -p diskloom-desktop --features ui-acceptance --locked --offline",
+      "log": "fixture-build.log",
+      "log_sha256": "a2053b38b89dc2da5d14d6ece92888ce4287ce9c87d8eecec15da54888c630ec"
+    },
+    "scanner-unprivileged": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all /home/sprite/diskloom-ui-20261203/target/debug/deps/diskloom_scanner-ed117247e6845005 --ignored --test-threads=1",
+      "log": "scanner-unprivileged.log",
+      "log_sha256": "7d1c9b97ab2f2412f7f2078458ec3d643fbaeb3cac2c65a3a0f07009902231b9"
+    },
+    "adapter-typecheck": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo clippy -p diskloom-desktop --all-targets --features mas-sandbox --locked --offline -- -D warnings (isolated Linux source copy; same fail-closed stub as PR #4)",
+      "log": "adapter-typecheck.log",
+      "log_sha256": "4c9eb667b06d15fae0587960059a48122a7acc60b10acd07c1b3eee2e2167a76",
+      "scope": "Isolated Linux copy with fail-closed macOS adapter stub from PR #4; type and lint checks only."
+    }
+  },
+  "workspace_tests": {
+    "passed": 73,
+    "failed": 0,
+    "ignored": 2
+  },
+  "separate_scanner_tests": {
+    "passed": 2,
+    "failed": 0
+  },
+  "distinct_passed": 75,
+  "native_ui_acceptance": {
+    "status": "passed_scoped",
+    "observations": "native-observations.json",
+    "capture_count": 5,
+    "scope": "Permission warning, warning navigation, root failure, manual recovery, minimum window. Actual scanner cancel verified in automated tests, not native UI click."
+  },
+  "native_macos_runtime": "not_run",
+  "prototype_pixel_parity": "not_established"
+}

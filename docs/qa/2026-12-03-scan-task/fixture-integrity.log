@@ -1,0 +1,5 @@
+fixture/project/package.json: OK
+fixture/project/Cargo.toml: OK
+fixture/project/node_modules/data.bin: OK
+fixture/project/target/artifact.bin: OK
+fixture/restricted/sentinel.txt: OK
