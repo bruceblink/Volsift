@@ -1,5 +1,7 @@
 //! 发现项的多行展示；路径与完整性在各页面使用同一语义。
 
+use std::path::Path;
+
 use diskloom_core::Finding;
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
@@ -10,6 +12,7 @@ use gpui_kit::{
     AnyElement, ClipboardItem, Context, Div, IntoElement, ParentElement, Styled, div, px,
 };
 
+use super::path_text::PathText;
 use super::{
     DiskloomApp, border, brand_cyan, category_label, completeness_label, confidence_label,
     format_bytes, muted, success, surface_raised, warning,
@@ -26,16 +29,23 @@ pub(super) fn selectable_text(id: String, text: String) -> Div {
 
 /// 独立操作按钮避免长路径被单行按钮标签截断。
 pub(super) fn copy_path_button(id: String, finding: &Finding) -> Button {
-    let path = finding.path.display().to_string();
+    let (item, label) = path_clipboard_item(&finding.path);
     Button::new(id)
         .ghost()
         .h(px(40.0))
-        .label("复制完整路径")
-        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(path.clone())))
+        .label(label)
+        .on_click(move |_, _, cx| cx.write_to_clipboard(item.clone()))
+}
+
+fn path_clipboard_item(path: &Path) -> (ClipboardItem, &'static str) {
+    let path = PathText::new(path);
+    let label = path.copy_label();
+    (ClipboardItem::new_string(path.text), label)
 }
 
 /// 一张候选目录卡片，明确区分逻辑长度、完整性与处理方式。
 pub(super) fn finding_card(finding: &Finding, prefix: &str, index: usize, selected: bool) -> Div {
+    let path = PathText::new(&finding.path);
     v_flex()
         .w_full()
         .min_w(px(0.0))
@@ -62,10 +72,13 @@ pub(super) fn finding_card(finding: &Finding, prefix: &str, index: usize, select
                         .child(format!("可信度 {}", confidence_label(finding.confidence))),
                 ),
         )
-        .child(selectable_text(
-            format!("{prefix}-path-{index}"),
-            finding.path.display().to_string(),
-        ))
+        .child(selectable_text(format!("{prefix}-path-{index}"), path.text))
+        .children(path.encoded.then(|| {
+            div()
+                .whitespace_normal()
+                .text_color(muted())
+                .child("此路径使用无损十六进制编码，需解码后使用。")
+        }))
         .child(div().whitespace_normal().child(format!(
             "逻辑长度 {} · {} 字节 · {} 项",
             format_bytes(finding.bytes),
@@ -135,5 +148,43 @@ impl DiskloomApp {
             }
         }
         list.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_keeps_unicode_path_and_label() {
+        let original = "/tmp/研究/🦀/真实�";
+        let (item, label) = path_clipboard_item(Path::new(original));
+        assert_eq!(item.text().as_deref(), Some(original));
+        assert_eq!(label, "复制完整路径");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clipboard_copies_lossless_unix_representation_and_label() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
+        let path = Path::new(OsStr::from_bytes(b"/tmp/\xff"));
+        let (item, label) = path_clipboard_item(path);
+        assert_eq!(item.text().as_deref(), Some("unix-bytes-hex:2f746d702fff"));
+        assert_eq!(label, "复制无损编码路径");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clipboard_copies_lossless_windows_representation_and_label() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt as _};
+
+        let path = OsString::from_wide(&[0x0043, 0x003a, 0x005c, 0xd800]);
+        let (item, label) = path_clipboard_item(Path::new(&path));
+        assert_eq!(
+            item.text().as_deref(),
+            Some("windows-utf16-hex:0043003a005cd800")
+        );
+        assert_eq!(label, "复制无损编码路径");
     }
 }

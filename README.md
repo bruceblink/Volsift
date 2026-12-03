@@ -42,6 +42,15 @@ cargo run -p diskloom-desktop
 
 桌面启动会打开 GPUI Kit 原生窗口。当前窗口包含概览、扫描、发现项、清理预览、活动和设置页面。清理预览支持选择候选目录并显示估算总量，扫描入口复用独立 Rust 扫描核心。
 
+### 发现项路径复制
+
+普通 Unicode 路径直接显示并复制。非 Unicode 路径（或以以下保留前缀开头的路径）显示无损编码，按钮标明“复制无损编码路径”：
+
+- Linux/macOS 等 Unix 平台：`unix-bytes-hex:` 后每两个小写十六进制字符表示一个原始路径字节。
+- Windows：`windows-utf16-hex:` 后每四个小写十六进制字符表示一个原始 UTF-16 代码单元，包括未配对代理项。
+
+编码保留原始单元的顺序和前导零，不是可直接粘贴至文件管理器的路径，也不是 Shell 命令。恢复时应按平台前缀解析固定宽度的单元，并在 Unix 使用 `OsStringExt::from_vec`，在 Windows 使用 `OsStringExt::from_wide`。应用不执行解码后的路径，也不增加任何文件操作权限。
+
 ## 验证
 
 ```text
