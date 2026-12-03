@@ -8,6 +8,7 @@ compile_error!("mas-sandbox cannot be combined with synthetic UI acceptance fixt
 #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]
 mod acceptance;
 mod finding_list;
+mod findings_browser;
 #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
 mod mas_access;
 mod overview;
@@ -30,9 +31,11 @@ use diskloom_core::{
 };
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
 use diskloom_scanner::{ScanControl, scan};
+use findings_browser::FindingsBrowser;
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
 use gpui_kit::PathPromptOptions;
-use gpui_kit::{AppContext as _, Context, rgb};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window, rgb};
 use scan_state::{FrozenLimits, ScanPhase, ScanTerminal};
 use timing::{ScanTiming, wall_label};
 use volume::{
@@ -159,6 +162,9 @@ pub struct DiskloomApp {
     activity: Vec<String>,
     warning_log: Vec<String>,
     selected_finding: Option<usize>,
+    findings_browser: FindingsBrowser,
+    findings_search: Option<Entity<InputState>>,
+    findings_search_subscription: Option<Subscription>,
     cleanup_selected: Vec<usize>,
     volumes: Vec<VolumeInfo>,
     selected_volume: Option<usize>,
@@ -197,6 +203,9 @@ impl DiskloomApp {
             activity: Vec::new(),
             warning_log: Vec::new(),
             selected_finding: None,
+            findings_browser: FindingsBrowser::default(),
+            findings_search: None,
+            findings_search_subscription: None,
             cleanup_selected: Vec::new(),
             volumes: Vec::new(),
             selected_volume: None,
@@ -261,6 +270,7 @@ impl DiskloomApp {
         self.warnings = 0;
         self.findings.clear();
         self.selected_finding = None;
+        self.reset_findings_browser();
         self.cleanup_selected.clear();
         self.warning_log.clear();
         self.scan_completeness = None;
@@ -270,6 +280,49 @@ impl DiskloomApp {
         self.frozen_limits = None;
         self.scan_failed = false;
         self.cancel_requested = false;
+    }
+
+    fn reset_findings_browser(&mut self) {
+        self.findings_browser.reset();
+        self.findings_search_subscription = None;
+        self.findings_search = None;
+    }
+
+    fn ensure_findings_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_page != "findings" {
+            return;
+        }
+        if self.findings_search.is_none() {
+            let input =
+                cx.new(|cx| InputState::new(window, cx).placeholder("搜索路径、规则、类别或原因"));
+            self.findings_search_subscription =
+                Some(cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.submit_findings_search(cx);
+                    }
+                }));
+            self.findings_search = Some(input);
+        }
+        self.refresh_findings_view();
+    }
+
+    fn refresh_findings_view(&mut self) {
+        self.findings_browser.refresh(&self.findings);
+        if self
+            .selected_finding
+            .is_some_and(|index| !self.findings_browser.page_indices().contains(&index))
+        {
+            self.selected_finding = None;
+        }
+    }
+
+    fn submit_findings_search(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = &self.findings_search else {
+            return;
+        };
+        self.findings_browser
+            .set_query(input.read(cx).value().as_ref());
+        cx.notify();
     }
 
     fn empty_findings_message(&self) -> &'static str {

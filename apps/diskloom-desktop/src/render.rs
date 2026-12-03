@@ -18,6 +18,7 @@ impl Render for DiskloomApp {
     /// 保留全局状态和导航，为当前页面分配可滚动的剩余空间。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_volumes(cx);
+        self.ensure_findings_browser(window, cx);
         #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
         self.ensure_authorization(cx);
         let viewport = window.viewport_size();

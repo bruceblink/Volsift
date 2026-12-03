@@ -570,3 +570,56 @@ fn scan_warning_preserves_native_path_and_latest_three_are_ordered() {
     assert_eq!(app.warning_log.len(), 24);
     assert_eq!(app.warnings, 30);
 }
+
+#[test]
+fn filtered_detail_and_preview_keep_original_report_identity() {
+    let mut app = DiskloomApp::new();
+    let mut a = finding(20, ScanCompleteness::Complete);
+    a.path = PathBuf::from("/fixture/a/target");
+    let mut b = finding(40, ScanCompleteness::Complete);
+    b.path = PathBuf::from("/fixture/b/target");
+    app.apply_event(ScanEvent::Finding(a.clone()));
+    app.apply_event(ScanEvent::Finding(b.clone()));
+    app.refresh_findings_view();
+    assert_eq!(app.findings_browser.page_indices(), &[1, 0]);
+    assert_eq!(app.select_finding_for_detail(1), Some(b));
+    app.update_cleanup_selection(1);
+    app.findings_browser.set_query("/fixture/a");
+    app.refresh_findings_view();
+    assert_eq!(app.findings_browser.page_indices(), &[0]);
+    assert_eq!(app.selected_finding, None);
+    assert_eq!(app.cleanup_selected, vec![1]);
+    assert_eq!(app.select_finding_for_detail(0), Some(a));
+    app.update_cleanup_selection(0);
+    assert_eq!(app.cleanup_selected, vec![1, 0]);
+    app.reset_report();
+    app.refresh_findings_view();
+    assert_eq!(app.findings_browser.match_count(), 0);
+    assert!(app.findings_browser.filter().query.is_empty());
+    assert!(app.cleanup_selected.is_empty());
+    assert!(app.selected_finding.is_none());
+}
+
+#[test]
+fn changing_findings_page_clears_hidden_detail_without_changing_preview() {
+    use crate::findings_browser::PAGE_SIZE;
+    let mut app = DiskloomApp::new();
+    for i in 0..(PAGE_SIZE + 1) {
+        let mut item = finding(i as u64, ScanCompleteness::Complete);
+        item.path = PathBuf::from(format!("/fixture/project-{i}/target"));
+        app.apply_event(ScanEvent::Finding(item));
+    }
+    app.refresh_findings_view();
+    let first = app.findings_browser.page_indices()[0];
+    app.select_finding_for_detail(first).unwrap();
+    app.update_cleanup_selection(first);
+    app.findings_browser.move_page(1);
+    app.refresh_findings_view();
+    assert_eq!(app.findings_browser.page_indices(), &[0]);
+    assert!(app.selected_finding.is_none());
+    assert_eq!(app.cleanup_selected, vec![first]);
+    app.reset_findings_browser();
+    app.refresh_findings_view();
+    assert_eq!(app.findings_browser.page_number(), 1);
+    assert_eq!(app.cleanup_selected, vec![first]);
+}
