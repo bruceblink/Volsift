@@ -14,11 +14,12 @@ mod overview;
 mod pages;
 mod path_text;
 mod render;
+mod timing;
 mod volume;
 
 use std::{
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
@@ -31,9 +32,10 @@ use diskloom_scanner::{ScanControl, scan};
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
 use gpui_kit::PathPromptOptions;
 use gpui_kit::{AppContext as _, Context, rgb};
-#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use std::time::Duration;
-use volume::{VolumeInfo, discover_volumes, format_bytes, volume_for_path};
+use timing::{ScanTiming, wall_label};
+use volume::{
+    VolumeInfo, discover_volumes, format_bytes, refreshed_volume_selection, volume_for_path,
+};
 
 const NAV_ITEMS: [(&str, &str); 6] = [
     ("overview", "概览"),
@@ -144,6 +146,7 @@ pub struct DiskloomApp {
     cancel_requested: bool,
     scan_failed: bool,
     scan_completeness: Option<ScanCompleteness>,
+    scan_timing: Option<ScanTiming>,
     #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     scan_control: Option<ScanControl>,
     #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
@@ -156,6 +159,7 @@ pub struct DiskloomApp {
     selected_volume: Option<usize>,
     volume_loading: bool,
     volumes_loaded: bool,
+    volume_snapshot_at: Option<SystemTime>,
     scan_depth: usize,
     scan_entry_limit: usize,
     clear_activity_confirm: bool,
@@ -177,6 +181,7 @@ impl DiskloomApp {
             cancel_requested: false,
             scan_failed: false,
             scan_completeness: None,
+            scan_timing: None,
             #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
             scan_control: None,
             #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
@@ -189,6 +194,7 @@ impl DiskloomApp {
             selected_volume: None,
             volume_loading: false,
             volumes_loaded: false,
+            volume_snapshot_at: None,
             scan_depth: 32,
             scan_entry_limit: 200_000,
             clear_activity_confirm: false,
@@ -250,6 +256,7 @@ impl DiskloomApp {
         self.cleanup_selected.clear();
         self.warning_log.clear();
         self.scan_completeness = None;
+        self.scan_timing = None;
         self.scan_failed = false;
         self.cancel_requested = false;
     }
@@ -292,26 +299,125 @@ impl DiskloomApp {
             })
     }
 
-    /// 在后台读取卷信息，避免磁盘枚举阻塞窗口线程。
+    /// Initial read runs only once; manual refresh is separate from scanning.
     fn ensure_volumes(&mut self, cx: &mut Context<Self>) {
-        if self.volume_loading || self.volumes_loaded {
+        if !self.volumes_loaded && !self.volume_loading {
+            self.load_volume_snapshot(cx);
+        }
+    }
+
+    fn can_refresh_volumes(&self) -> bool {
+        !self.acceptance_fixture
+            && !self.volume_loading
+            && !self.scanning
+            && !self.choosing_directory
+    }
+
+    fn refresh_volumes(&mut self, cx: &mut Context<Self>) {
+        if self.can_refresh_volumes() {
+            self.load_volume_snapshot(cx);
+        }
+    }
+
+    fn load_volume_snapshot(&mut self, cx: &mut Context<Self>) {
+        if self.volume_loading {
             return;
         }
         self.volume_loading = true;
-        let task = cx.background_spawn(async { discover_volumes() });
+        let task = cx.background_spawn(async { (discover_volumes(), SystemTime::now()) });
         cx.spawn(async move |this, cx| {
-            let volumes = task.await;
+            let (volumes, sampled_at) = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.selected_volume = this
-                    .root_path
-                    .as_deref()
-                    .and_then(|path| volume_for_path(&volumes, path))
-                    .or_else(|| (!volumes.is_empty()).then_some(0));
-                this.volumes = volumes;
-                this.volume_loading = false;
-                this.volumes_loaded = true;
+                this.apply_volume_snapshot(volumes, sampled_at);
                 cx.notify();
             });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn apply_volume_snapshot(&mut self, volumes: Vec<VolumeInfo>, sampled_at: SystemTime) {
+        let previous = self
+            .selected_volume
+            .and_then(|index| self.volumes.get(index));
+        self.selected_volume =
+            refreshed_volume_selection(previous, &volumes, self.root_path.as_deref());
+        self.volumes = volumes;
+        self.volume_loading = false;
+        self.volumes_loaded = true;
+        self.volume_snapshot_at = Some(sampled_at);
+        // A capacity refresh must not alter the directory grant, scan report,
+        // findings or cleanup selection.
+    }
+
+    fn volume_snapshot_label(&self) -> String {
+        if self.acceptance_fixture {
+            return "合成容量快照 · 不读取实际卷".to_owned();
+        }
+        if self.volume_loading {
+            return if self.volume_snapshot_at.is_some() {
+                "正在刷新 · 暂时显示上一份容量快照".to_owned()
+            } else {
+                "正在读取卷容量".to_owned()
+            };
+        }
+        match self.volume_snapshot_at {
+            Some(sampled_at) if self.volumes.is_empty() => {
+                format!("未取得可用卷容量 · 读取时间 {}", wall_label(sampled_at))
+            }
+            Some(sampled_at) => format!("容量快照时间：{}", wall_label(sampled_at)),
+            None => "尚未读取容量快照".to_owned(),
+        }
+    }
+
+    fn begin_scan_timing(&mut self) {
+        self.scan_timing = Some(ScanTiming::start());
+    }
+
+    fn finish_scan_timing(&mut self) {
+        if let Some(timing) = self.scan_timing.as_mut() {
+            timing.finish();
+        }
+    }
+
+    fn scan_timing_labels(&self) -> Vec<String> {
+        self.scan_timing
+            .as_ref()
+            .map(ScanTiming::labels)
+            .unwrap_or_else(|| {
+                vec![if self.acceptance_fixture {
+                    "合成报告 · 无实际扫描时间".to_owned()
+                } else {
+                    "尚未记录扫描任务时间".to_owned()
+                }]
+            })
+    }
+
+    // Weak entity updates end when the worker completes, the report changes,
+    // or the window drops. The timer only repaints; it never starts a scan.
+    fn start_scan_clock(&self, cx: &mut Context<Self>) {
+        let Some(token) = self.scan_timing.as_ref().map(ScanTiming::token) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let running = this
+                    .update(cx, |this, cx| {
+                        let current = this.scanning
+                            && this.scan_timing.as_ref().is_some_and(|timing| {
+                                timing.is_running() && timing.token() == token
+                            });
+                        if current {
+                            cx.notify();
+                        }
+                        current
+                    })
+                    .unwrap_or(false);
+                if !running {
+                    break;
+                }
+            }
         })
         .detach();
     }
@@ -352,8 +458,12 @@ impl DiskloomApp {
     }
 
     /// 卷选择仅查看容量，不改变用户通过目录选择器确定的扫描范围。
+    fn can_cycle_volume(&self) -> bool {
+        self.can_choose_directory() && !self.volume_loading && !self.volumes.is_empty()
+    }
+
     fn cycle_volume(&mut self, cx: &mut Context<Self>) {
-        if !self.can_choose_directory() || self.volumes.is_empty() {
+        if !self.can_cycle_volume() {
             return;
         }
         let next = self
@@ -371,7 +481,7 @@ impl DiskloomApp {
                 if self.volume_loading {
                     "正在读取磁盘…".to_owned()
                 } else {
-                    "选择磁盘".to_owned()
+                    "未选择容量显示卷".to_owned()
                 }
             })
     }
@@ -435,6 +545,7 @@ impl DiskloomApp {
         self.reset_report();
         self.status = "正在扫描".to_owned();
         self.scanning = true;
+        self.begin_scan_timing();
         let control = ScanControl::new();
         self.scan_control = Some(control.clone());
         self.record_activity("扫描任务已启动".to_owned());
@@ -443,6 +554,7 @@ impl DiskloomApp {
 
     #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     fn finish_scan(&mut self, result: Result<(), String>) {
+        self.finish_scan_timing();
         self.scanning = false;
         self.scan_control = None;
         self.cancel_requested = false;
@@ -458,6 +570,7 @@ impl DiskloomApp {
         let Some((request, control)) = self.prepare_scan() else {
             return;
         };
+        self.start_scan_clock(cx);
         let worker_control = control.clone();
         let ui_control = control.clone();
         let (sender, receiver) = async_channel::bounded(64);

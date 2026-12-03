@@ -16,6 +16,8 @@ mas-sandbox = ["dep:diskloom-access", "dep:diskloom-access-macos"]
 async-channel.workspace = true
 gpui-kit.workspace = true
 sysinfo.workspace = true
+# Reuse the already locked timestamp library for explicit UTC labels.
+jiff = "1.0.3"
 diskloom-core.workspace = true
 diskloom-scanner.workspace = true
 

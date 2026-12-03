@@ -1,0 +1,60 @@
+{
+  "host": "Linux x86_64, Xvfb :100, software Vulkan, LXQt directory picker, GPUI Kit native window",
+  "build": "ui-acceptance feature binary launched without synthetic scenario variables",
+  "prototype": "docs/design/diskloom-ui-direction-01.png",
+  "refresh": {
+    "before_utc": "2026-12-03 07:49:48",
+    "after_utc": "2026-12-03 07:50:49",
+    "root_before": "none",
+    "root_after": "none",
+    "result": "passed in observed native window"
+  },
+  "scan": {
+    "root": "synthetic fixture selected explicitly through native chooser",
+    "entries": 7,
+    "findings": 2,
+    "warnings": 0,
+    "partial_findings": 0,
+    "logical_bytes": 393216,
+    "dependency_bytes": 131072,
+    "artifact_bytes": 262144,
+    "started_utc": "2026-12-03 07:52:00",
+    "finished_utc": "2026-12-03 07:52:01",
+    "elapsed_ms": 394,
+    "fixture_files_unchanged": 4
+  },
+  "screenshot_review": "Viewed the before/after refresh, raw post-scan, scrolled summary and compact captures. Empty candidate rings before scan, three rings after scan. Scroll required to see the full summary; controls remain visible. Pixel parity not achieved. The raw post-scan image has a gray capture artifact in its lower region; use summary and compact images for the verified regions.",
+  "scope_exclusions": "No real app cancellation/permission-denial interaction, all four categories, large report performance, native macOS/Windows, screen reader or complete visual parity tested. Picker image is not included because it displays unrelated folders. Service stopped after capture.",
+  "screenshots": [
+    {
+      "file": "overview-real-before-refresh.png",
+      "dimensions": "1440x900",
+      "purpose": "Real volume snapshot before user refresh",
+      "sha256": "111bf8be43c9dfee0e3959fcec3add2d471d8bb73c7000ee9208b1b7747bf271"
+    },
+    {
+      "file": "overview-real-after-refresh.png",
+      "dimensions": "1440x900",
+      "purpose": "Real volume snapshot after user refresh",
+      "sha256": "8084841da33c1d3ab4bfe01d25d318b4fe3dcd2dff3ba9520e54c3d2cbe6ca75"
+    },
+    {
+      "file": "overview-real-summary.png",
+      "dimensions": "1440x900",
+      "purpose": "Real candidate composition, report state and UTC task timing after scrolling",
+      "sha256": "fe32e5b46324c00a8c6268e4aa52e2fe573580f74a9ad4b8992217789170a099"
+    },
+    {
+      "file": "overview-real-compact.png",
+      "dimensions": "980x640",
+      "purpose": "Real three-ring chart with controls visible at minimum size",
+      "sha256": "175eb1863f76473bd364417392192581f9fa3ce269478a7e6b45dd3511c47666"
+    },
+    {
+      "file": "overview-real-scanned.png",
+      "dimensions": "1440x900",
+      "purpose": "Raw post-scan capture; lower capture region has a gray artifact, not a full-window acceptance screenshot",
+      "sha256": "96dcaf5823b7b3b17ad61196fc2db9ffe62c5550952a5888cd0a70dd2d251466"
+    }
+  ]
+}

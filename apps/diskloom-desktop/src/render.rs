@@ -111,7 +111,7 @@ fn header(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> impl IntoElement 
         .child(
             Button::new("header-volume")
                 .ghost()
-                .disabled(app.scanning || app.volumes.is_empty())
+                .disabled(!app.can_cycle_volume())
                 .label("切换容量显示卷")
                 .on_click(cx.listener(|this, _, _, cx| this.cycle_volume(cx))),
         )

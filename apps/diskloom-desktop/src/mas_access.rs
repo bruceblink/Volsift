@@ -445,6 +445,8 @@ impl DiskloomApp {
         let cancellation = job.cancellation_handle();
         self.reset_report();
         self.scanning = true;
+        self.begin_scan_timing();
+        self.start_scan_clock(cx);
         self.status = "正在恢复并验证目录授权".to_owned();
         self.mas.notice = "正在验证安全书签；等待访问租约。".to_owned();
         self.mas.job = Some(UiJob {
@@ -532,6 +534,7 @@ impl DiskloomApp {
         };
         let revoking = self.mas.revoking(job.grant);
         self.mas.job = None;
+        self.finish_scan_timing();
         self.scanning = false;
         self.cancel_requested = false;
         if revoking {
