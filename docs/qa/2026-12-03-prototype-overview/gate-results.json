@@ -1,0 +1,93 @@
+{
+  "baseline": "6172f25bcdf5e6a53cff8597523536222ba35003",
+  "host": "Linux x86_64",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "gates": {
+    "fmt": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo fmt --all -- --check",
+      "log": "fmt.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "workspace-test": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo test --workspace --locked --offline",
+      "log": "workspace-test.log",
+      "log_sha256": "352059ccb00c3e4a6c30a442e2ccb042344857c3bc68b90ea73a44dfb00b6020"
+    },
+    "workspace-clippy": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo clippy --workspace --all-targets --locked --offline -- -D warnings",
+      "log": "workspace-clippy.log",
+      "log_sha256": "d0689176e7d586c865a6c6e9c911c948ae8fb5c8bd1e4bad0db03f32240ed36a"
+    },
+    "fixture-clippy": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo clippy -p diskloom-desktop --all-targets --features ui-acceptance --locked --offline -- -D warnings",
+      "log": "fixture-clippy.log",
+      "log_sha256": "930a34922e800d9128148c1db0291407c74494a52cb4b3de87bfaee0c89346f9"
+    },
+    "fixture-build": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "cargo build -p diskloom-desktop --features ui-acceptance --locked --offline",
+      "log": "fixture-build.log",
+      "log_sha256": "618779c8b3dfab9913c21f0e598cc755fb61770afc819f07be1dad2063ef04cd"
+    },
+    "scanner-unprivileged": {
+      "status": "passed",
+      "exit_code": 0,
+      "command": "setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all /home/sprite/diskloom-ui-20261203/target/debug/deps/diskloom_scanner-ed117247e6845005 --ignored --test-threads=1",
+      "log": "scanner-unprivileged.log",
+      "log_sha256": "7d1c9b97ab2f2412f7f2078458ec3d643fbaeb3cac2c65a3a0f07009902231b9"
+    }
+  },
+  "workspace_tests": {
+    "passed": 56,
+    "failed": 0,
+    "ignored": 2
+  },
+  "separate_scanner_tests": {
+    "passed": 2,
+    "failed": 0
+  },
+  "distinct_passed": 58,
+  "native_ui_acceptance": {
+    "status": "blocked",
+    "capture_count": 0,
+    "reason": "Dedicated Xvfb did not announce display; retry on existing test display did not identify a window before timeout. Exact cause unconfirmed.",
+    "last_capture_exit_code": 1,
+    "evidence": [
+      {
+        "file": "native-captures-first-attempt.log",
+        "sha256": "84f16e10df6e62282c3efe34c34fbc2f78cb4c46cf13af3bc637e62733e1bdfa"
+      },
+      {
+        "file": "native-captures.log",
+        "sha256": "4ff7fc2d01a21ce5447514bb9ddcac32f81f778cbf59ae20037069b056fdc72e"
+      },
+      {
+        "file": "native-empty.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "file": "xvfb.log",
+        "sha256": "87e9572cf030493a1f7ba83d385129046b224374ca1414911674b30fc44276d7"
+      },
+      {
+        "file": "capture-fixtures-first-attempt.py",
+        "sha256": "acd18ed8c6d3cd75d64bf555553c93f23b1223ace385ba28ce3f621892a25d96"
+      },
+      {
+        "file": "capture-fixtures.py",
+        "sha256": "9d77a16a81ff209e223878db6a62624b484ddcc6ad3d405573c4d8ac83d34db6"
+      }
+    ]
+  },
+  "native_macos_runtime": "not_run",
+  "prototype_pixel_parity": "not_established"
+}

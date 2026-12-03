@@ -1,0 +1,4 @@
+Traceback (most recent call last):
+  File "/home/sprite/diskloom-overview-qa-20261203/capture-fixtures.py", line 21, in <module>
+    raise RuntimeError("Xvfb did not announce a display")
+RuntimeError: Xvfb did not announce a display

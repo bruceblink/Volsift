@@ -1,0 +1,7 @@
+1440 1000
+dbus-daemon[9038]: [session uid=1001 pid=9038 pidfd=5] Activating service name='org.freedesktop.portal.Desktop' requested by ':1.0' (uid=1001 pid=9112 comm="/home/sprite/diskloom-ui-20261203/target/debug/dis" label="kernel")
+Traceback (most recent call last):
+  File "/home/sprite/diskloom-overview-qa-20261203/capture-fixtures.py", line 45, in <module>
+    raise RuntimeError(f"{scenario}: no desktop window found")
+RuntimeError: empty: no desktop window found
+error: No session bus: Could not connect: No such file or directory

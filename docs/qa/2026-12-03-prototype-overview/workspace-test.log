@@ -1,0 +1,149 @@
+   Compiling diskloom-core v0.1.0 (/home/sprite/diskloom-access-20261203/crates/diskloom-core)
+   Compiling diskloom-rules v0.1.0 (/home/sprite/diskloom-access-20261203/crates/diskloom-rules)
+   Compiling diskloom-scanner v0.1.0 (/home/sprite/diskloom-access-20261203/crates/diskloom-scanner)
+   Compiling diskloom-desktop v0.1.0 (/home/sprite/diskloom-access-20261203/apps/diskloom-desktop)
+   Compiling diskloom-access v0.1.0 (/home/sprite/diskloom-access-20261203/crates/diskloom-access)
+   Compiling diskloom-cli v0.1.0 (/home/sprite/diskloom-access-20261203/crates/diskloom-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 42s
+     Running unittests src/lib.rs (/home/sprite/diskloom-ui-20261203/target/debug/deps/diskloom_access-44ca7c0ac14c802a)
+
+running 21 tests
+test tests::invalid_limits_fail_before_native_resolution ... ok
+test tests::actual_scanner_runs_with_scope_held_and_finished_follows_release ... ok
+test tests::failed_revocation_stays_denied_and_retry_never_restores_removed_id ... ok
+test tests::cancellation_during_resolution_prevents_start ... ok
+test tests::non_unicode_root_identity_round_trips_without_display_loss ... ok
+test tests::moved_or_missing_directory_does_not_fall_back_to_saved_path ... ok
+test tests::ambiguous_failed_reauthorization_retries_last_acknowledged_generation ... ok
+test tests::cancelled_or_unscheduled_admission_releases_slot_and_ignores_old_job_ids ... ok
+test tests::opening_and_listing_never_resolves_or_starts_access ... ok
+test tests::panic_during_scan_callback_balances_scope_and_releases_slot ... ok
+test tests::resolve_failure_and_denied_start_never_scan_or_stop_unacquired_scope ... ok
+test tests::revoke_during_resolution_durably_removes_and_never_starts_access ... ok
+test tests::revoke_during_stale_refresh_cannot_resurrect_grant ... ok
+test tests::stale_refresh_native_failure_never_starts_scanner ... ok
+test tests::private_file_store_refuses_corrupt_or_permissive_or_linked_catalog ... ok
+test tests::revoking_active_scan_cancels_and_keeps_slot_until_native_stop ... ok
+test tests::successful_stale_refresh_is_durable_before_scanner_and_advances_generation ... ok
+test tests::stale_refresh_persistence_failure_blocks_admission_until_explicit_repair ... ok
+test tests::private_file_store_reopens_and_removal_is_durable ... ok
+test tests::catalog_rejects_corrupt_schema_namespace_duplicates_and_bounds ... ok
+test tests::invalid_selection_and_catalog_capacity_are_rejected ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src/lib.rs (/home/sprite/diskloom-ui-20261203/target/debug/deps/diskloom_access_macos-2caa5805d8c60b79)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/home/sprite/diskloom-ui-20261203/target/debug/deps/diskloom_cli-7ef50f553d580a1c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/home/sprite/diskloom-ui-20261203/target/debug/deps/diskloom_core-85b5f3280c06192c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/home/sprite/diskloom-ui-20261203/target/debug/deps/diskloom_desktop-265467d1c211a196)
+
+running 26 tests
+test finding_list::tests::clipboard_copies_lossless_unix_representation_and_label ... ok
+test overview::tests::aggregate_uses_wide_counters_without_u64_saturation ... ok
+test finding_list::tests::clipboard_keeps_unicode_path_and_label ... ok
+test overview::tests::empty_and_zero_byte_reports_do_not_invent_segments ... ok
+test overview::tests::bounded_directory_segments_preserve_all_category_bytes ... ok
+test overview::tests::ranking_and_category_totals_use_real_report_values ... ok
+test path_text::tests::reserved_prefixes_are_encoded_instead_of_imitating_encoded_paths ... ok
+test path_text::tests::unicode_paths_remain_exact_and_keep_original_label ... ok
+test path_text::tests::utf16_encoding_preserves_code_units_and_leading_zeroes ... ok
+test tests::active_scan_freezes_scope_and_captures_limits ... ok
+test path_text::tests::unix_bytes_round_trip_without_colliding_with_replacement_character ... ok
+test tests::activity_and_warning_history_stay_bounded_without_losing_total_warning_count ... ok
+test tests::changing_directory_invalidates_report_and_cleanup_selection_together ... ok
+test tests::cleanup_selection_rejects_stale_indices_and_totals_mark_partial_measurements ... ok
+test tests::clearing_history_cannot_erase_current_report_warnings_or_state ... ok
+test tests::completion_already_received_cannot_be_overwritten_by_late_cancel ... ok
+test tests::dropping_the_window_requests_worker_cancellation ... ok
+test path_text::tests::distinct_invalid_bytes_have_distinct_representations ... ok
+test tests::non_unicode_directory_survives_into_the_scan_request ... ok
+test tests::partial_completion_and_empty_state_explain_incomplete_reason ... ok
+test tests::errors_are_visible_and_a_retry_resets_failed_state ... ok
+test tests::startup_requires_an_explicit_directory_and_picker_blocks_scan_start ... ok
+test volume::tests::chooses_the_longest_mount_prefix_without_accessing_the_path ... ok
+test tests::queued_progress_cannot_overwrite_cancellation_and_partial_results_survive ... ok
+test volume::tests::formats_binary_units_through_large_volumes ... ok
+test volume::tests::capacity_ratio_handles_empty_full_unknown_and_extreme_volumes ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/main.rs (/home/sprite/diskloom-ui-20261203/target/debug/deps/diskloom_desktop-3d4d107e4283a6ff)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/home/sprite/diskloom-ui-20261203/target/debug/deps/diskloom_rules-9f9c9d78d0780c35)
+
+running 1 test
+test tests::requires_project_marker_for_node_modules ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/home/sprite/diskloom-ui-20261203/target/debug/deps/diskloom_scanner-ed117247e6845005)
+
+running 10 tests
+test tests::cancel_during_measurement_marks_partial_finding ... ignored, requires unprivileged filesystem access; run explicitly as non-root
+test tests::permission_error_marks_finding_and_scan_partial ... ignored, requires unprivileged filesystem access; run explicitly as non-root
+test tests::cancel_on_started_prevents_enumeration_and_completed_event ... ok
+test tests::depth_limit_applies_inside_candidates ... ok
+test tests::finds_project_artifacts_without_modifying_files ... ok
+test tests::hard_links_count_once_inside_a_finding ... ok
+test tests::independent_equal_size_and_mtime_files_are_counted_separately ... ok
+test tests::candidate_trees_and_roots_share_one_budget ... ok
+test tests::zero_budget_does_not_enumerate ... ok
+test tests::symlinks_are_not_followed_but_debit_the_budget ... ok
+
+test result: ok. 8 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests diskloom_access
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests diskloom_access_macos
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests diskloom_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests diskloom_desktop
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests diskloom_rules
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests diskloom_scanner
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

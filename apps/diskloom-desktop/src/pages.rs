@@ -11,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px, relative};
 
 use super::finding_list::{copy_path_button, finding_card, selectable_text};
+use super::overview::{OverviewSummary, candidate_legend, space_chart};
 use super::volume::{used_fraction, used_percent};
 use super::{
     DiskloomApp, border, brand_cyan, brand_lime, canvas, completeness_label, format_bytes, muted,
@@ -32,6 +33,10 @@ impl DiskloomApp {
     }
 
     fn overview_page(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        let overview = OverviewSummary::from_findings(&self.findings);
+        let volume = self
+            .selected_volume
+            .and_then(|index| self.volumes.get(index));
         let cards = if compact {
             v_flex()
         } else {
@@ -44,13 +49,20 @@ impl DiskloomApp {
             div()
                 .min_w(px(0.0))
                 .when(!compact, |this| this.flex_1())
-                .child(self.disk_summary()),
+                .child(space_chart(volume, &overview)),
         )
         .child(
             div()
                 .min_w(px(0.0))
                 .when(!compact, |this| this.flex_1())
-                .child(self.volume_details()),
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .gap(px(12.0))
+                        .child(self.disk_summary())
+                        .child(self.volume_details()),
+                ),
         );
         self.panel(
             "磁盘概览",
@@ -60,7 +72,36 @@ impl DiskloomApp {
                 .min_w(px(0.0))
                 .gap(px(20.0))
                 .child(cards)
-                .child(self.finding_list(cx)),
+                .child(
+                    v_flex()
+                        .w_full()
+                        .gap(px(8.0))
+                        .p(px(16.0))
+                        .rounded(px(12.0))
+                        .bg(surface())
+                        .child(candidate_legend(&overview))
+                        .child(
+                            div()
+                                .text_color(muted())
+                                .whitespace_normal()
+                                .child(if self.scanning {
+                                    "扫描进行中：候选构成随报告更新。"
+                                } else if self.scan_failed {
+                                    "扫描失败：此处仅展示已收到的候选结果。"
+                                } else if self
+                                    .scan_completeness
+                                    .as_ref()
+                                    .is_some_and(|c| !c.is_complete())
+                                {
+                                    "扫描报告不完整，统计仅覆盖已检查范围。"
+                                } else if self.scan_completeness.is_some() {
+                                    "本次报告已结束；统计仅覆盖用户所选范围。"
+                                } else {
+                                    "尚未完成扫描，选择目录后手动启动。"
+                                }),
+                        ),
+                )
+                .child(self.finding_list(&overview.top_indices, cx)),
             Some(self.scan_controls(cx)),
         )
     }
