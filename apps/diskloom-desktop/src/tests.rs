@@ -374,3 +374,199 @@ fn overview_root_label_preserves_non_unicode_path_bytes() {
     assert_eq!(app.root_path, Some(path));
     assert_eq!(app.root_label(), "unix-bytes-hex:2f666978747572652fff");
 }
+
+#[test]
+fn scan_phase_tracks_admission_events_and_worker_exit() {
+    let mut app = DiskloomApp::new();
+    assert_eq!(app.scan_phase(), ScanPhase::AwaitingDirectory);
+    app.choosing_directory = true;
+    assert_eq!(app.scan_phase(), ScanPhase::ChoosingDirectory);
+    app.choosing_directory = false;
+    let root = PathBuf::from("/fixture/project");
+    app.select_root(root.clone());
+    assert_eq!(app.scan_phase(), ScanPhase::Ready);
+    app.scan_depth = 9;
+    app.scan_entry_limit = 10_000;
+    app.prepare_scan().unwrap();
+    assert_eq!(app.scan_phase(), ScanPhase::Starting);
+    assert!(app.can_request_cancel());
+    app.scan_depth = 20;
+    app.scan_entry_limit = 99_999;
+    assert_eq!(
+        app.frozen_limits,
+        Some(FrozenLimits {
+            max_depth: 9,
+            max_entries: 10_000
+        })
+    );
+    assert!(app.scan_limits_label().contains("10000"));
+    app.apply_event(ScanEvent::Started { root });
+    assert_eq!(app.scan_phase(), ScanPhase::Reading);
+    app.apply_event(ScanEvent::Completed {
+        entries: 12,
+        findings: 0,
+        completeness: ScanCompleteness::Complete,
+    });
+    assert_eq!(app.scan_phase(), ScanPhase::Draining);
+    assert!(!app.can_request_cancel());
+    assert!(!app.can_start_scan());
+    assert_eq!(app.scan_cancel_label(), "等待任务退出…");
+    app.finish_scan(Ok(()));
+    assert_eq!(app.scan_phase(), ScanPhase::Completed);
+    assert_eq!(app.scan_start_label(), "重新只读扫描");
+    assert!(app.can_start_scan());
+    app.prepare_scan().unwrap();
+    assert_eq!(app.scan_phase(), ScanPhase::Starting);
+    assert_eq!(
+        app.frozen_limits,
+        Some(FrozenLimits {
+            max_depth: 20,
+            max_entries: 99_999
+        })
+    );
+}
+
+#[test]
+fn actual_scanner_cancel_on_started_waits_for_exit_then_allows_manual_retry() {
+    // A real scanner, not a simulated terminal event. Cancel on Started so
+    // enumeration never reads any files in this working directory.
+    let mut app = DiskloomApp::new();
+    app.select_root(std::env::current_dir().unwrap());
+    let (request, control) = app.prepare_scan().unwrap();
+    let result = scan(&request, &control, |event| {
+        let started = matches!(&event, ScanEvent::Started { .. });
+        app.apply_event(event);
+        if started {
+            assert_eq!(app.scan_phase(), ScanPhase::Reading);
+            assert!(app.request_cancel());
+            assert_eq!(app.scan_phase(), ScanPhase::Cancelling);
+        }
+    });
+    assert!(result.is_ok());
+    assert_eq!(app.scan_phase(), ScanPhase::Draining);
+    assert_eq!(app.entries, 0);
+    assert!(app.findings.is_empty());
+    app.finish_scan(Ok(()));
+    assert_eq!(app.scan_phase(), ScanPhase::Cancelled);
+    assert_eq!(
+        app.scan_completeness,
+        Some(partial(IncompleteReason::Cancelled))
+    );
+    assert!(app.can_start_scan());
+    assert!(!app.scanning);
+}
+
+#[test]
+fn actual_invalid_root_fails_and_retry_clears_task_metadata() {
+    let mut app = DiskloomApp::new();
+    // The running executable is a file, never a valid scan root.
+    app.select_root(std::env::current_exe().unwrap());
+    let (request, control) = app.prepare_scan().unwrap();
+    let result = scan(&request, &control, |event| app.apply_event(event));
+    assert!(result.is_err());
+    app.finish_scan(result.map_err(|error| error.to_string()));
+    assert_eq!(app.scan_phase(), ScanPhase::Failed);
+    assert_eq!(app.scan_start_label(), "重新只读扫描");
+    assert!(!app.can_request_cancel());
+    assert!(app.scan_completeness.is_none());
+    assert!(app.can_start_scan());
+    app.select_root(std::env::current_dir().unwrap());
+    assert_eq!(app.scan_phase(), ScanPhase::Ready);
+    assert!(app.frozen_limits.is_none());
+    assert!(app.scan_terminal.is_none());
+    assert!(!app.scan_failed);
+}
+
+#[test]
+fn terminal_events_cannot_be_overwritten_and_worker_failure_is_authoritative() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/project"));
+    app.prepare_scan().unwrap();
+    app.apply_event(ScanEvent::Completed {
+        entries: 5,
+        findings: 0,
+        completeness: ScanCompleteness::Complete,
+    });
+    let status = app.status.clone();
+    app.apply_event(ScanEvent::Progress {
+        entries: 999,
+        findings: 99,
+    });
+    app.apply_event(ScanEvent::Finding(finding(10, ScanCompleteness::Complete)));
+    app.apply_event(ScanEvent::Warning {
+        path: PathBuf::from("/fixture/late"),
+        message: "late".to_owned(),
+    });
+    assert_eq!(app.entries, 5);
+    assert!(app.findings.is_empty());
+    assert_eq!(app.warnings, 0);
+    assert_eq!(app.status, status);
+    app.finish_scan(Err("worker failure".to_owned()));
+    assert_eq!(app.scan_phase(), ScanPhase::Failed);
+    assert!(app.scan_completeness.is_none());
+    assert!(app.can_start_scan());
+}
+
+#[test]
+fn successful_worker_without_terminal_event_is_not_a_complete_report() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/project"));
+    app.prepare_scan().unwrap();
+    app.finish_scan(Ok(()));
+    assert_eq!(app.scan_phase(), ScanPhase::Failed);
+    assert!(app.status.contains("没有返回终止事件"));
+    assert!(app.scan_completeness.is_none());
+}
+
+#[test]
+fn partial_completion_and_cancelled_event_have_distinct_outcomes() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/project"));
+    app.prepare_scan().unwrap();
+    app.apply_event(ScanEvent::Completed {
+        entries: 100,
+        findings: 0,
+        completeness: partial(IncompleteReason::IoError),
+    });
+    app.finish_scan(Ok(()));
+    assert_eq!(app.scan_phase(), ScanPhase::Partial);
+    app.prepare_scan().unwrap();
+    app.apply_event(ScanEvent::Cancelled {
+        entries: 1,
+        findings: 0,
+        completeness: ScanCompleteness::Complete,
+    });
+    app.finish_scan(Ok(()));
+    assert_eq!(app.scan_phase(), ScanPhase::Cancelled);
+    assert_eq!(
+        app.scan_completeness,
+        Some(partial(IncompleteReason::Cancelled))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn scan_warning_preserves_native_path_and_latest_three_are_ordered() {
+    use std::os::unix::ffi::OsStringExt;
+    let mut app = DiskloomApp::new();
+    for i in 0..29 {
+        app.apply_event(ScanEvent::Warning {
+            path: PathBuf::from(format!("/fixture/{i}")),
+            message: "denied".to_owned(),
+        });
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_vec(b"/fixture/\xff".to_vec()));
+    app.apply_event(ScanEvent::Warning {
+        path,
+        message: "denied".to_owned(),
+    });
+    assert_eq!(app.warnings, 30);
+    assert_eq!(app.warning_log.len(), 24);
+    let recent: Vec<_> = app.warning_log.iter().rev().take(3).collect();
+    assert!(recent[0].contains("unix-bytes-hex:2f666978747572652fff"));
+    assert!(recent[1].contains("/fixture/28"));
+    assert!(recent[2].contains("/fixture/27"));
+    app.clear_activity_history();
+    assert_eq!(app.warning_log.len(), 24);
+    assert_eq!(app.warnings, 30);
+}

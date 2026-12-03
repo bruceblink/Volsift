@@ -445,7 +445,7 @@ impl DiskloomApp {
         let cancellation = job.cancellation_handle();
         self.reset_report();
         self.scanning = true;
-        self.begin_scan_timing();
+        self.begin_scan_task(limits.max_depth, limits.max_entries);
         self.start_scan_clock(cx);
         self.status = "正在恢复并验证目录授权".to_owned();
         self.mas.notice = "正在验证安全书签；等待访问租约。".to_owned();
@@ -553,7 +553,13 @@ impl DiskloomApp {
         }
         match finished.result {
             Ok(termination) => {
-                if let Some(completeness) = &self.scan_completeness {
+                let expected = match termination {
+                    ScanTermination::Completed => super::ScanTerminal::Completed,
+                    ScanTermination::Cancelled => super::ScanTerminal::Cancelled,
+                };
+                if self.scan_terminal == Some(expected)
+                    && let Some(completeness) = &self.scan_completeness
+                {
                     let prefix = match termination {
                         ScanTermination::Completed => "扫描完成",
                         ScanTermination::Cancelled => "扫描已取消，保留",
@@ -562,25 +568,27 @@ impl DiskloomApp {
                         completion_status(prefix, self.findings.len() as u64, completeness);
                     self.mas.notice = "本次访问租约已释放。再次扫描需重新验证书签。".to_owned();
                 } else {
-                    self.scan_failed = true;
-                    self.status = "扫描任务缺少终止事件；访问租约已释放".to_owned();
+                    self.fail_scan("扫描任务缺少匹配的终止事件；访问租约已释放".to_owned());
                 }
             }
-            Err(AccessError::Cancelled) => {
+            Err(AccessError::Cancelled) if !self.scan_started => {
+                self.scan_terminal = Some(super::ScanTerminal::Cancelled);
+                let mut completeness = diskloom_core::ScanCompleteness::Complete;
+                completeness.mark(diskloom_core::IncompleteReason::Cancelled);
+                self.scan_completeness = Some(completeness);
                 self.status = "已取消目录授权恢复，未启动扫描".to_owned();
                 self.mas.notice = "本次任务已退出，无活动访问租约。".to_owned();
+                self.record_activity(self.status.clone());
             }
             Err(error) => {
-                self.scan_failed = true;
-                self.status = format!("扫描未完成：{}", error_label(error));
+                self.fail_scan(format!("扫描未完成：{}", error_label(error)));
                 self.mas.notice = format!("{}；不会回退到旧路径。", error_label(error));
-                self.record_activity(self.status.clone());
             }
         }
     }
 
     pub(super) fn request_cancel(&mut self) -> bool {
-        if self.cancel_requested || self.scan_completeness.is_some() {
+        if !self.can_request_cancel() {
             return false;
         }
         let Some(job) = &self.mas.job else {

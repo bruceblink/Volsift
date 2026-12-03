@@ -148,40 +148,78 @@ impl DiskloomApp {
     }
 
     fn scan_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut body = v_flex()
-            .gap(px(16.0))
-            .child(
+        let phase = self.scan_phase();
+        let color = if phase.is_problem() {
+            warning()
+        } else if self.scanning {
+            brand_cyan()
+        } else if phase == super::ScanPhase::Completed {
+            success()
+        } else {
+            muted()
+        };
+        let mut metrics = h_flex().w_full().min_w(px(0.0)).gap(px(8.0)).flex_wrap();
+        for (label, value) in [
+            ("已检查目录项", self.entries),
+            ("已收到候选目录", self.findings.len() as u64),
+            ("路径警告", self.warnings),
+        ] {
+            metrics = metrics.child(
                 v_flex()
-                    .gap(px(8.0))
-                    .p(px(18.0))
-                    .rounded(px(12.0))
-                    .bg(surface())
-                    .child(div().text_color(muted()).child("当前扫描范围"))
-                    .child(selectable_text("scan-root".to_owned(), self.root_label())),
-            )
+                    .min_w(px(128.0))
+                    .flex_1()
+                    .gap(px(4.0))
+                    .p(px(12.0))
+                    .rounded(px(8.0))
+                    .bg(surface_raised())
+                    .child(div().text_color(muted()).whitespace_normal().child(label))
+                    .child(div().text_lg().whitespace_normal().child(value.to_string())),
+            );
+        }
+        let mut task = v_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(8.0))
+            .p(px(14.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(border())
+            .bg(surface())
             .child(
                 div()
-                    .p(px(18.0))
-                    .rounded(px(12.0))
-                    .bg(surface_raised())
+                    .text_lg()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(color)
                     .whitespace_normal()
-                    .child(format!(
-                        "已检查 {} 项 · 发现 {} 个候选目录 · 警告 {} 条",
-                        self.entries,
-                        self.findings.len(),
-                        self.warnings
-                    )),
+                    .child(phase.label()),
+            )
+            .child(div().whitespace_normal().child(phase.explanation()))
+            .child(metrics)
+            .child(
+                div()
+                    .text_color(muted())
+                    .whitespace_normal()
+                    .child(self.scan_limits_label()),
             )
             .children(
                 self.scan_timing_labels()
                     .into_iter()
                     .map(|line| div().text_color(muted()).whitespace_normal().child(line)),
             )
-            .child(div().text_color(muted()).whitespace_normal().child(
-                "扫描会遍历目录、读取元数据并应用规则。总目录项数未知，因此不显示完成百分比。",
-            ));
+            .child(
+                div()
+                    .text_color(muted())
+                    .whitespace_normal()
+                    .child("目录项预算包含目录枚举和候选测量，不是整个磁盘的工作量。"),
+            )
+            .child(
+                div()
+                    .text_color(color)
+                    .whitespace_normal()
+                    .child(self.status.clone()),
+            );
         if let Some(completeness) = &self.scan_completeness {
-            body = body.child(
+            task = task.child(
                 div()
                     .whitespace_normal()
                     .text_color(if completeness.is_complete() {
@@ -192,22 +230,78 @@ impl DiskloomApp {
                     .child(completeness_label(completeness)),
             );
         }
-        if self.warnings > 0 {
-            body = body.child(
-                Button::new("view-scan-warnings")
-                    .ghost()
-                    .label("查看扫描警告")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_page = "activity".to_owned();
-                        cx.notify();
-                    })),
+        let mut recent = v_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(8.0))
+            .p(px(14.0))
+            .rounded(px(10.0))
+            .bg(surface())
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_lg()
+                            .whitespace_normal()
+                            .child(format!("最近警告 · 共 {} 条", self.warnings)),
+                    )
+                    .child(
+                        Button::new("view-scan-warnings")
+                            .ghost()
+                            .disabled(self.warning_log.is_empty())
+                            .label("查看当前警告")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.active_page = "activity".to_owned();
+                                this.clear_activity_confirm = false;
+                                cx.notify();
+                            })),
+                    ),
             );
+        if self.warning_log.is_empty() {
+            recent = recent.child(div().text_color(muted()).child("暂无路径警告"));
+        } else {
+            recent = recent
+                .child(div().text_color(muted()).whitespace_normal().child(format!(
+                    "显示最近 {} 条；活动页保留最近 24 条详情。",
+                    self.warning_log.len().min(3)
+                )))
+                .children(self.warning_log.iter().rev().take(3).enumerate().map(
+                    |(index, entry)| {
+                        selectable_text(format!("scan-warning-{index}"), entry.clone())
+                            .p(px(8.0))
+                            .rounded(px(6.0))
+                            .bg(surface_raised())
+                            .text_color(warning())
+                    },
+                ));
         }
-        if !self.scanning && !self.findings.is_empty() {
+        let mut body = v_flex()
+            .gap(px(12.0))
+            .child(
+                v_flex()
+                    .gap(px(6.0))
+                    .p(px(12.0))
+                    .rounded(px(10.0))
+                    .bg(surface())
+                    .child(div().text_color(muted()).child("当前扫描范围"))
+                    .child(selectable_text("scan-root".to_owned(), self.root_label())),
+            )
+            .child(task)
+            .child(recent);
+        if !self.scanning && (self.scan_terminal.is_some() || !self.findings.is_empty()) {
             body = body.child(
                 Button::new("view-scan-results")
                     .ghost()
-                    .label("查看发现项")
+                    .label(if self.scan_failed {
+                        "查看已收到的结果"
+                    } else {
+                        "查看发现项"
+                    })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.active_page = "findings".to_owned();
                         cx.notify();
@@ -220,7 +314,7 @@ impl DiskloomApp {
         }
         self.panel(
             "扫描",
-            "扫描可随时请求取消。取消后保留已经收到的结果和完整性说明。",
+            "实际任务阶段、运行时间与只读统计。取消请求不等于任务已经退出。",
             body,
             Some(self.scan_controls(cx)),
         )
@@ -568,14 +662,8 @@ impl DiskloomApp {
             Button::new("overview-cancel-scan")
                 .secondary()
                 .h(px(44.0))
-                .disabled(self.cancel_requested || self.scan_completeness.is_some())
-                .label(if self.cancel_requested {
-                    "正在取消…"
-                } else if self.scan_completeness.is_some() {
-                    "等待任务退出…"
-                } else {
-                    "取消扫描"
-                })
+                .disabled(!self.can_request_cancel())
+                .label(self.scan_cancel_label())
                 .on_click(cx.listener(|this, _, _, cx| this.cancel_scan(cx)))
         } else {
             Button::new("overview-start-scan")
@@ -584,11 +672,7 @@ impl DiskloomApp {
                 .min_w(px(176.0))
                 .icon(IconName::Play)
                 .disabled(!self.can_start_scan())
-                .label(if self.scan_completeness.is_some() || self.scan_failed {
-                    "重新只读扫描"
-                } else {
-                    "开始只读扫描"
-                })
+                .label(self.scan_start_label())
                 .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx)))
         };
         if compact {
@@ -635,25 +719,15 @@ impl DiskloomApp {
                     .h(px(44.0))
                     .min_w(px(176.0))
                     .disabled(!self.can_start_scan())
-                    .label(if self.scanning {
-                        "正在扫描…"
-                    } else if self.scan_completeness.is_some() {
-                        "重新只读扫描"
-                    } else {
-                        "开始只读扫描"
-                    })
+                    .label(self.scan_start_label())
                     .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx))),
             )
             .child(
                 Button::new("cancel-scan")
                     .ghost()
                     .h(px(44.0))
-                    .disabled(!self.scanning || self.cancel_requested)
-                    .label(if self.cancel_requested {
-                        "正在取消…"
-                    } else {
-                        "取消扫描"
-                    })
+                    .disabled(!self.can_request_cancel())
+                    .label(self.scan_cancel_label())
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_scan(cx))),
             )
             .into_any_element()
