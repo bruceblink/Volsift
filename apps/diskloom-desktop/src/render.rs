@@ -98,6 +98,12 @@ impl Render for DiskloomApp {
                 if event.keystroke.key == "escape" {
                     if window.has_active_sheet(cx) {
                         window.close_sheet(cx);
+                    } else if this.active_page == "cleanup"
+                        && this.cleanup_review.plan.is_some()
+                        && !this.cleanup_review.confirmed
+                    {
+                        this.cancel_cleanup_review();
+                        cx.notify();
                     } else {
                         this.cancel_scan(cx);
                     }

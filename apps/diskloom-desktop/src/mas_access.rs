@@ -139,6 +139,7 @@ impl DiskloomApp {
             return;
         }
         self.mas.initialized = true;
+        self.invalidate_cleanup_review();
         self.mas.busy = true;
         self.mas.notice = "正在读取本应用私有授权记录".to_owned();
         let task = cx.background_spawn(async {
@@ -186,6 +187,9 @@ impl DiskloomApp {
     fn replace_grant_views(&mut self, views: Vec<GrantView>) {
         if let Some(selected) = self.mas.selected {
             if let Some(view) = views.iter().find(|view| view.grant.id == selected.id) {
+                if selected != view.grant {
+                    self.invalidate_cleanup_review();
+                }
                 // A stale bookmark refresh may advance the generation while
                 // preserving the approved root and current scan report.
                 self.mas.selected = Some(view.grant);
@@ -243,6 +247,7 @@ impl DiskloomApp {
         {
             return;
         }
+        self.invalidate_cleanup_review();
         self.choosing_directory = true;
         cx.notify();
         let (sender, receiver) = async_channel::bounded(1);
@@ -311,6 +316,7 @@ impl DiskloomApp {
             cx.notify();
             return;
         };
+        self.invalidate_cleanup_review();
         self.mas.busy = true;
         self.mas.notice = "正在重试持久化授权记录".to_owned();
         let task = cx.background_spawn(async move {
@@ -347,6 +353,7 @@ impl DiskloomApp {
         let Some(broker) = self.mas.broker.clone() else {
             return;
         };
+        self.invalidate_cleanup_review();
         self.mas.busy = true;
         self.mas.revocation = Some(PendingRevocation {
             grant,

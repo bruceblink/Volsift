@@ -47,3 +47,9 @@ diskloom-scanner ──► diskloom-rules
 ## macOS 沙箱授权边界
 
 参见 [macOS 文件访问授权架构与实现](docs/macos-file-access.md)。mas-sandbox 配置经 diskloom-access 管理授权记录、世代、租约和任务生命周期，经 diskloom-access-macos 调用原生 AppKit/Foundation。普通 PathBuf 只用于展示，不能作为沙箱扫描权限。默认跨平台版本与沙箱配置分离；真实 OS sandbox 验收独立于日常功能开发和发行渠道选择。
+
+## 只读清理计划
+
+`diskloom-core::cleanup` 评估报告与选择的一致性，并冻结原生路径和候选快照，不进行文件系统 I/O。桌面层使用不复用的会话版本绑定独立复核；报告、选择、目标和授权变化使旧复核失效。完整报告也不是实时文件快照；路径组件检查不能代替执行时的身份、范围、权限和并发修改验证。
+
+回收站与隔离区仅为规划选项。“已复核”不提供写能力或执行授权。当前没有清理执行器；任何未来真实文件操作都必须独立取得显式写权限和执行确认，并采用失败关闭行为。

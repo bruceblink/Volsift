@@ -25,7 +25,7 @@ use super::{
     success, surface, surface_raised, warning,
 };
 
-const SIZE_LIMITATION: &str = "逻辑长度只表示已统计文件的长度，不等于实际磁盘占用或可释放空间。硬链接、稀疏文件和共享数据块会影响实际占用。";
+pub(super) const SIZE_LIMITATION: &str = "逻辑长度只表示已统计文件的长度，不等于实际磁盘占用或可释放空间。硬链接、稀疏文件和共享数据块会影响实际占用。";
 
 impl DiskloomApp {
     pub(super) fn page_content(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -491,100 +491,6 @@ impl DiskloomApp {
             .into_any_element()
     }
 
-    fn cleanup_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (selected_count, selected_bytes, partial_count) = self.cleanup_totals();
-        let summary = if selected_count == 0 {
-            "尚未选择发现项".to_owned()
-        } else {
-            format!(
-                "已选择 {selected_count} 项 · 逻辑长度之和 {} · 其中 {partial_count} 项为部分统计",
-                format_bytes(selected_bytes)
-            )
-        };
-        let mut body =
-            v_flex().gap(px(16.0)).child(
-                v_flex()
-                    .gap(px(8.0))
-                    .p(px(18.0))
-                    .rounded(px(12.0))
-                    .bg(surface())
-                    .border_1()
-                    .border_color(border())
-                    .child(div().whitespace_normal().child(summary))
-                    .child(div().text_color(muted()).whitespace_normal().child(
-                        "多个候选目录可能共享文件。此处为逻辑长度相加，不是可释放空间承诺。",
-                    ))
-                    .child(
-                        div()
-                            .text_color(muted())
-                            .whitespace_normal()
-                            .child(SIZE_LIMITATION),
-                    ),
-            );
-        if self.findings.is_empty() {
-            body = body.child(
-                div()
-                    .p(px(16.0))
-                    .bg(surface_raised())
-                    .whitespace_normal()
-                    .text_color(muted())
-                    .child(self.empty_findings_message()),
-            );
-        } else {
-            body = body.children(self.findings.iter().enumerate().map(|(index, finding)| {
-                let selected = self.cleanup_selected.contains(&index);
-                finding_card(finding, "cleanup", index, selected).child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap(px(8.0))
-                        .child(
-                            Button::new(format!("cleanup-item-{index}"))
-                                .ghost()
-                                .h(px(40.0))
-                                .label(if selected {
-                                    "移出预览"
-                                } else {
-                                    "加入预览"
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_cleanup_item(index, cx);
-                                })),
-                        )
-                        .child(copy_path_button(format!("cleanup-copy-{index}"), finding)),
-                )
-            }));
-        }
-        body = body.child(
-            v_flex()
-                .gap(px(8.0))
-                .p(px(18.0))
-                .rounded(px(12.0))
-                .bg(surface_raised())
-                .child("清理功能的后续安全要求")
-                .child(div().whitespace_normal().child(
-                    "复核路径和规则原因 → 选择回收站或隔离区 → 二次确认 → 重新扫描并核验结果。",
-                ))
-                .child(
-                    div()
-                        .text_color(muted())
-                        .whitespace_normal()
-                        .child("当前版本仅保存界面中的选择，不执行任何清理操作。"),
-                ),
-        );
-        self.panel(
-            "清理预览",
-            "选择和复核候选目录。当前版本没有删除、移动或清理执行器。",
-            body,
-            Some(
-                Button::new("cleanup-disabled")
-                    .primary()
-                    .disabled(true)
-                    .label("清理执行器尚未启用")
-                    .into_any_element(),
-            ),
-        )
-    }
-
     fn activity_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut controls = h_flex().flex_wrap().gap(px(10.0)).child(
             Button::new("clear-activity")
@@ -879,7 +785,7 @@ impl DiskloomApp {
     }
 
     /// 页面标题和操作保持可见，其余内容使用独立的纵向滚动区域。
-    fn panel(
+    pub(super) fn panel(
         &self,
         title: &'static str,
         description: &'static str,
@@ -924,6 +830,14 @@ impl DiskloomApp {
                         format!(
                             "page-scroll-findings-{}",
                             self.findings_browser.scroll_revision
+                        )
+                    } else if self.active_page == "cleanup" {
+                        format!(
+                            "page-scroll-cleanup-{:?}-{}-{}-{}",
+                            self.cleanup_review.revision,
+                            self.cleanup_page_number(),
+                            self.cleanup_review.selected_only,
+                            self.cleanup_review.confirmed,
                         )
                     } else {
                         format!("page-scroll-{}", self.active_page)
