@@ -1,0 +1,11 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Checking diskloom-core v0.1.0 (/home/sprite/diskloom-cleanup-plan-20261203/crates/diskloom-core)
+    Checking diskloom-rules v0.1.0 (/home/sprite/diskloom-cleanup-plan-20261203/crates/diskloom-rules)
+    Checking diskloom-access-macos v0.1.0 (/home/sprite/diskloom-cleanup-plan-20261203/crates/diskloom-access-macos)
+    Checking diskloom-scanner v0.1.0 (/home/sprite/diskloom-cleanup-plan-20261203/crates/diskloom-scanner)
+    Checking diskloom-desktop v0.1.0 (/home/sprite/diskloom-cleanup-plan-20261203/apps/diskloom-desktop)
+    Checking diskloom-cli v0.1.0 (/home/sprite/diskloom-cleanup-plan-20261203/crates/diskloom-cli)
+    Checking diskloom-access v0.1.0 (/home/sprite/diskloom-cleanup-plan-20261203/crates/diskloom-access)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 00s

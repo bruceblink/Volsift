@@ -1,0 +1,8 @@
+{
+  "at_utc": "2026-12-03T11:29:39.474092+00:00",
+  "reason": "Shared Cargo target reused non-macOS bridge artifacts when copy2 preserved timestamps; refresh every isolated input mtime without changing contents.",
+  "changed_content": false,
+  "source_files_touched": false,
+  "probe_files_count": 37,
+  "retained_first_attempt": "adapter-typecheck-first-attempt.log"
+}

@@ -85,3 +85,5 @@ cargo test --workspace
 ## 原生界面阶段验收
 
 详见 [2026-12-03 Linux 原生 UI 验收](docs/qa/2026-12-03-ui-acceptance.md)。本阶段仍为只读 MVP，不代表 macOS/Windows 原生验收完成或原设计图 1:1 复现。
+
+清理计划与独立复核的本轮证据见 [2026-12-03 P4-A 验收记录](docs/qa/2026-12-03-cleanup-review.md)。该记录区分工程测试、真实 Linux 交互、合成边界场景和未验收平台。

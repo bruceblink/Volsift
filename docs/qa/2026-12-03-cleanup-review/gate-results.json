@@ -1,0 +1,93 @@
+{
+  "recorded_at_utc": "2026-12-03T11:32:48.765527+00:00",
+  "baseline_commit": "326a5bbf54acc09c22568bc4f210a6ecbf5fc2bf",
+  "source_commit": "6198f6efdb941d0781648f0e20d9929ff1af2af1",
+  "source_tree": "6391aa406e7ed0f36f6d9cca4c1e112b44d5e511",
+  "remote_source_commit": "b4f22c4ea66df94d331c1ec54b7c07e69e6e974e",
+  "platform": "Linux x86_64",
+  "rust_toolchain": "1.99.1",
+  "gpui_kit": "0.11.0",
+  "source_hashes_verified": 37,
+  "gates": [
+    {
+      "name": "fmt",
+      "command": "cargo fmt --all -- --check",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "fmt.log"
+    },
+    {
+      "name": "workspace-test",
+      "command": "cargo test --workspace --locked --offline",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "workspace-test.log"
+    },
+    {
+      "name": "workspace-clippy",
+      "command": "cargo clippy --workspace --all-targets --locked --offline -- -D warnings",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "workspace-clippy.log"
+    },
+    {
+      "name": "fixture-clippy",
+      "command": "cargo clippy -p diskloom-desktop --all-targets --features ui-acceptance --locked --offline -- -D warnings",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "fixture-clippy.log"
+    },
+    {
+      "name": "fixture-build",
+      "command": "cargo build -p diskloom-desktop --features ui-acceptance --locked --offline",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "fixture-build.log"
+    },
+    {
+      "name": "scanner-unprivileged",
+      "command": "setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all /home/sprite/diskloom-ui-20261203/target/debug/deps/diskloom_scanner-ed117247e6845005 --ignored --test-threads=1",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "scanner-unprivileged.log"
+    },
+    {
+      "name": "adapter-typecheck",
+      "command": "cargo clippy -p diskloom-desktop --all-targets --features mas-sandbox --locked --offline -- -D warnings (isolated Linux copy with the documented fail-closed native bridge stub)",
+      "exit_code": 0,
+      "status": "passed",
+      "log": "adapter-typecheck.log"
+    }
+  ],
+  "tests": {
+    "workspace_passed": 107,
+    "workspace_failed": 0,
+    "workspace_ignored": 2,
+    "ignored_explicitly_run_and_passed": 2,
+    "distinct_total_passed": 109,
+    "new_core_tests": 14,
+    "new_desktop_tests": 12
+  },
+  "scope": {
+    "read_only": true,
+    "cleanup_executor": false,
+    "adapter_probe": "Linux type/lint check with a fail-closed native bridge stub. Not native macOS or App Sandbox validation.",
+    "large_report_test": "100003-item index/page bounds; not measured native UI latency."
+  },
+  "adapter_probe_attempts": {
+    "final_exit_code": 0,
+    "initial_exit_codes": [
+      101,
+      101
+    ],
+    "reason": "Isolated probe preparation omitted its bridge stub dependency migration; first attempt also reused a stale normal Linux bridge artifact. Corrected only the probe using the prior documented probe pattern; production source unchanged; all failures preserved."
+  },
+  "native_record": "native-observations.json",
+  "not_verified": [
+    "Native macOS and App Sandbox runtime",
+    "Native Windows runtime",
+    "Actual filesystem cleanup, write grants and execution confirmation",
+    "Very large selection UI latency",
+    "Complete keyboard/accessibility and prototype visual parity"
+  ]
+}
