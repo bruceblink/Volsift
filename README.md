@@ -42,6 +42,12 @@ cargo run -p diskloom-cli -- scan --json /path/to/project
 cargo run -p diskloom-desktop
 ```
 
+本机窗口验收使用应用包入口。该入口会生成带 `Info.plist` 的未签名 `Diskloom.app`，便于 macOS 和 CUA 识别窗口：
+
+```bash
+packaging/macos/build-debug-app.sh --open
+```
+
 桌面启动会打开 GPUI Kit 原生窗口。当前窗口包含概览、扫描、发现项、清理预览、活动和设置页面。清理预览支持选择候选目录、精确汇总报告逻辑长度、规划目标和独立清单复核。全部候选、仅已选和冻结清单均分页显示。扫描入口复用独立 Rust 扫描核心。
 
 ### 发现项路径复制
