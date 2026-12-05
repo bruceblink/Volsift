@@ -484,7 +484,7 @@ mod tests {
         assert_eq!(result.top_indices, [99, 98, 97, 96, 95, 94]);
         let segments = result.directory_segments();
         assert!(segments.len() <= CATEGORY_COUNT * (PER_CATEGORY_LIMIT + 1));
-        for i in 0..CATEGORY_COUNT {
+        for (i, category) in result.categories.iter().enumerate().take(CATEGORY_COUNT) {
             let bytes: u128 = segments
                 .iter()
                 .filter(|s| s.category == i)
@@ -495,8 +495,8 @@ mod tests {
                 .filter(|s| s.category == i)
                 .map(|s| s.count)
                 .sum();
-            assert_eq!(bytes, result.categories[i].bytes);
-            assert_eq!(count, result.categories[i].count);
+            assert_eq!(bytes, category.bytes);
+            assert_eq!(count, category.count);
         }
     }
 

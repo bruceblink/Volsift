@@ -19,7 +19,9 @@ sysinfo.workspace = true
 # Reuse the already locked timestamp library for explicit UTC labels.
 jiff = "1.0.3"
 diskloom-core.workspace = true
+diskloom-cleanup.workspace = true
 diskloom-scanner.workspace = true
+uuid = { version = "1", features = ["v4", "serde"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 diskloom-access = { path = "../../crates/diskloom-access", optional = true }

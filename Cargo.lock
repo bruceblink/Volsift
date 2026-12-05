@@ -1280,6 +1280,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "diskloom-cleanup"
+version = "0.1.0"
+dependencies = [
+ "diskloom-core",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "diskloom-cli"
 version = "0.1.0"
 dependencies = [
@@ -1302,11 +1315,13 @@ dependencies = [
  "async-channel",
  "diskloom-access",
  "diskloom-access-macos",
+ "diskloom-cleanup",
  "diskloom-core",
  "diskloom-scanner",
  "gpui-kit",
  "jiff",
  "sysinfo",
+ "uuid",
 ]
 
 [[package]]

@@ -99,6 +99,18 @@ impl DiskloomApp {
                     .child("本会话的清单版本已用尽，请重启应用后重新扫描。"),
             );
         }
+        if let Some(execution_status) = self.cleanup_execution.status_label() {
+            summary = summary.child(
+                div()
+                    .text_color(if self.cleanup_execution.running {
+                        warning()
+                    } else {
+                        success()
+                    })
+                    .whitespace_normal()
+                    .child(execution_status),
+            );
+        }
         let destination = self.cleanup_review.destination;
         let target_controls = h_flex().flex_wrap().gap(px(8.0)).children(
             [
@@ -131,7 +143,7 @@ impl DiskloomApp {
                     .child(div().whitespace_normal().text_color(muted()).child(
                         match destination {
                             CleanupDestination::SystemTrash => {
-                                "计划优先移入系统回收站。当前只记录此选项，尚未检查回收站是否可用。"
+                                "执行时会再次检查目录身份，并在当前用户系统回收站所在卷内隔离移动。"
                             }
                             CleanupDestination::Quarantine => {
                                 "计划先隔离，再复核。隔离位置将在执行阶段选择，当前不会创建隔离区。"
@@ -210,6 +222,30 @@ impl DiskloomApp {
                 .text_color(muted())
                 .child(SIZE_LIMITATION),
         );
+        let execution_control = if self.cleanup_execution.running {
+            Button::new("cancel-cleanup-execution")
+                .ghost()
+                .label("取消清理")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.cancel_cleanup_execution();
+                    cx.notify();
+                }))
+        } else if self.cleanup_execution.rescan_required {
+            Button::new("rescan-after-cleanup")
+                .primary()
+                .label("重新扫描已清理目录")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.request_cleanup_rescan(cx);
+                }))
+        } else {
+            Button::new("execute-cleanup")
+                .primary()
+                .disabled(!self.cleanup_execution_can_start())
+                .label("确认执行清理")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.begin_cleanup_execution(cx);
+                }))
+        };
         let controls = v_flex()
             .flex_shrink_0()
             .gap(px(8.0))
@@ -250,17 +286,12 @@ impl DiskloomApp {
                                 cx.notify();
                             })),
                     )
-                    .child(
-                        Button::new("cleanup-disabled")
-                            .ghost()
-                            .disabled(true)
-                            .label("执行清理（未启用）"),
-                    ),
+                    .child(execution_control),
             )
             .child(self.cleanup_pagination(cx));
         self.panel(
             "清理预览",
-            "第 1 步：选择候选目录和规划目标。当前版本只生成清单，不修改文件。",
+            "选择候选目录并复核后，执行按钮会再次检查实时身份。成功移动的条目会保存收据，并要求重新扫描。",
             body,
             Some(controls.into_any_element()),
         )

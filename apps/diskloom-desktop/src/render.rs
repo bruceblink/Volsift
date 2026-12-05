@@ -162,7 +162,19 @@ fn header(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> impl IntoElement 
                 .label("切换容量显示卷")
                 .on_click(cx.listener(|this, _, _, cx| this.cycle_volume(cx))),
         )
-        .child(div().text_color(success()).child("只读 · 不修改文件"))
+        .child(
+            div()
+                .text_color(if app.cleanup_execution_is_active() {
+                    warning()
+                } else {
+                    success()
+                })
+                .child(if app.cleanup_execution_is_active() {
+                    "正在执行清理"
+                } else {
+                    "默认只读 · 写入需确认"
+                }),
+        )
 }
 
 /// 任何页面都能看到扫描失败、取消与部分完成的原因。

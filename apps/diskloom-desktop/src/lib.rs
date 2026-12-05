@@ -7,6 +7,7 @@ compile_error!("mas-sandbox cannot be combined with synthetic UI acceptance fixt
 
 #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]
 mod acceptance;
+mod cleanup_execution;
 mod cleanup_page;
 mod cleanup_review;
 mod finding_list;
@@ -26,6 +27,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use cleanup_execution::CleanupExecution;
 use cleanup_review::CleanupReview;
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
 use diskloom_core::ScanRequest;
@@ -170,6 +172,7 @@ pub struct DiskloomApp {
     findings_search_subscription: Option<Subscription>,
     cleanup_selected: Vec<usize>,
     cleanup_review: CleanupReview,
+    cleanup_execution: CleanupExecution,
     volumes: Vec<VolumeInfo>,
     selected_volume: Option<usize>,
     volume_loading: bool,
@@ -212,6 +215,7 @@ impl DiskloomApp {
             findings_search_subscription: None,
             cleanup_selected: Vec::new(),
             cleanup_review: CleanupReview::default(),
+            cleanup_execution: CleanupExecution::new(),
             volumes: Vec::new(),
             selected_volume: None,
             volume_loading: false,
@@ -234,7 +238,7 @@ impl DiskloomApp {
     }
 
     fn can_choose_directory(&self) -> bool {
-        let idle = !self.scanning && !self.choosing_directory;
+        let idle = !self.scanning && !self.choosing_directory && !self.cleanup_execution.running;
         #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
         {
             idle && self.mas.can_choose()
@@ -287,6 +291,7 @@ impl DiskloomApp {
         self.frozen_limits = None;
         self.scan_failed = false;
         self.cancel_requested = false;
+        self.cleanup_execution.clear_for_new_report();
     }
 
     fn reset_findings_browser(&mut self) {

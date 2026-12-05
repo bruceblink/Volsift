@@ -752,7 +752,9 @@ fn catalog_rejects_corrupt_schema_namespace_duplicates_and_bounds() {
     ));
 }
 
-#[cfg(unix)]
+// macOS 文件系统 API 拒绝包含非法 UTF-8 字节的路径。Linux 仍需要覆盖
+// 原生路径字节的保存、恢复和扫描边界，因此此测试只在其他 Unix 平台运行。
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn non_unicode_root_identity_round_trips_without_display_loss() {
     use std::os::unix::ffi::OsStringExt;
