@@ -10,6 +10,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, Div, IntoElement, ParentElement, Styled, div, px,
 };
@@ -17,7 +18,7 @@ use gpui_kit::{
 use super::path_text::PathText;
 use super::{
     DiskloomApp, border, brand_cyan, category_label, completeness_label, confidence_label,
-    format_bytes, muted, success, surface_raised, warning,
+    format_bytes, muted, success, surface, surface_raised, warning,
 };
 
 /// 保留完整文字，允许按可用宽度折行和选择复制。
@@ -107,119 +108,323 @@ pub(super) fn finding_card(finding: &Finding, prefix: &str, index: usize, select
 }
 
 impl DiskloomApp {
-    /// 概览只呈现少量重点发现，完整列表通过明确入口打开。
-    pub(crate) fn finding_list(&self, top_indices: &[usize], cx: &mut Context<Self>) -> AnyElement {
-        let mut list = v_flex().w_full().min_w(px(0.0)).gap(px(12.0)).child(
-            h_flex()
-                .flex_wrap()
-                .gap(px(12.0))
-                .child(div().flex_1().text_lg().child("重点发现"))
-                .child(
-                    Button::new("open-all-findings")
-                        .ghost()
-                        .label(format!("查看全部 {} 项", self.findings.len()))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.reset_findings_browser();
-                            this.active_page = "findings".to_owned();
-                            cx.notify();
-                        })),
-                ),
-        );
+    /// 概览按设计图显示密集行；每行按钮打开原报告对应的详情。
+    pub(super) fn finding_list(
+        &self,
+        top_indices: &[usize],
+        side_by_side: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut section = v_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(8.0))
+            .border_t_1()
+            .border_color(border())
+            .pt(px(14.0))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_lg()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child("重点发现"),
+                    )
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(10.0))
+                            .bg(surface_raised())
+                            .text_sm()
+                            .text_color(muted())
+                            .whitespace_normal()
+                            .child(format!("当前状态：{}", self.scan_phase().label())),
+                    )
+                    .child(
+                        Button::new("open-all-findings")
+                            .link()
+                            .compact()
+                            .label(format!("查看全部 {} 项", self.findings.len()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.reset_findings_browser();
+                                this.active_page = "findings".to_owned();
+                                cx.notify();
+                            })),
+                    ),
+            );
+
         if self.findings.is_empty() {
-            list = list.child(
+            section = section.child(
                 div()
-                    .p(px(16.0))
+                    .w_full()
+                    .min_w(px(0.0))
+                    .p(px(14.0))
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(border())
                     .bg(surface_raised())
                     .whitespace_normal()
                     .text_color(muted())
                     .child(self.empty_findings_message()),
             );
         } else {
-            list = list.children(
-                top_indices
-                    .iter()
-                    .filter_map(|&index| self.findings.get(index).map(|finding| (index, finding)))
-                    .map(|(index, finding)| {
-                        let path = PathText::new(&finding.path);
-                        let name = finding
-                            .path
-                            .file_name()
-                            .map(|name| PathText::new(Path::new(name)).text)
-                            .unwrap_or_else(|| path.text.clone());
-                        v_flex()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .gap(px(4.0))
-                            .p(px(10.0))
-                            .rounded(px(8.0))
-                            .border_1()
-                            .border_color(border())
-                            .bg(surface_raised())
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .min_w(px(0.0))
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(Icon::new(IconName::Folder).text_color(brand_cyan()))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .whitespace_normal()
-                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                            .child(name),
-                                    )
-                                    .child(
-                                        div()
-                                            .whitespace_normal()
-                                            .child(format_bytes(finding.bytes)),
-                                    )
-                                    .child(div().text_color(muted()).whitespace_normal().child(
-                                        format!("可信度 {}", confidence_label(finding.confidence)),
-                                    ))
-                                    .child(
-                                        Button::new(format!("overview-detail-{index}"))
-                                            .ghost()
-                                            .h(px(40.0))
-                                            .label("查看详情")
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.open_finding_detail(index, window, cx)
-                                            })),
-                                    ),
+            let rows = v_flex()
+                .w_full()
+                .min_w(px(0.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(border())
+                .bg(surface_raised())
+                .overflow_hidden()
+                .children(
+                    top_indices
+                        .iter()
+                        .filter_map(|&index| {
+                            self.findings.get(index).map(|finding| (index, finding))
+                        })
+                        .enumerate()
+                        .map(|(row, (index, finding))| {
+                            overview_finding_row(
+                                index,
+                                finding,
+                                row + 1 < top_indices.len(),
+                                side_by_side,
+                                cx,
                             )
-                            .child(selectable_text(format!("overview-path-{index}"), path.text))
-                            .child(
-                                div()
-                                    .text_color(muted())
-                                    .text_sm()
-                                    .whitespace_normal()
-                                    .child(format!(
-                                        "{} · {} · {}",
-                                        category_label(finding.category),
-                                        finding.rule_id,
-                                        completeness_label(&finding.completeness)
-                                    )),
-                            )
-                            .children(path.encoded.then(|| {
-                                div()
-                                    .text_color(muted())
-                                    .whitespace_normal()
-                                    .child("无损编码路径")
-                            }))
-                    }),
-            );
-            if self.findings.len() > 6 {
-                list = list.child(
+                        }),
+                );
+            section = section.child(rows);
+            if self.findings.len() > top_indices.len() {
+                section = section.child(
                     div()
                         .text_color(muted())
-                        .child("按逻辑长度降序展示前 6 项，其余结果可在发现项页面查看。"),
+                        .text_sm()
+                        .whitespace_normal()
+                        .child(format!(
+                            "按逻辑长度降序显示前 {} 项；其余 {} 项可在发现项页面查看。",
+                            top_indices.len(),
+                            self.findings.len() - top_indices.len()
+                        )),
                 );
             }
         }
-        list.into_any_element()
+        section.into_any_element()
     }
+}
+
+/// 使用按钮作为整行交互区，支持鼠标、键盘和有明确名称的辅助技术入口。
+fn overview_finding_row(
+    index: usize,
+    finding: &Finding,
+    show_separator: bool,
+    side_by_side: bool,
+    cx: &mut Context<DiskloomApp>,
+) -> Button {
+    let path = PathText::new(&finding.path);
+    let name = finding
+        .path
+        .file_name()
+        .map(|name| {
+            let name = PathText::new(Path::new(name));
+            if name.encoded {
+                "无损编码目录名称".to_owned()
+            } else {
+                name.text
+            }
+        })
+        .unwrap_or_else(|| path.text.clone());
+    let (path_label, path_note) = overview_path_summary(&path.text, path.encoded);
+    let detail_name = format!(
+        "打开 {name} 详情。路径：{path_label}。{} · 规则 {}。容量 {}，可信度 {}。{}。{}",
+        category_label(finding.category),
+        finding.rule_id,
+        format_bytes(finding.bytes),
+        confidence_label(finding.confidence),
+        completeness_label(&finding.completeness),
+        finding.reason
+    );
+    let content = overview_finding_content(finding, side_by_side, name, path_label, path_note);
+    let row = Button::new(format!("overview-finding-{index}"))
+        .accessibility_id(format!("overview-finding-{index}"))
+        .ghost()
+        .w_full()
+        .min_w(px(0.0))
+        // GPUI 按钮默认使用固定高度。路径或规则换行时，行高随内容增加。
+        .h_auto()
+        .min_h(px(68.0))
+        .justify_start()
+        .px(px(12.0))
+        .py(px(8.0))
+        .rounded(px(0.0))
+        .when(show_separator, |button| {
+            button.border_b_1().border_color(border())
+        })
+        .bg(surface_raised())
+        .accessibility_label(detail_name)
+        .on_click(
+            cx.listener(move |this, _, window, cx| this.open_finding_detail(index, window, cx)),
+        );
+    row.child(content)
+}
+
+/// 把路径和目录名称放在同一列，紧凑窗口仍允许路径换行。
+fn overview_finding_identity(
+    name: String,
+    path_label: String,
+    path_note: Option<&'static str>,
+) -> Div {
+    v_flex()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(px(2.0))
+        .child(
+            h_flex()
+                .w_full()
+                .min_w(px(0.0))
+                .items_center()
+                .gap(px(8.0))
+                .child(Icon::new(IconName::Folder).text_color(brand_cyan()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .whitespace_normal()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(name),
+                ),
+        )
+        .child(
+            div()
+                .ml(px(24.0))
+                .min_w(px(0.0))
+                .whitespace_normal()
+                .text_sm()
+                .text_color(muted())
+                .child(path_label),
+        )
+        .children(path_note.map(|note| {
+            div()
+                .ml(px(24.0))
+                .min_w(px(0.0))
+                .whitespace_normal()
+                .text_sm()
+                .text_color(muted())
+                .child(note)
+        }))
+}
+
+/// 依据可用宽度排列容量、可信度和规则说明。
+fn overview_finding_content(
+    finding: &Finding,
+    side_by_side: bool,
+    name: String,
+    path_label: String,
+    path_note: Option<&'static str>,
+) -> Div {
+    let identity = overview_finding_identity(name, path_label, path_note);
+    let confidence_color = match finding.confidence {
+        diskloom_core::Confidence::High => success(),
+        diskloom_core::Confidence::Medium => warning(),
+        diskloom_core::Confidence::Low => muted(),
+    };
+    // 部分统计在概览中直接标出，详细原因可在当前行和详情内查看。
+    let details = v_flex()
+        .min_w(px(if side_by_side { 220.0 } else { 0.0 }))
+        .flex_1()
+        .whitespace_normal()
+        .text_sm()
+        .text_color(muted())
+        .child(div().child(format!(
+            "{} · {} · {}",
+            category_label(finding.category),
+            finding.rule_id,
+            finding.reason
+        )))
+        .children((!finding.completeness.is_complete()).then(|| {
+            div()
+                .text_color(warning())
+                .child(completeness_label(&finding.completeness))
+        }));
+    let size = div()
+        .min_w(px(90.0))
+        .whitespace_normal()
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .child(format_bytes(finding.bytes));
+    let confidence = div()
+        .min_w(px(68.0))
+        .px(px(8.0))
+        .py(px(3.0))
+        .rounded(px(9.0))
+        .bg(surface())
+        .text_color(confidence_color)
+        .whitespace_normal()
+        .child(format!("可信度 {}", confidence_label(finding.confidence)));
+
+    if side_by_side {
+        h_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.0))
+            .child(identity)
+            .child(size)
+            .child(confidence)
+            .child(details)
+    } else {
+        v_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(6.0))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(identity)
+                    .child(size),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(confidence)
+                    .child(details),
+            )
+    }
+}
+
+/// 长路径和非 Unicode 路径会明确标出摘要状态；详情保留完整无损表示。
+fn overview_path_summary(path: &str, encoded: bool) -> (String, Option<&'static str>) {
+    if encoded {
+        return (
+            "无损编码路径（概览已摘要）".to_owned(),
+            Some("查看详情可读取并复制完整编码"),
+        );
+    }
+    let chars = path.chars().collect::<Vec<_>>();
+    if chars.len() <= 96 {
+        return (path.to_owned(), None);
+    }
+    let start = chars.iter().take(48).collect::<String>();
+    let end = chars[chars.len() - 32..].iter().collect::<String>();
+    (
+        format!("{start}…{end}"),
+        Some("路径已摘要；查看详情可读取并复制完整路径"),
+    )
 }
 
 #[cfg(test)]

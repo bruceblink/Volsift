@@ -12,77 +12,43 @@ mod cleanup_page;
 mod cleanup_review;
 mod finding_list;
 mod findings_browser;
+mod findings_page;
 #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
 mod mas_access;
 mod overview;
+mod overview_page;
 mod pages;
 mod path_text;
 mod render;
 mod scan_state;
 mod timing;
+mod visual;
 mod volume;
 
 use std::{
     path::PathBuf,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use cleanup_execution::CleanupExecution;
 use cleanup_review::CleanupReview;
+use diskloom_core::{Confidence, Finding, FindingCategory, IncompleteReason, ScanCompleteness};
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use diskloom_core::ScanRequest;
-use diskloom_core::{
-    Confidence, Finding, FindingCategory, IncompleteReason, ScanCompleteness, ScanEvent,
-};
-#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use diskloom_scanner::{ScanControl, scan};
+use diskloom_scanner::ScanControl;
 use findings_browser::FindingsBrowser;
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
 use gpui_kit::PathPromptOptions;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window, rgb};
+use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
 use scan_state::{FrozenLimits, ScanPhase, ScanTerminal};
 use timing::{ScanTiming, wall_label};
+pub use visual::configure_theme;
+use visual::{border, brand_cyan, canvas, muted, success, surface, surface_raised, warning};
 use volume::{
     VolumeInfo, discover_volumes, format_bytes, refreshed_volume_selection, volume_for_path,
 };
-
-const NAV_ITEMS: [(&str, &str); 6] = [
-    ("overview", "概览"),
-    ("scan", "扫描"),
-    ("findings", "发现项"),
-    ("cleanup", "清理预览"),
-    ("activity", "活动"),
-    ("settings", "设置"),
-];
-fn canvas() -> gpui_kit::Rgba {
-    rgb(0x0B1220)
-}
-fn surface() -> gpui_kit::Rgba {
-    rgb(0x151C2A)
-}
-fn surface_raised() -> gpui_kit::Rgba {
-    rgb(0x1E2738)
-}
-fn muted() -> gpui_kit::Rgba {
-    rgb(0xA8B4C7)
-}
-fn border() -> gpui_kit::Rgba {
-    rgb(0x344056)
-}
-// 视觉 token 统一来自方向 1 设计图，状态颜色不能单独承担语义。
-fn brand_cyan() -> gpui_kit::Rgba {
-    rgb(0x31D7E9)
-}
-fn brand_lime() -> gpui_kit::Rgba {
-    rgb(0xB7F34A)
-}
-fn success() -> gpui_kit::Rgba {
-    rgb(0x4ED17B)
-}
-fn warning() -> gpui_kit::Rgba {
-    rgb(0xF4B64B)
-}
+#[cfg(all(test, not(all(feature = "mas-sandbox", target_os = "macos"))))]
+use {diskloom_core::ScanEvent, diskloom_scanner::scan, std::time::Duration};
 
 // 将扫描器的完整性结果转换为用户可理解的状态文字。
 fn completion_status(prefix: &str, findings: u64, completeness: &ScanCompleteness) -> String {
@@ -433,142 +399,6 @@ impl DiskloomApp {
         }
     }
 
-    fn scan_phase(&self) -> ScanPhase {
-        if self.scanning {
-            if self.scan_terminal.is_some() {
-                ScanPhase::Draining
-            } else if self.cancel_requested {
-                ScanPhase::Cancelling
-            } else if self.scan_started {
-                ScanPhase::Reading
-            } else {
-                ScanPhase::Starting
-            }
-        } else if self.choosing_directory {
-            ScanPhase::ChoosingDirectory
-        } else if self.scan_failed {
-            ScanPhase::Failed
-        } else if self.scan_terminal == Some(ScanTerminal::Cancelled) {
-            ScanPhase::Cancelled
-        } else if let Some(completeness) = &self.scan_completeness {
-            if completeness.is_complete() {
-                ScanPhase::Completed
-            } else {
-                ScanPhase::Partial
-            }
-        } else if self.can_start_scan() {
-            ScanPhase::Ready
-        } else {
-            ScanPhase::AwaitingDirectory
-        }
-    }
-
-    fn can_request_cancel(&self) -> bool {
-        self.scanning && !self.cancel_requested && self.scan_terminal.is_none()
-    }
-
-    fn scan_start_label(&self) -> &'static str {
-        if self.scanning {
-            "正在扫描…"
-        } else if self.scan_terminal.is_some() || self.scan_failed {
-            "重新只读扫描"
-        } else {
-            "开始只读扫描"
-        }
-    }
-
-    fn scan_cancel_label(&self) -> &'static str {
-        if self.scanning && self.scan_terminal.is_some() {
-            "等待任务退出…"
-        } else if self.cancel_requested {
-            "正在取消…"
-        } else {
-            "取消扫描"
-        }
-    }
-
-    fn begin_scan_task(&mut self, max_depth: usize, max_entries: usize) {
-        self.frozen_limits = Some(FrozenLimits {
-            max_depth,
-            max_entries,
-        });
-        self.scan_timing = Some(ScanTiming::start());
-    }
-
-    fn scan_limits_label(&self) -> String {
-        if let Some(limits) = self.frozen_limits {
-            format!(
-                "本次上限：目录深度 {} · 目录项 {}（不是预计总量）",
-                limits.max_depth, limits.max_entries
-            )
-        } else if self.acceptance_fixture {
-            "合成报告 · 无真实任务资源上限".to_owned()
-        } else {
-            format!(
-                "下次上限：目录深度 {} · 目录项 {}",
-                self.scan_depth, self.scan_entry_limit
-            )
-        }
-    }
-
-    fn fail_scan(&mut self, message: String) {
-        self.invalidate_cleanup_review();
-        // A worker error supersedes any earlier terminal event. Keep received
-        // findings for inspection, but do not present a successful report.
-        self.scan_failed = true;
-        self.scan_completeness = None;
-        self.status = message;
-        self.record_activity(self.status.clone());
-    }
-
-    fn finish_scan_timing(&mut self) {
-        if let Some(timing) = self.scan_timing.as_mut() {
-            timing.finish();
-        }
-    }
-
-    fn scan_timing_labels(&self) -> Vec<String> {
-        self.scan_timing
-            .as_ref()
-            .map(ScanTiming::labels)
-            .unwrap_or_else(|| {
-                vec![if self.acceptance_fixture {
-                    "合成报告 · 无实际扫描时间".to_owned()
-                } else {
-                    "尚未记录扫描任务时间".to_owned()
-                }]
-            })
-    }
-
-    // Weak entity updates end when the worker completes, the report changes,
-    // or the window drops. The timer only repaints; it never starts a scan.
-    fn start_scan_clock(&self, cx: &mut Context<Self>) {
-        let Some(token) = self.scan_timing.as_ref().map(ScanTiming::token) else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let running = this
-                    .update(cx, |this, cx| {
-                        let current = this.scanning
-                            && this.scan_timing.as_ref().is_some_and(|timing| {
-                                timing.is_running() && timing.token() == token
-                            });
-                        if current {
-                            cx.notify();
-                        }
-                        current
-                    })
-                    .unwrap_or(false);
-                if !running {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
     /// 打开平台目录选择器，并把用户选择的目录设为下一次扫描范围。
     #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     fn choose_directory(&mut self, cx: &mut Context<Self>) {
@@ -621,19 +451,6 @@ impl DiskloomApp {
         cx.notify();
     }
 
-    fn volume_label(&self) -> String {
-        self.selected_volume
-            .and_then(|index| self.volumes.get(index))
-            .map(|volume| format!("{} · {}", volume.name, volume.filesystem))
-            .unwrap_or_else(|| {
-                if self.volume_loading {
-                    "正在读取磁盘…".to_owned()
-                } else {
-                    "未选择容量显示卷".to_owned()
-                }
-            })
-    }
-
     /// 调整扫描深度，下一次扫描使用新的有界参数。
     fn adjust_scan_depth(&mut self, delta: isize, cx: &mut Context<Self>) {
         let next = (self.scan_depth as isize + delta).clamp(1, 64) as usize;
@@ -682,127 +499,6 @@ impl DiskloomApp {
         }
     }
 
-    /// 在启动后台任务前一次性冻结扫描范围和限制。
-    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    fn prepare_scan(&mut self) -> Option<(ScanRequest, ScanControl)> {
-        if !self.can_start_scan() {
-            return None;
-        }
-        let mut request = ScanRequest::new(vec![self.root_path.clone()?]);
-        request.max_depth = self.scan_depth;
-        request.max_entries = self.scan_entry_limit;
-        self.reset_report();
-        self.status = "正在准备扫描".to_owned();
-        self.scanning = true;
-        self.begin_scan_task(request.max_depth, request.max_entries);
-        let control = ScanControl::new();
-        self.scan_control = Some(control.clone());
-        self.record_activity("扫描任务已启动".to_owned());
-        Some((request, control))
-    }
-
-    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    fn finish_scan(&mut self, result: Result<(), String>) {
-        self.finish_scan_timing();
-        self.scanning = false;
-        self.scan_control = None;
-        self.cancel_requested = false;
-        match result {
-            Err(error) => self.fail_scan(format!("扫描失败：{error}")),
-            Ok(()) if self.scan_terminal.is_none() => {
-                self.fail_scan("扫描失败：后台任务没有返回终止事件".to_owned())
-            }
-            Ok(()) => {}
-        }
-    }
-
-    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    fn start_scan(&mut self, cx: &mut Context<Self>) {
-        let Some((request, control)) = self.prepare_scan() else {
-            return;
-        };
-        self.start_scan_clock(cx);
-        let worker_control = control.clone();
-        let ui_control = control.clone();
-        let (sender, receiver) = async_channel::bounded(64);
-        let worker = cx.background_spawn(async move {
-            // A Rust unwind must not leave the desktop permanently busy.
-            // This does not catch process aborts or forcibly interrupt I/O.
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                scan(&request, &worker_control, |event| {
-                    if sender.send_blocking(event).is_err() {
-                        worker_control.cancel();
-                    }
-                })
-                .map_err(|error| match error {
-                    diskloom_scanner::ScanError::RootNotDirectory(path) => format!(
-                        "扫描根目录不是目录：{}",
-                        path_text::PathText::new(&path).text
-                    ),
-                    diskloom_scanner::ScanError::EmptyRoots => error.to_string(),
-                })
-            }))
-            .unwrap_or_else(|_| Err("扫描后台任务异常退出".to_owned()))
-        });
-        cx.spawn(async move |this, cx| {
-            while let Ok(event) = receiver.recv().await {
-                let mut events = vec![event];
-                while events.len() < 64 {
-                    match receiver.try_recv() {
-                        Ok(event) => events.push(event),
-                        Err(_) => break,
-                    }
-                }
-                if this
-                    .update(cx, |this, cx| {
-                        for event in events {
-                            this.apply_event(event);
-                        }
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    ui_control.cancel();
-                    receiver.close();
-                    break;
-                }
-                // recv() 在通道非空时不会让出。每批显式让出，确保绘制和取消输入可运行。
-                cx.background_executor()
-                    .timer(Duration::from_millis(1))
-                    .await;
-            }
-            let result = worker.await;
-            let _ = this.update(cx, |this, cx| {
-                this.finish_scan(result);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// 请求当前扫描停止，并保留扫描器已经发送的结果。
-    fn cancel_scan(&mut self, cx: &mut Context<Self>) {
-        if self.request_cancel() {
-            cx.notify();
-        }
-    }
-
-    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    fn request_cancel(&mut self) -> bool {
-        if !self.can_request_cancel() {
-            return false;
-        }
-        if let Some(control) = &self.scan_control {
-            control.cancel();
-            self.cancel_requested = true;
-            self.status = "正在取消扫描".to_owned();
-            self.record_activity("用户请求取消扫描".to_owned());
-            return true;
-        }
-        false
-    }
-
     /// 保存有限长度的活动记录，避免长时间运行导致界面状态无限增长。
     fn record_activity(&mut self, message: String) {
         let timestamp = SystemTime::now()
@@ -817,74 +513,6 @@ impl DiskloomApp {
         ));
         if self.activity.len() > 24 {
             self.activity.remove(0);
-        }
-    }
-
-    fn apply_event(&mut self, event: ScanEvent) {
-        // For this single-root task, terminal events are final. The consumer
-        // drains its channel before releasing admission. No late progress,
-        // finding or warning can overwrite a completed or failed report.
-        if self.scan_terminal.is_some() || self.scan_failed {
-            return;
-        }
-        self.invalidate_cleanup_review();
-        match event {
-            ScanEvent::Started { root } => {
-                self.selected_volume = volume_for_path(&self.volumes, &root);
-                self.root_path = Some(root);
-                self.scan_started = true;
-                if !self.cancel_requested {
-                    self.status = "正在读取与统计目录".to_owned();
-                }
-                self.record_activity(format!("开始扫描 · {}", self.root_label()));
-            }
-            ScanEvent::Progress { entries, findings } => {
-                self.entries = entries;
-                if !self.cancel_requested {
-                    self.status =
-                        format!("正在扫描，已检查 {entries} 项，发现 {findings} 个候选目录");
-                }
-            }
-            ScanEvent::Finding(finding) => {
-                self.findings.push(finding);
-                self.selected_finding.get_or_insert(0);
-                if !self.cancel_requested {
-                    self.status = format!("正在扫描，已发现 {} 个候选目录", self.findings.len());
-                }
-            }
-            ScanEvent::Warning { path, message } => {
-                self.warnings = self.warnings.saturating_add(1);
-                let warning = format!("{} · {}", path_text::PathText::new(&path).text, message);
-                self.warning_log.push(warning.clone());
-                if self.warning_log.len() > 24 {
-                    self.warning_log.remove(0);
-                }
-                self.record_activity(format!("路径警告 · {warning}"));
-            }
-            ScanEvent::Completed {
-                entries,
-                findings,
-                completeness,
-            } => {
-                self.entries = entries;
-                self.scan_terminal = Some(ScanTerminal::Completed);
-                self.status = completion_status("扫描完成", findings, &completeness);
-                self.scan_completeness = Some(completeness);
-                self.record_activity(self.status.clone());
-            }
-            ScanEvent::Cancelled {
-                entries,
-                findings,
-                completeness,
-            } => {
-                self.entries = entries;
-                self.scan_terminal = Some(ScanTerminal::Cancelled);
-                let mut completeness = completeness;
-                completeness.mark(IncompleteReason::Cancelled);
-                self.status = completion_status("扫描已取消，保留", findings, &completeness);
-                self.scan_completeness = Some(completeness);
-                self.record_activity(self.status.clone());
-            }
         }
     }
 }

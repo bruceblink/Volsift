@@ -3,7 +3,9 @@
 //! 夹具不访问文件系统、不自动扫描、不启用清理操作。截图必须注明合成状态。
 
 use super::*;
-use diskloom_core::{CleanupDisposition, SafetyClass};
+use diskloom_core::{CleanupDisposition, SafetyClass, ScanEvent};
+
+use super::render::NAV_ITEMS;
 
 pub(super) fn configure(mut app: DiskloomApp) -> DiskloomApp {
     let Ok(scenario) = std::env::var("DISKLOOM_UI_SCENARIO") else {
@@ -96,7 +98,7 @@ pub(super) fn configure(mut app: DiskloomApp) -> DiskloomApp {
         _ => {}
     }
     if let Ok(page) = std::env::var("DISKLOOM_UI_PAGE")
-        && NAV_ITEMS.iter().any(|(key, _)| *key == page)
+        && NAV_ITEMS.iter().any(|(key, _, _)| *key == page)
     {
         app.active_page = page;
     }

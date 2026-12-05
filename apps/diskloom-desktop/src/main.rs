@@ -1,19 +1,26 @@
 //! Diskloom 的 GPUI Kit 桌面入口。
 
-use diskloom_desktop::DiskloomApp;
-use gpui_kit::component::{Theme, ThemeMode};
+use diskloom_desktop::{DiskloomApp, configure_theme};
 use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, application, px, size};
 
 fn main() {
     application()
-        .with_assets(gpui_kit::assets::Assets)
+        // 左栏和容量区采用 GPUI 完整图标库中的图标。
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
-            Theme::change(ThemeMode::Dark, None, cx);
-            let bounds = Bounds::centered(None, size(px(1180.0), px(820.0)), cx);
+            #[cfg(target_os = "macos")]
+            cx.set_window_appearance(Some(gpui_kit::WindowAppearance::Dark));
+            configure_theme(cx);
+            let bounds = Bounds::centered(None, size(px(1320.0), px(850.0)), cx);
+            // macOS 保留系统窗口按钮，让内容区延伸到原生标题栏下方。
+            let mut titlebar = WindowOptions::default().titlebar.unwrap_or_default();
+            titlebar.title = Some("Diskloom".into());
+            titlebar.appears_transparent = cfg!(target_os = "macos");
             gpui_kit::open_window(
                 WindowOptions {
                     app_id: Some("com.diskloom.app".to_owned()),
+                    titlebar: Some(titlebar),
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(980.0), px(640.0))),
                     ..Default::default()
