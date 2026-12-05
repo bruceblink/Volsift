@@ -16,4 +16,11 @@
 - `diskloom-cleanup` 6 项测试通过，覆盖成功移动、收据持久化、恢复、取消、身份变化和授权目标校验。
 - `diskloom-desktop` 63 项测试通过。
 
-本机 macOS 工作区不能通过 CUA 识别直接启动的未打包 GPUI 二进制，因此没有取得真实窗口点击和截图证据。`mas-sandbox` 构建继续保留显式 macOS 写授权适配器待实现状态。当前代码不把工程测试或特性编译结果标记为 macOS 原生清理执行验收。
+本轮新增 `packaging/macos/build-debug-app.sh`，生成带 `Info.plist` 的 `target/debug/Diskloom.app`。通过 `open` 启动后，CUA 成功识别 `com.diskloom.app` 窗口，并完成以下真实操作。
+
+- 选择 `/Users/bruceblink/Project/diskloom` 目录。
+- 完成真实扫描，得到 1 个 `rust.target` 构建产物候选，扫描检查 44665 项，警告 0 条。
+- 进入清理预览，选择 `target` 候选目录。
+- 打开冻结清单并确认独立复核，执行按钮显示为可用。
+
+验收没有点击执行按钮。当前候选是工作区 `target` 目录，实际执行会把约 14.6 GiB 数据移动到系统回收站。清理执行器的真实文件移动、收据和恢复由临时目录测试覆盖。`mas-sandbox` 构建继续保留显式 macOS 写授权适配器待实现状态。
