@@ -9,16 +9,23 @@ use std::{cmp::Ordering, f32::consts::TAU};
 
 use diskloom_core::{Finding, FindingCategory};
 use gpui_kit::{
-    AnyElement, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, Styled, Window,
-    canvas, component::v_flex, div, point, px, rgb,
+    AnyElement, Background, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, Styled,
+    Window, canvas, component::v_flex, div, point, px, rgb,
 };
 
+use super::visual::capacity_gradient;
 use super::volume::{VolumeInfo, format_bytes, used_fraction};
-use super::{border, brand_cyan, brand_lime, category_label, muted, surface};
+use super::{canvas as canvas_color, category_label, muted};
 
 const CATEGORY_COUNT: usize = 4;
 const TOP_LIMIT: usize = 6;
 const PER_CATEGORY_LIMIT: usize = 6;
+const CAPACITY_INNER_RADIUS: f32 = 0.40;
+const CAPACITY_OUTER_RADIUS: f32 = 0.72;
+const CATEGORY_RING_RADII: (f32, f32) = (0.75, 0.83);
+const DIRECTORY_RING_RADII: (f32, f32) = (0.86, 0.99);
+const CHART_EDGE_INSET: f32 = 3.0;
+const AVAILABLE_CAPACITY_COLOR: u32 = 0x343A45;
 const CATEGORIES: [FindingCategory; CATEGORY_COUNT] = [
     FindingCategory::DependencyInstall,
     FindingCategory::GeneratedArtifact,
@@ -165,7 +172,7 @@ fn sector(
     outer: f32,
     start: f32,
     span: f32,
-    color: Rgba,
+    color: impl Into<Background>,
 ) {
     if !span.is_finite() || span <= 0.0 || inner <= 0.0 || outer <= inner {
         return;
@@ -183,6 +190,25 @@ fn sector(
     shape.close();
     if let Ok(path) = shape.build() {
         window.paint_path(path, color);
+    }
+}
+
+/// 微调同一类别内的色调，使相邻实际目录易于区分。
+fn mix_color(from: Rgba, to: Rgba, amount: f32) -> Rgba {
+    Rgba {
+        r: from.r + (to.r - from.r) * amount,
+        g: from.g + (to.g - from.g) * amount,
+        b: from.b + (to.b - from.b) * amount,
+        a: from.a + (to.a - from.a) * amount,
+    }
+}
+
+fn directory_tint(color: Rgba, index: usize) -> Rgba {
+    // 按真实候选的绘制顺序微调色调，帮助读者看清目录边界。
+    match index % 3 {
+        0 => color,
+        1 => mix_color(color, rgb(0xF4F6FA), 0.16),
+        _ => mix_color(color, canvas_color(), 0.16),
     }
 }
 
@@ -218,25 +244,15 @@ fn ring_segments(
     }
 }
 
-/// Native three-layer space chart. No file system access or animations.
-pub(super) fn space_chart(
-    volume: Option<&VolumeInfo>,
-    summary: &OverviewSummary,
-    compact: bool,
-) -> AnyElement {
+/// 原生三层空间图只显示传入快照，不访问文件系统，也不播放动画。
+pub(super) fn space_chart(volume: Option<&VolumeInfo>, summary: &OverviewSummary) -> AnyElement {
     let capacity = volume.and_then(used_fraction);
     let capacity_text = volume
         .filter(|v| v.total_space > 0)
         .map(|v| format_bytes(v.total_space))
         .unwrap_or_else(|| "未知".to_owned());
     let volume_name = volume
-        .map(|v| {
-            if v.name.chars().count() <= 10 {
-                v.name.clone()
-            } else {
-                "卷总容量".to_owned()
-            }
-        })
+        .map(|v| v.name.clone())
         .unwrap_or_else(|| "未选择卷".to_owned());
     let category_segments: Vec<_> = summary
         .categories
@@ -247,29 +263,30 @@ pub(super) fn space_chart(
     let directory_segments: Vec<_> = summary
         .directory_segments()
         .into_iter()
-        .map(|segment| (segment.bytes, category_color(segment.category)))
+        .enumerate()
+        .map(|(index, segment)| {
+            (
+                segment.bytes,
+                directory_tint(category_color(segment.category), index),
+            )
+        })
         .collect();
-    v_flex()
+    div()
+        .relative()
         .w_full()
         .min_w(px(0.0))
-        .p(px(12.0))
-        .gap(px(6.0))
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(border())
-        .bg(surface())
-        .child(div().text_color(muted()).child("空间构成"))
+        .size_full()
         .child(
             div()
                 .relative()
                 .w_full()
-                .h(px(if compact { 260.0 } else { 196.0 }))
+                .h_full()
                 .child(
                     canvas(
                         |_, _, _| {},
                         move |bounds, _, window, _| {
-                            let radius =
-                                f32::from(bounds.size.width.min(bounds.size.height)) / 2.0 - 7.0;
+                            let radius = f32::from(bounds.size.width.min(bounds.size.height)) / 2.0
+                                - CHART_EDGE_INSET;
                             if radius <= 20.0 {
                                 return;
                             }
@@ -278,37 +295,45 @@ pub(super) fn space_chart(
                                 bounds.origin.y + bounds.size.height / 2.0,
                             );
                             if let Some(fraction) = capacity {
-                                // Inner ring: physical volume snapshot. It is not
-                                // the denominator of either candidate ring.
+                                // 页面提供 360/300 pt 高画布。容量环外径约 255/212 pt，
+                                // 环厚约 57/47 pt；总容量未知时只省略卷容量环。
                                 sector(
                                     window,
                                     center,
-                                    radius * 0.46,
-                                    radius * 0.66,
+                                    radius * CAPACITY_INNER_RADIUS,
+                                    radius * CAPACITY_OUTER_RADIUS,
                                     -TAU / 4.0,
                                     TAU,
-                                    brand_lime(),
+                                    rgb(AVAILABLE_CAPACITY_COLOR),
                                 );
+                                // 单个扇区覆盖真实占比，保留样式图从左至右的连续渐变。
                                 sector(
                                     window,
                                     center,
-                                    radius * 0.46,
-                                    radius * 0.66,
+                                    radius * CAPACITY_INNER_RADIUS,
+                                    radius * CAPACITY_OUTER_RADIUS,
                                     -TAU / 4.0,
                                     TAU * fraction,
-                                    brand_cyan(),
+                                    capacity_gradient(90.0),
                                 );
                             }
+                            // 候选环使用自己的报告分母；容量未知时仍显示真实候选比例。
                             ring_segments(
                                 window,
                                 center,
-                                (radius * 0.69, radius * 0.82),
+                                (
+                                    radius * CATEGORY_RING_RADII.0,
+                                    radius * CATEGORY_RING_RADII.1,
+                                ),
                                 &category_segments,
                             );
                             ring_segments(
                                 window,
                                 center,
-                                (radius * 0.85, radius),
+                                (
+                                    radius * DIRECTORY_RING_RADII.0,
+                                    radius * DIRECTORY_RING_RADII.1,
+                                ),
                                 &directory_segments,
                             );
                         },
@@ -334,37 +359,11 @@ pub(super) fn space_chart(
                             div()
                                 .text_color(muted())
                                 .text_xs()
-                                .max_w(px(86.0))
-                                .whitespace_normal()
-                                .text_center()
+                                .max_w(px(110.0))
+                                .truncate()
                                 .child(volume_name),
                         ),
                 ),
-        )
-        .child(
-            div()
-                .text_color(muted())
-                .text_sm()
-                .whitespace_normal()
-                .child("内环：青色已用 / 绿色可用；中环：候选类别；外环：候选目录。"),
-        )
-        .child(
-            div()
-                .text_color(muted())
-                .text_sm()
-                .whitespace_normal()
-                .child(if summary.bytes == 0 {
-                    "暂无非零候选长度，不绘制外两环。"
-                } else {
-                    "外两环按候选逻辑长度归一化，每类最多单列 6 个目录。"
-                }),
-        )
-        .child(
-            div()
-                .text_color(muted())
-                .text_sm()
-                .whitespace_normal()
-                .child("候选与卷容量分母不同，不代表实际占用或可释放空间。"),
         )
         .into_any_element()
 }
@@ -382,6 +381,13 @@ pub(super) fn candidate_legend(summary: &OverviewSummary) -> AnyElement {
             format_logical_bytes(summary.bytes),
             summary.partial_count
         )));
+    legend = legend.child(
+        div()
+            .text_color(muted())
+            .text_sm()
+            .whitespace_normal()
+            .child("图表外两环按候选逻辑长度归一化，与卷容量分母不同；每类最多单列 6 个目录，其余合并。"),
+    );
     if summary.count == 0 {
         legend = legend.child(
             div()

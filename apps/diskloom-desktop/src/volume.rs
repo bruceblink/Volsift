@@ -78,15 +78,6 @@ pub fn used_fraction(volume: &VolumeInfo) -> Option<f32> {
     Some((used as f64 / volume.total_space as f64).clamp(0.0, 1.0) as f32)
 }
 
-/// 返回已用容量的整数百分比，使用加宽整数避免容量乘法溢出。
-pub fn used_percent(volume: &VolumeInfo) -> Option<u64> {
-    if volume.total_space == 0 {
-        return None;
-    }
-    let used = volume.total_space.saturating_sub(volume.available_space);
-    Some(((u128::from(used) * 100) / u128::from(volume.total_space)) as u64)
-}
-
 /// 将字节数转换为二进制容量单位。
 pub fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
@@ -184,8 +175,10 @@ mod tests {
         assert_eq!(used_fraction(&volume("/", 100, 0)), Some(1.0));
         assert_eq!(used_fraction(&volume("/", 0, 0)), None);
         assert_eq!(used_fraction(&volume("/", 100, 200)), Some(0.0));
-        assert_eq!(used_percent(&volume("/", u64::MAX, 0)), Some(100));
-        assert_eq!(used_percent(&volume("/", u64::MAX, u64::MAX / 2)), Some(50));
-        assert_eq!(used_percent(&volume("/", 0, 0)), None);
+        assert_eq!(used_fraction(&volume("/", u64::MAX, 0)), Some(1.0));
+        assert_eq!(
+            used_fraction(&volume("/", u64::MAX, u64::MAX / 2)),
+            Some(0.5)
+        );
     }
 }

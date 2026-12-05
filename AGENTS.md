@@ -2,7 +2,7 @@
 
 ## 产品主线
 
-- 以 DESIGN.md、docs/design/diskloom-ui-direction-01.png 和 docs/prototype-feature-roadmap.md 为功能与验收基准，依次推进 P1–P7。
+- 以 DESIGN.md 中指定的当前样式图和 docs/prototype-feature-roadmap.md 为功能与验收基准，依次推进 P1–P7。
 - 保留 Rust、GPUI Kit、现有扫描器与 macOS App Sandbox 权限机制。发行、签名、公证与 App Store 审核不是日常功能开发的前置条件。
 - 不重复已经完成的功能，不以架构重构替代具体功能开发。各平台、各功能的实现、工程测试和实际 UI 验收分别记录。
 
