@@ -42,7 +42,7 @@ cargo run -p diskloom-cli -- scan --json /path/to/project
 cargo run -p diskloom-desktop
 ```
 
-本机窗口验收使用应用包入口。该入口会生成带 `Info.plist` 的未签名 `Diskloom.app`，便于 macOS 和 CUA 识别窗口：
+本机窗口验收使用应用包入口。普通构建生成带 `Info.plist` 的未签名 `Diskloom.app`，如果包已存在，脚本会停止以保护已有产物。使用 `--open` 时，脚本先构建最新调试二进制，再停止本 checkout 的调试包或直接运行的调试进程，等待它们退出后更新调试包并只启动一个实例。构建失败时不会停止旧进程或替换旧包。系统安装包和其他 checkout 不受影响：
 
 ```bash
 packaging/macos/build-debug-app.sh --open
