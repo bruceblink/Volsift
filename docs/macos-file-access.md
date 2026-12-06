@@ -9,7 +9,7 @@
 
 ## 目标与边界
 
-Mac App Store 候选版本通过用户明确选择的目录访问开发工作区和缓存，只读取文件元数据。不要求 Full Disk Access，不删除、移动、写入扫描目标，不提权、不上传、不启动外部扫描进程。允许写入应用私有 Application Support 内的授权记录。扫描器、规则和 CLI 不获得桌面保存的授权；原有普通跨平台版本保留显式目录选择，不视为商店沙箱版本。
+Mac App Store 候选版本的扫描域通过用户明确选择的目录访问开发工作区和缓存，只读取文件元数据。不要求 Full Disk Access，不删除、移动、写入扫描目标，不提权、不上传、不启动外部扫描进程。允许写入应用私有 Application Support 内的授权记录。扫描器、规则和 CLI 不获得桌面保存的授权；原有普通跨平台版本保留显式目录选择，不视为商店沙箱版本。
 
 商店候选版本必须使用编译特性 mas-sandbox。该特性仅允许 macOS，并与 ui-acceptance 合成夹具互斥。不能以环境变量或运行时设置切换到普通路径扫描。构建特性不等于 OS 已启用沙箱；实际签名和 Entitlement 必须独立验收。
 
@@ -57,7 +57,7 @@ ScanRequest 只使用当前 worker 持有的原始 NSURL 解析得到的路径�
 
 ## 双分发和打包
 
-商店版候选模板只包含 app-sandbox、files.user-selected.read-only、files.bookmarks.app-scope。禁止读写选择授权、document scope、网络、全文件、temporary exception、get-task-allow 等非必要能力。签名身份、App ID、配置文件和安装来源改变后不保证书签可复用。当前包标识是开发候选标识，不承诺已在 Apple Developer 注册。
+商店版候选的扫描主进程模板只包含 app-sandbox、files.user-selected.read-only、files.bookmarks.app-scope。该扫描域禁止读写选择授权、document scope、网络、全文件、temporary exception、get-task-allow 等非必要能力；P4 独立清理域的待实现契约见后文。签名身份、App ID、配置文件和安装来源改变后不保证书签可复用。当前包标识是开发候选标识，不承诺已在 Apple Developer 注册。
 
 Developer ID 空自定义 Entitlement 模板用于后续独立分发设计；该版本的安全授权记录、签名、Hardened Runtime、公证和 Staple 尚未实现或验收。两版本不得共享授权记录，也不得给默认普通路径扫描构建使用 MAS 模板。
 
@@ -71,6 +71,158 @@ Developer ID 空自定义 Entitlement 模板用于后续独立分发设计；该
 - A6（待签名真机）：plutil -lint、codesign --verify --strict、实际 entitlements 与 provisioning profile、Activity Monitor Sandbox=Yes、真实 sandbox denial。独立版另验 Developer ID、Hardened Runtime、notarytool、stapler 与 Gatekeeper。分别在支持的 macOS/架构上测试。
 - A7：workspace fmt/check/clippy/test、扫描器回归、Apple 目标编译检查、候选打包检查。交叉编译不是原生执行，Entitlement 静态校验不是 App Store 验收。
 
+## P4：独立清理写授权（2026-12-06，待实现与验收）
+
+本节扩展同一 ADR，只定义 macOS 沙箱清理域的目标契约；此前章节继续作为扫描域现行实现的权威契约。P4 不修改扫描器、规则、CLI、扫描书签格式、授权目录命名空间和现有只读 Entitlement。设计合并不表示清理授权已接入或已验收。现有沙箱清理入口保持拒绝执行，直到本节对应安全门槛满足。
+
+### 进程边界与 Entitlement
+
+Apple 的用户选择访问能力属于应用进程的沙箱策略。NSOpenPanel 选择目录时，系统按该进程的 Entitlement 扩展访问范围；只读书签选项不把具有读写选择能力的进程变成只读进程。禁止把主进程的 files.user-selected.read-only 替换为 read-write，禁止通过线程、Rust 类型或同进程两个 Broker 声称 OS 级隔离。
+
+- GPUI Kit 主进程继续使用现有 mas.plist（app-sandbox、files.user-selected.read-only、files.bookmarks.app-scope）。只执行扫描、只读清单复核、发送有限清理请求和展示结果。
+- 独立清理进程是唯一外部用户目录写入域；拟新增 cleanup.plist，仅允许 app-sandbox、files.user-selected.read-write；仅当采用进程内临时显式安全书签时才增加 files.bookmarks.app-scope。禁止 sandbox inherit 代替独立权限验证，禁止 Full Disk Access、网络、全文件、document scope、temporary exception、get-task-allow、提权和外部 Shell 执行。不得给扫描主进程应用清理模板。
+- 优先验证独立沙箱的内嵌 XPC Service 能否承载主线程原生目录选择及独立最终确认。若不可行，采用独立签名、独立沙箱的 GUI 辅助应用；不扩大主进程权限，不假定 XPC/子进程继承可以实现独立沙箱。不满足原生交互或可信 IPC 条件时保留禁用。
+- 本地签名、实际 Entitlement、进程身份和真机 sandbox denial 是平台验收要求。商店注册、发行签名、公证、审核及发布均不是功能开发前置条件。
+
+进程间只传递有界的冻结计划、请求标识、取消/撤销事件、状态及收据，不传递书签、原生 URL、可写文件描述符或凭据。IPC 端点只接受预期签名身份的对端（具体校验方式随原生方案验证）；不提供任意路径移动、通用文件写入或命令执行能力。请求须绑定连接、会话和唯一 request_id，拒绝重复、重放、跨会话及迟到消息。断开连接、对端退出或撤销时停止接纳后续条目，进入 Draining；不自动重连续执行。接收端从有界传输结构重新构建并检查计划，保留原生路径单元，不信任主进程提供的确认布尔值、路径或标识作为能力。
+
+### 权限对象与用户交互
+
+扫描 GrantRef（GrantId + generation）继续只读持久化。CleanupPlan 和 CleanupReview 只描述完整报告中的冻结候选和复核状态，不授予写权限。清理进程自己完成以下交互：
+
+1. 用户在已复核清单上显式申请本次清理授权。冻结计划、会话、请求 ID、报告版本、扫描 GrantRef；确保扫描 worker 已退出且无活动租约。
+2. 使用 NSOpenPanel 重新选择源目录。必须匹配冻结计划中的根目录及本次确认的真实根身份；不得用扫描书签、路径重建 NSURL 或选择更大的祖先目录。
+3. 使用独立 NSOpenPanel 选择真实、已存在的隔离目标目录。目标不能位于源根内，也不能是源根的祖先；两者必须同卷且真实身份不同。仅选择目录不执行任何移动。
+4. 在清理进程自己的确认界面完整显示源、目标、候选范围、逻辑长度和操作类型，用户独立点击执行；最终确认与清单复核、面板选择分离。
+5. 执行 worker 消费一次性确认和双写租约，完成实时检查、移动、收据及租约释放。仅在 worker 实际退出并确认全部 scope 已释放后结束任务。清理后由用户显式发起原有只读扫描。
+
+首次 macOS 增量只支持同卷隔离移动（CleanupDestination::Quarantine）。SystemTrash 保留规划选项但在沙箱执行入口明确禁用；当前 HOME/.Trash 路径不是系统回收站授权。真实系统回收站适配独立增量验收，不静默将回收站计划转换为隔离计划。禁止永久删除、跨卷复制后删除、覆盖、无条件删除回退及授权失败后的普通路径回退。
+
+### Rust 接口草案
+
+以下是拟实现接口，不是现有已编译 API。复用现有 CleanupPlan、GrantRef、CancellationToken、ReceiptStore、ExecutionReport；跨进程 DTO 另设 schema 和大小/数量限制，不能直接反序列化为授权能力。
+
+```rust
+pub struct CleanupContext {
+    pub session_id: Uuid,
+    pub request_id: Uuid,
+    pub report_revision: u64,
+    pub scan_grant: GrantRef,
+    pub plan: CleanupPlan,
+}
+
+pub enum CleanupIntent {
+    MoveToQuarantine,
+    RestoreFromQuarantine { operation_id: Uuid },
+}
+
+enum WriteScopeRole {
+    Source,
+    Destination,
+}
+
+struct NativeWriteSelection {
+    root: PathBuf,
+    role: WriteScopeRole,
+    request_id: Uuid,
+    bookmark: Vec<u8>,
+}
+
+struct ActiveWriteScope {
+    url: Retained<NSURL>,
+    root: PathBuf,
+    active: bool,
+}
+
+struct CleanupWriteLease {
+    source: ActiveWriteScope,
+    destination: ActiveWriteScope,
+    request_id: Uuid,
+    _worker_local: PhantomData<Rc<()>>,
+}
+
+struct ExecutionConfirmation {
+    request_id: Uuid,
+    report_revision: u64,
+    intent: CleanupIntent,
+    approved_source: PathBuf,
+    approved_destination: PathBuf,
+    // 实现时同时绑定会话、冻结计划及扫描授权世代。
+}
+
+struct CleanupWriteSelection {
+    source: NativeWriteSelection,
+    destination: NativeWriteSelection,
+}
+
+fn execute_authorized<S: ReceiptStore>(
+    context: CleanupContext,
+    confirmation: ExecutionConfirmation,
+    selection: CleanupWriteSelection,
+    store: &S,
+    cancellation: &CancellationToken,
+) -> Result<ExecutionReport, CleanupAccessError>;
+```
+
+NativeWriteSelection、CleanupWriteSelection、CleanupWriteLease、ExecutionConfirmation 字段私有，不提供通用公开构造器，不实现 Clone/Serialize，不记录书签。NativeWriteSelection 只能来自清理进程用户主动触发且成功完成的 NSOpenPanel。ExecutionConfirmation 只能来自最终确认界面，绑定完整冻结上下文及实际双授权目录；确认一次性消费，不能从 GrantRef、CleanupPlan、CleanupReview、收据或普通路径生成。
+
+优先复用现有 objc2、objc2-app-kit、objc2-foundation、block2 版本及 native_path、PanelScope 的安全模式（不得将现有只读书签创建改为通用 read_write 布尔开关）。原生面板隐式 scope 须在所有分支平衡 stop，保留原始 NSURL 至书签创建结束。若 worker 需要临时显式书签，使用 WithSecurityScope、relativeTo=nil，不能包含 SecurityScopeAllowOnlyReadAccess；书签仅在同一清理进程本次请求的内存中存在，有界且不落盘、不跨进程。若经真机验证可在合法线程内直接管理面板 scope，则可省略临时书签和 app-scope entitlement。书签参数和 start 成功均不能证明写操作必定被 OS 允许。
+
+worker 在 autorelease pool 内解析实际 URL（WithSecurityScope | WithoutUI | WithoutMounting），拒绝 stale、移动、失效、范围变化或取消，不刷新、不自动挂载、不弹窗、不重建路径。每个成功 start 对应恰好一次 stop；第二个 scope 获取失败时释放第一个。原生 URL/租约限定在所属线程，正常返回、错误、取消和 Rust unwind 均释放；不得承诺强制退出或阻塞 I/O 可由 RAII 即时中断。
+
+现有 WriteGrant::confirm(PathBuf) 仅检查应用层路径，不能证明 OS 权限；现有 ConfirmedCleanup 不持有租约。允许普通非沙箱模式继续使用原接口，但沙箱路径只能由独立清理域的受控入口调用执行器。租约必须覆盖 CleanupExecutor::confirm、execute、逐项收据提交及关闭文件句柄；不得仅在 confirm 时短暂取得。恢复入口同样持有双租约并重新确认，不复用历史授权。
+
+错误模型独立于只读 AccessError。建议 CleanupAccessError 包括 Cancelled、Busy、StaleRequest、ScanContextChanged、SourceScopeDenied、DestinationScopeDenied、ScopeMismatch、StaleBookmark、IdentityChanged、DestinationOutsideScope、CrossDevice、WorkerTerminated、OutcomeUncertain、Execution(CleanupError)。保留必要错误原因，不从 EPERM/EACCES 武断判断沙箱或 TCC。
+
+### 状态、撤销与并发
+
+Reviewed -> SelectingSource -> SelectingDestination -> AwaitingConfirmation -> Acquiring -> Executing -> Draining -> Finished。取消、失败或失效进入 Aborted 或 Draining；未开始移动的失败与可能已经移动的失败分开记录。
+
+主进程冻结扫描根、授权世代、计划版本、候选集合和目标类型。选择、报告、根、规划类型或扫描授权变化立即使待执行请求失效；开始清理后禁止启动并行扫描、变更选择或新清理任务，撤销扫描授权须同步发出取消并等待清理域退出。清理域接收失效/撤销信号后拒绝新条目，不把既有写 scope 当作继续执行的理由。按请求 ID 过滤回调；不得以 UI 的完成/取消事件代替 worker 退出及 scope 释放。取消不能强制中断已进入内核的操作；已移动条目保留收据，禁止自动回滚或续跑。重启不恢复任何写授权。
+
+### 启用前的文件系统与收据安全门槛
+
+现有执行器已有同卷 rename、身份快照与收据，但不能视作完整竞争防护：validate_source_path 主要检查词法范围，exists 后 rename 有 TOCTOU 窗口，确认时的身份快照不能证明对象自扫描结束起未替换。沙箱不是执行器应用层范围检查的替代品。
+
+- 在确认和每次移动/恢复前检查源根、隔离根、候选及目标父目录的真实目录身份（Unix device/inode 等），拒绝符号链接、挂载跨越、真实路径越界、重复身份及重叠候选。确认清单应显示实时检查的对象；无法确认对象仍符合清理规则时拒绝或要求重新只读扫描。
+- 使用平台支持的目录句柄相对操作及禁止覆盖的原子重命名。不能只依靠 starts_with、canonicalize、exists 或最后一段 symlink_metadata。目标根和操作子目录须在首次创建及每次写入前验证；跨卷、目标冲突及无安全原语时失败关闭。残余并发竞态与威胁模型需在实现验收中明确记录。
+- 恢复仅针对可信收据中实际移动的条目，重新选择隔离范围和原始目标范围，并独立确认；验证两个根身份、目标父目录、收据路径与对象身份，拒绝越界、冲突或覆盖。收据不是授权。首个写授权增量若恢复安全门槛未满足，不得宣告 P4 完整验收。
+- 收据存入清理进程 Application Support 私有命名空间 com.diskloom.app.cleanup-receipts-v1，不通过 HOME 或用户可控环境变量回退。按可信平台目录、0700/0600、拒绝链接、原子持久化及互斥访问策略实现。主进程通过有限 IPC 获取状态/收据，不共享扫描授权库或扩大 App Group 权限。
+- 持久记录仅包含操作 ID、版本、原生路径、文件身份、逐项状态和必要错误原因，不含书签、凭据或文件内容，不上传。首次外部修改前持久化准备收据；逐项记录结果；保存失败立即停止后续操作。现有执行器可能在 rename 成功后保存失败；必须区分未执行、已执行、部分执行、结果待核对（OutcomeUncertain）。退出/通信失败或记录不确定时根据真实源/目标及收据人工核对，禁止自动重试、覆盖或删除，不把不确定结果显示为未执行。清理后原扫描报告失效，重新扫描使用原只读授权，逻辑长度不等于物理释放空间。
+
+### 最小增量与文件边界
+
+- P4-B1：完善 diskloom-cleanup 的应用层确认/双授权契约、范围和身份检查、原子禁止覆盖、恢复及不确定收据语义。涉及 crates/diskloom-cleanup/src/lib.rs、receipt.rs、tests.rs，拟新增 access.rs。使用确定性假后端，不修改扫描器、规则和 CLI。
+- P4-B2：验证并实现独立清理进程与 macOS 原生选择、临时租约、可信 IPC 和私有收据目录。拟新增 crates/diskloom-cleanup-access-macos/、独立清理进程入口及 packaging/macos/entitlements/cleanup.plist；调整 workspace 和 check-entitlements.py，保留 mas.plist 原样。进程包装与 IPC 具体技术选择须以真机可行性证据确定。禁止在可行性未验证时接通真实沙箱清理。
+- P4-B3：接入 apps/diskloom-desktop/src/cleanup_execution.rs、cleanup_page.rs、cleanup_review.rs、mas_access.rs；保留现有扫描 Broker、计划和分页，添加独立清理请求、授权进度、最终确认、取消、收据、恢复和重新扫描。先验收同卷隔离区，系统回收站单独增量。同步本 ADR 与 prototype-feature-roadmap.md，不建立平行授权规范。
+
+### 验收方案（全部待执行）
+
+可移植测试使用确定性假授权后端和独占临时目录，覆盖双 scope 获取/释放、拒绝、取消、第二次获取失败、stale、移动、重复请求、世代变化、panic、迟到回调、IPC 断开和收据错误。原生测试只允许合成夹具，禁止使用真实工程、缓存、回收站或用户数据。为避免公共临时目录的固有访问权限干扰负向测试，在用户主目录下创建随机、独占且不位于应用容器的夹具；不要授予其祖先目录。示例仅创建数据，不执行清理：
+
+```bash
+FIXTURE="$(mktemp -d "$HOME/diskloom-p4-fixture.XXXXXXXX")"
+mkdir -p "$FIXTURE/workspace/project/target" \
+  "$FIXTURE/workspace/project/src" \
+  "$FIXTURE/quarantine" "$FIXTURE/outside-scope"
+printf '[package]\nname = "fixture"\nversion = "0.1.0"\n' \
+  > "$FIXTURE/workspace/project/Cargo.toml"
+printf 'synthetic artifact\n' \
+  > "$FIXTURE/workspace/project/target/artifact.bin"
+printf 'protected source\n' \
+  > "$FIXTURE/workspace/project/src/main.rs"
+printf 'outside scope\n' > "$FIXTURE/outside-scope/sentinel.txt"
+printf '%s\n' "$FIXTURE"
+```
+
+验收用例及预期（不代表已运行）：
+
+- B1 授权隔离：仅扫描书签拒绝清理；缺少任一写授权拒绝；选择不匹配的源或重叠目标拒绝；取消任一面板释放 scope；无最终确认时无修改；清理进程持有写授权时扫描进程实际写入仍被 OS 拒绝；未授权 outside-scope 对照目录不得被清理进程写入。
+- B2 文件安全：双授权后仅移动合成 target；src 和 outside-scope 哨兵内容/身份不变；符号链接（含中间路径）、替换、重叠身份、跨卷和竞争目标拒绝；禁止覆盖及删除回退；恢复重新授权，冲突不覆盖。跨卷用例仅在存在独立可控测试卷时执行，否则明确未验收。
+- B3 生命周期：取消、正常错误、Rust unwind、窗口关闭、进程断开后释放租约或确认进程已退出；重复获取/释放至少 100 次；重复和迟到请求不能执行；重启不保留写书签；注入收据写入失败，核对不确定状态，禁止自动重试；重新只读扫描验证真实状态。OS 容器固有权限、重叠授权及其他既有权限不得污染负向样本。
+- B4 工程：cargo fmt --all -- --check；cargo check --workspace --locked；cargo clippy --workspace --all-targets --locked -- -D warnings；cargo test --workspace --locked；cargo test -p diskloom-cleanup --locked；macOS cargo check -p diskloom-desktop --features mas-sandbox --locked；新增原生目标编译及 python3 packaging/macos/check-entitlements.py。
+- B5 真机：实际签名身份、codesign --verify --strict、codesign -d --entitlements :-、Activity Monitor Sandbox=Yes、真实 OS 拒绝证据；分别核对扫描和清理进程的 Entitlements、原生窗口流程和同一版本收据。仅在合成夹具范围执行移动/恢复及负向探针。交叉编译、静态 Entitlement 校验和 PR 合并不等于真机验收。
+
 ## 官方依据
 
 - https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox
@@ -79,4 +231,6 @@ Developer ID 空自定义 Entitlement 模板用于后续独立分发设计；该
 - https://developer.apple.com/documentation/foundation/nsurl/getfilesystemrepresentation(_:maxlength:)
 - https://developer.apple.com/documentation/foundation/nsurl/bookmarkcreationoptions/securityscopeallowonlyreadaccess
 - https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.files.user-selected.read-only
+- https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.files.user-selected.read-write
+- https://developer.apple.com/documentation/xcode/configuring-the-macos-app-sandbox
 - https://developer.apple.com/app-store/review/guidelines/
