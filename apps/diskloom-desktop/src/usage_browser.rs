@@ -1,0 +1,619 @@
+//! Report-bound directory navigation. All operations use immutable snapshot data.
+use std::{collections::HashMap, rc::Rc};
+
+use diskloom_core::{
+    Finding,
+    usage::{DiskUsageTree, UsageKind, UsageNodeId},
+};
+
+use super::sunburst::{Hit, MAX_SECTORS, SectorTarget, SunburstLayout, layout};
+
+pub(super) const PAGE_SIZE: usize = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Target {
+    Node(UsageNodeId),
+    Other(UsageNodeId),
+}
+
+impl Target {
+    pub(super) fn sector(target: &SectorTarget) -> Self {
+        match target {
+            SectorTarget::Node(id) => Self::Node(*id),
+            SectorTarget::Other { parent, .. } => Self::Other(*parent),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HoverSource {
+    Chart,
+    List,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ViewToken {
+    pub(super) version: u64,
+    generation: u64,
+    focus: UsageNodeId,
+}
+
+pub(super) struct UsageBrowser {
+    version: Option<u64>,
+    generation: Option<u64>,
+    focus: Option<UsageNodeId>,
+    extent: f32,
+    geometry: Option<Rc<SunburstLayout>>,
+    groups: HashMap<UsageNodeId, usize>,
+    member_groups: HashMap<UsageNodeId, UsageNodeId>,
+    expanded: Option<UsageNodeId>,
+    rows: Vec<Target>,
+    row_indices: HashMap<Target, usize>,
+    page: usize,
+    selected: Option<Target>,
+    hover: Option<(HoverSource, Target)>,
+}
+
+impl Default for UsageBrowser {
+    fn default() -> Self {
+        Self {
+            version: None,
+            generation: Some(0),
+            focus: None,
+            extent: 0.0,
+            geometry: None,
+            groups: HashMap::new(),
+            member_groups: HashMap::new(),
+            expanded: None,
+            rows: Vec::new(),
+            row_indices: HashMap::new(),
+            page: 0,
+            selected: None,
+            hover: None,
+        }
+    }
+}
+
+impl UsageBrowser {
+    fn advance(&mut self) {
+        self.generation = self.generation.and_then(|g| g.checked_add(1));
+        self.hover = None;
+    }
+
+    pub(super) fn clear(&mut self) {
+        if self.version.is_none() {
+            return;
+        }
+        self.advance();
+        self.version = None;
+        self.focus = None;
+        self.geometry = None;
+        self.groups.clear();
+        self.member_groups.clear();
+        self.expanded = None;
+        self.rows.clear();
+        self.row_indices.clear();
+        self.page = 0;
+        self.selected = None;
+    }
+
+    pub(super) fn sync(&mut self, version: u64, tree: &DiskUsageTree, extent: f32) {
+        if self.version != Some(version) {
+            self.clear();
+            self.version = Some(version);
+            self.focus = Some(tree.root_id());
+            self.advance();
+        }
+        if self.extent != extent || self.geometry.is_none() {
+            self.advance();
+            self.extent = extent;
+            self.expanded = None;
+            self.page = 0;
+            self.selected = None;
+            self.rebuild(tree);
+        }
+    }
+
+    fn rebuild(&mut self, tree: &DiskUsageTree) {
+        self.geometry = self.focus.and_then(|focus| {
+            layout(tree, focus, f64::from(self.extent) / 2.0 - 4.0, MAX_SECTORS).map(Rc::new)
+        });
+        self.groups.clear();
+        self.member_groups.clear();
+        if let Some(geometry) = &self.geometry {
+            for (index, sector) in geometry.sectors.iter().enumerate() {
+                if let SectorTarget::Other { parent, members } = &sector.target {
+                    self.groups.insert(*parent, index);
+                    for id in members {
+                        self.member_groups.insert(*id, *parent);
+                    }
+                }
+            }
+        }
+        self.rebuild_rows(tree);
+    }
+
+    fn rebuild_rows(&mut self, tree: &DiskUsageTree) {
+        self.rows = if let Some(parent) = self.expanded {
+            self.group_members(parent).map_or_else(Vec::new, |members| {
+                members.iter().copied().map(Target::Node).collect()
+            })
+        } else if let Some(focus) = self.focus {
+            let mut children: Vec<_> = tree
+                .children(focus)
+                .filter(|id| self.member_groups.get(id) != Some(&focus))
+                .collect();
+            children.sort_unstable_by(|a, b| {
+                let a = tree.node(*a).expect("child");
+                let b = tree.node(*b).expect("child");
+                b.measured_bytes()
+                    .cmp(&a.measured_bytes())
+                    .then_with(|| a.name().cmp(b.name()))
+            });
+            let mut rows: Vec<_> = children.into_iter().map(Target::Node).collect();
+            if self.groups.contains_key(&focus) {
+                let position = rows
+                    .iter()
+                    .position(|row| match row {
+                        Target::Node(id) => tree.node(*id).expect("child").measured_bytes() == 0,
+                        Target::Other(_) => false,
+                    })
+                    .unwrap_or(rows.len());
+                rows.insert(position, Target::Other(focus));
+            }
+            rows
+        } else {
+            Vec::new()
+        };
+        self.row_indices = self
+            .rows
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, row)| (row, i))
+            .collect();
+        self.page = self.page.min(self.page_count() - 1);
+    }
+
+    pub(super) fn token(&self) -> Option<ViewToken> {
+        Some(ViewToken {
+            version: self.version?,
+            generation: self.generation?,
+            focus: self.focus?,
+        })
+    }
+    pub(super) fn matches(&self, token: ViewToken) -> bool {
+        self.token() == Some(token)
+    }
+    pub(super) fn focus(&self) -> Option<UsageNodeId> {
+        self.focus
+    }
+    pub(super) fn extent(&self) -> f32 {
+        self.extent
+    }
+    pub(super) fn geometry(&self) -> Option<Rc<SunburstLayout>> {
+        self.geometry.clone()
+    }
+    pub(super) fn expanded(&self) -> Option<UsageNodeId> {
+        self.expanded
+    }
+    pub(super) fn page(&self) -> usize {
+        self.page
+    }
+    pub(super) fn page_count(&self) -> usize {
+        self.rows.len().div_ceil(PAGE_SIZE).max(1)
+    }
+    pub(super) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+    pub(super) fn page_rows(&self) -> &[Target] {
+        let start = (self.page * PAGE_SIZE).min(self.rows.len());
+        &self.rows[start..(start + PAGE_SIZE).min(self.rows.len())]
+    }
+    pub(super) fn active(&self) -> Option<Target> {
+        self.hover
+            .map(|(_, target)| target)
+            .or(self.selected)
+            .or(self.focus.map(Target::Node))
+    }
+    pub(super) fn selected(&self) -> Option<Target> {
+        self.selected
+    }
+    pub(super) fn group_members(&self, parent: UsageNodeId) -> Option<&[UsageNodeId]> {
+        let sector = self
+            .geometry
+            .as_ref()?
+            .sectors
+            .get(*self.groups.get(&parent)?)?;
+        if let SectorTarget::Other { members, .. } = &sector.target {
+            Some(members)
+        } else {
+            None
+        }
+    }
+    pub(super) fn group_stats(&self, parent: UsageNodeId) -> Option<(u128, bool, usize)> {
+        let s = self
+            .geometry
+            .as_ref()?
+            .sectors
+            .get(*self.groups.get(&parent)?)?;
+        Some((s.bytes, s.partial, self.group_members(parent)?.len()))
+    }
+    pub(super) fn target_at(&self, x: f64, y: f64) -> Option<Target> {
+        let g = self.geometry.as_ref()?;
+        match g.hit_test(x, y)? {
+            Hit::Center => self.focus.map(Target::Node),
+            Hit::Sector(i) => g.sectors.get(i).map(|s| Target::sector(&s.target)),
+        }
+    }
+    pub(super) fn is_center(&self, x: f64, y: f64) -> bool {
+        self.geometry
+            .as_ref()
+            .is_some_and(|g| g.hit_test(x, y) == Some(Hit::Center))
+    }
+
+    fn descendant(tree: &DiskUsageTree, mut id: UsageNodeId, ancestor: UsageNodeId) -> bool {
+        loop {
+            let Some(node) = tree.node(id) else {
+                return false;
+            };
+            if id == ancestor {
+                return true;
+            }
+            let Some(parent) = node.parent() else {
+                return false;
+            };
+            id = parent;
+        }
+    }
+
+    fn valid_target(&self, tree: &DiskUsageTree, target: Target) -> bool {
+        self.focus.is_some_and(|focus| match target {
+            Target::Node(id) => Self::descendant(tree, id, focus),
+            Target::Other(parent) => {
+                Self::descendant(tree, parent, focus) && self.groups.contains_key(&parent)
+            }
+        })
+    }
+
+    pub(super) fn hover(
+        &mut self,
+        tree: &DiskUsageTree,
+        source: HoverSource,
+        target: Option<Target>,
+    ) -> bool {
+        let next = target
+            .filter(|target| self.valid_target(tree, *target))
+            .map(|target| (source, target));
+        if next.is_none() && self.hover.is_some_and(|(old, _)| old != source) {
+            return false;
+        }
+        if self.hover == next {
+            return false;
+        }
+        self.hover = next;
+        true
+    }
+
+    pub(super) fn leave(&mut self, source: HoverSource, target: Option<Target>) -> bool {
+        if self
+            .hover
+            .is_some_and(|(s, t)| s == source && target.is_none_or(|target| t == target))
+        {
+            self.hover = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn set_focus(&mut self, tree: &DiskUsageTree, id: UsageNodeId) -> bool {
+        if self.focus == Some(id)
+            || !tree
+                .node(id)
+                .is_some_and(|n| n.kind() == UsageKind::Directory)
+        {
+            return false;
+        }
+        self.advance();
+        self.focus = Some(id);
+        self.expanded = None;
+        self.page = 0;
+        self.selected = None;
+        self.rebuild(tree);
+        true
+    }
+
+    pub(super) fn jump_ancestor(&mut self, tree: &DiskUsageTree, id: UsageNodeId) -> bool {
+        self.focus
+            .is_some_and(|focus| Self::descendant(tree, focus, id))
+            && self.set_focus(tree, id)
+    }
+
+    pub(super) fn breadcrumbs(&self, tree: &DiskUsageTree) -> Vec<UsageNodeId> {
+        let mut out = Vec::new();
+        let mut cursor = self.focus;
+        while let Some(id) = cursor {
+            out.push(id);
+            cursor = tree.node(id).and_then(|n| n.parent());
+        }
+        out.reverse();
+        out
+    }
+
+    pub(super) fn close_group(&mut self, tree: &DiskUsageTree) -> bool {
+        if self.expanded.take().is_none() {
+            return false;
+        }
+        self.advance();
+        self.page = 0;
+        self.selected = None;
+        self.rebuild_rows(tree);
+        true
+    }
+
+    pub(super) fn back(&mut self, tree: &DiskUsageTree) -> bool {
+        if self.close_group(tree) {
+            return true;
+        }
+        self.parent(tree)
+    }
+
+    pub(super) fn parent(&mut self, tree: &DiskUsageTree) -> bool {
+        self.focus
+            .and_then(|id| tree.node(id)?.parent())
+            .is_some_and(|id| self.set_focus(tree, id))
+    }
+
+    pub(super) fn activate(&mut self, tree: &DiskUsageTree, target: Target) -> bool {
+        if !self.valid_target(tree, target) {
+            return false;
+        }
+        match target {
+            Target::Node(id)
+                if tree
+                    .node(id)
+                    .is_some_and(|n| n.kind() == UsageKind::Directory) =>
+            {
+                self.set_focus(tree, id)
+            }
+            Target::Node(_) => {
+                if let Some(index) = self
+                    .row_for(tree, target)
+                    .and_then(|row| self.row_indices.get(&row).copied())
+                {
+                    let page = index / PAGE_SIZE;
+                    if page != self.page {
+                        self.advance();
+                        self.page = page;
+                    }
+                }
+                self.hover = None;
+                self.selected = Some(target);
+                true
+            }
+            Target::Other(parent) => {
+                self.advance();
+                self.expanded = Some(parent);
+                self.page = 0;
+                self.selected = Some(target);
+                self.rebuild_rows(tree);
+                true
+            }
+        }
+    }
+
+    pub(super) fn set_page(&mut self, page: usize) -> bool {
+        let page = page.min(self.page_count() - 1);
+        if self.page == page {
+            return false;
+        }
+        self.advance();
+        self.page = page;
+        self.selected = None;
+        true
+    }
+
+    // Map a deep hit to the corresponding visible direct branch or group.
+    pub(super) fn row_for(&self, tree: &DiskUsageTree, target: Target) -> Option<Target> {
+        if self.row_indices.contains_key(&target) {
+            return Some(target);
+        }
+        let mut id = match target {
+            Target::Node(id) | Target::Other(id) => id,
+        };
+        let list_parent = self.expanded.or(self.focus)?;
+        while let Some(parent) = tree.node(id)?.parent() {
+            if parent == list_parent {
+                let direct = Target::Node(id);
+                if self.row_indices.contains_key(&direct) {
+                    return Some(direct);
+                }
+                if self.expanded.is_none() && self.member_groups.get(&id) == Some(&list_parent) {
+                    return Some(Target::Other(list_parent));
+                }
+                return None;
+            }
+            id = parent;
+        }
+        None
+    }
+
+    pub(super) fn chart_target(&self, target: Target) -> Target {
+        match target {
+            Target::Node(id) => self
+                .member_groups
+                .get(&id)
+                .map_or(target, |parent| Target::Other(*parent)),
+            other => other,
+        }
+    }
+
+    pub(super) fn active_row_page(&self, tree: &DiskUsageTree) -> Option<usize> {
+        let row = self.row_for(tree, self.active()?)?;
+        Some(self.row_indices.get(&row)? / PAGE_SIZE)
+    }
+
+    pub(super) fn selected_page_row(&self, tree: &DiskUsageTree) -> Option<usize> {
+        let row = self.row_for(tree, self.selected?)?;
+        let index = *self.row_indices.get(&row)?;
+        (index / PAGE_SIZE == self.page).then_some(index % PAGE_SIZE)
+    }
+
+    pub(super) fn move_selection(&mut self, tree: &DiskUsageTree, down: bool) -> bool {
+        if self.rows.is_empty() {
+            return false;
+        }
+        let current = self
+            .selected
+            .and_then(|target| self.row_for(tree, target))
+            .and_then(|row| self.row_indices.get(&row).copied());
+        let start = self.page * PAGE_SIZE;
+        let index = match current {
+            Some(i) if down => (i + 1).min(self.rows.len() - 1),
+            Some(i) => i.saturating_sub(1),
+            None if down => start,
+            None => (start + PAGE_SIZE).min(self.rows.len()) - 1,
+        };
+        let new_page = index / PAGE_SIZE;
+        if self.page != new_page {
+            self.advance();
+            self.page = new_page;
+        }
+        self.hover = None;
+        self.selected = Some(self.rows[index]);
+        true
+    }
+
+    /// Candidate linkage validates report-local identity and native path, not display text.
+    pub(super) fn candidate_index(
+        &self,
+        tree: &DiskUsageTree,
+        findings: &[Finding],
+        target: Target,
+    ) -> Option<usize> {
+        let Target::Node(id) = target else {
+            return None;
+        };
+        if !self.valid_target(tree, target) {
+            return None;
+        }
+        let node = tree.node(id)?;
+        if node.kind() != UsageKind::Directory {
+            return None;
+        }
+        let index = node.finding_index()?;
+        let path = tree.path(id)?;
+        (findings.get(index)?.path.as_os_str() == path.as_os_str()).then_some(index)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use diskloom_core::usage::{TreeLimits, UsageBuilder};
+    use std::{ffi::OsStr, path::Path};
+    fn fixture() -> (DiskUsageTree, UsageNodeId, UsageNodeId, UsageNodeId) {
+        let mut b = UsageBuilder::new(Path::new("/fixture"), 300, TreeLimits::default()).unwrap();
+        let root = b.root_id();
+        b.enumerated(root);
+        let dir = b
+            .push(root, OsStr::new("dir"), UsageKind::Directory, None)
+            .unwrap();
+        b.enumerated(dir);
+        b.associate(dir, 0);
+        let file = b
+            .push(dir, OsStr::new("file"), UsageKind::File, Some(100_000))
+            .unwrap();
+        let zero = b
+            .push(root, OsStr::new("zero"), UsageKind::File, Some(0))
+            .unwrap();
+        for i in 0..85 {
+            b.push(
+                root,
+                OsStr::new(&format!("tiny-{i:03}")),
+                UsageKind::File,
+                Some(1),
+            )
+            .unwrap();
+        }
+        (b.finish(), dir, file, zero)
+    }
+    #[test]
+    fn navigation_is_report_local_and_preserves_all_rows() {
+        let (tree, dir, file, zero) = fixture();
+        let root = tree.root_id();
+        let mut browser = UsageBrowser::default();
+        browser.sync(1, &tree, 300.0);
+        let original = browser.token().unwrap();
+        assert!(browser.page_rows().contains(&Target::Node(zero)));
+        assert!(browser.activate(&tree, Target::Other(root)));
+        assert_eq!(browser.row_count(), 85);
+        assert_eq!(browser.page_rows().len(), 20);
+        assert_eq!(browser.page_count(), 5);
+        assert!(!browser.matches(original));
+        assert!(browser.set_page(4));
+        assert_eq!(browser.page_rows().len(), 5);
+        assert!(browser.back(&tree));
+        assert!(browser.activate(&tree, Target::Node(dir)));
+        assert_eq!(browser.breadcrumbs(&tree), [root, dir]);
+        assert!(!browser.activate(&tree, Target::Node(zero)));
+        assert!(browser.activate(&tree, Target::Node(file)));
+        assert_eq!(browser.focus(), Some(dir));
+        assert_eq!(browser.selected(), Some(Target::Node(file)));
+        assert!(browser.jump_ancestor(&tree, root));
+        assert_eq!(browser.focus(), Some(root));
+        let token = browser.token().unwrap();
+        browser.sync(2, &tree, 300.0);
+        assert!(!browser.matches(token));
+        let token = browser.token().unwrap();
+        browser.clear();
+        browser.sync(2, &tree, 300.0);
+        assert!(!browser.matches(token));
+    }
+    #[test]
+    fn hover_and_keyboard_are_bounded_and_cross_linked() {
+        let (tree, dir, file, _) = fixture();
+        let root = tree.root_id();
+        let mut browser = UsageBrowser::default();
+        browser.sync(7, &tree, 300.0);
+        let geometry = browser.geometry().unwrap();
+        assert_eq!(
+            browser.row_for(&tree, Target::Node(file)),
+            Some(Target::Node(dir))
+        );
+        assert!(browser.hover(&tree, HoverSource::Chart, Some(Target::Node(file))));
+        assert!(!browser.hover(&tree, HoverSource::Chart, Some(Target::Node(file))));
+        assert!(browser.hover(&tree, HoverSource::List, Some(Target::Node(dir))));
+        assert!(!browser.leave(HoverSource::Chart, None));
+        assert_eq!(browser.active(), Some(Target::Node(dir)));
+        assert!(browser.leave(HoverSource::List, Some(Target::Node(dir))));
+        assert!(browser.activate(&tree, Target::Other(root)));
+        for _ in 0..21 {
+            assert!(browser.move_selection(&tree, true));
+        }
+        assert_eq!(browser.page(), 1);
+        assert_eq!(
+            browser.chart_target(browser.selected().unwrap()),
+            Target::Other(root)
+        );
+        browser.sync(7, &tree, 300.0);
+        assert!(Rc::ptr_eq(&geometry, &browser.geometry().unwrap()));
+        let token = browser.token().unwrap();
+        browser.sync(7, &tree, 280.0);
+        assert!(!browser.matches(token));
+        assert!(browser.expanded().is_none());
+    }
+    #[test]
+    fn stale_generation_and_unknown_zero_targets_fail_closed() {
+        let (tree, dir, _, _) = fixture();
+        let mut browser = UsageBrowser::default();
+        browser.sync(1, &tree, 300.0);
+        browser.generation = Some(u64::MAX);
+        assert!(browser.activate(&tree, Target::Node(dir)));
+        assert!(browser.token().is_none());
+        browser.clear();
+        browser.sync(2, &tree, 300.0);
+        assert!(browser.token().is_none());
+    }
+}

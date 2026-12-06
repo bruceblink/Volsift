@@ -13,7 +13,6 @@ use gpui_kit::{
 
 use super::overview::{OverviewSummary, candidate_legend};
 use super::path_text::PathText;
-use super::sunburst_chart::usage_chart;
 use super::visual::{
     border, brand_cyan, capacity_gradient, muted, success, surface, surface_raised, warning,
 };
@@ -27,23 +26,17 @@ impl DiskloomApp {
         let volume = self
             .selected_volume
             .and_then(|index| self.volumes.get(index));
-        let hero = if side_by_side {
-            self.wide_hero(volume, cx)
-        } else {
-            self.compact_hero(volume, cx)
-        };
         let mut page = v_flex()
             .flex_1()
             .size_full()
             .min_w(px(0.0))
             .min_h(px(0.0))
             .overflow_hidden()
-            .gap(px(if side_by_side { 0.0 } else { 12.0 }))
+            .gap(px(12.0))
             .px(px(if side_by_side { 32.0 } else { 24.0 }))
             .py(px(20.0))
-            .child(self.overview_heading());
-        if !side_by_side {
-            page = page.child(
+            .child(self.overview_heading())
+            .child(
                 h_flex()
                     .w_full()
                     .flex_shrink_0()
@@ -57,31 +50,39 @@ impl DiskloomApp {
                     )
                     .child(self.scan_action(cx).min_w(px(168.0))),
             );
-        }
+        let volume_card = v_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(8.0))
+            .p(px(10.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(border())
+            .bg(surface())
+            .child(self.volume_summary(volume, cx))
+            .child(self.scan_state_line());
+        let browser = self.usage_panel(!side_by_side, cx);
         let mut scroll = v_flex()
             .flex_1()
             .w_full()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .gap(px(16.0));
-        if side_by_side {
-            page = page.child(hero);
-            scroll = scroll.mt(px(4.0));
-        } else {
-            scroll = scroll.child(hero);
-        }
+            .gap(px(12.0));
+        // The directory chart and list share a row in wide windows; volume
+        // capacity is a separate metric. Scan controls are outside the scroll.
+        scroll = scroll.child(browser).child(volume_card);
         scroll = scroll
             .child(self.finding_list(&overview.top_indices, side_by_side, cx))
             .child(candidate_legend(&overview))
             .child(self.scan_report());
-        page.child(
+        page = page.child(
             scroll
                 .pr(px(8.0))
                 .pb(px(16.0))
                 .overflow_y_scrollbar()
                 .id("page-scroll-overview"),
-        )
-        .into_any_element()
+        );
+        page.into_any_element()
     }
 
     fn overview_heading(&self) -> AnyElement {
@@ -112,73 +113,7 @@ impl DiskloomApp {
             .into_any_element()
     }
 
-    fn wide_hero(&self, volume: Option<&VolumeInfo>, cx: &mut Context<Self>) -> AnyElement {
-        h_flex()
-            .w_full()
-            .min_h(px(360.0))
-            .min_w(px(0.0))
-            .flex_shrink_0()
-            .items_start()
-            .gap(px(20.0))
-            .child(
-                div()
-                    .flex_1()
-                    .h(px(360.0))
-                    .min_w(px(0.0))
-                    .mt(px(12.0))
-                    .child(usage_chart(
-                        self.usage_snapshot(),
-                        &self.sunburst_cache,
-                        self.usage_chart_unavailable(),
-                    )),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .min_h(px(0.0))
-                    .child(self.volume_summary(volume, cx))
-                    .child(div().mt(px(12.0)).child("扫描范围"))
-                    .child(div().mt(px(14.0)).child(self.directory_picker(cx)))
-                    .child(div().mt(px(14.0)).child(self.scan_action(cx).w_full()))
-                    .child(div().mt(px(14.0)).child(self.scan_state_line())),
-            )
-            .into_any_element()
-    }
-
-    fn compact_hero(&self, volume: Option<&VolumeInfo>, cx: &mut Context<Self>) -> AnyElement {
-        v_flex()
-            .w_full()
-            .min_w(px(0.0))
-            .gap(px(12.0))
-            .child(
-                div()
-                    .w_full()
-                    .h(px(300.0))
-                    .min_w(px(0.0))
-                    .child(usage_chart(
-                        self.usage_snapshot(),
-                        &self.sunburst_cache,
-                        self.usage_chart_unavailable(),
-                    )),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .gap(px(12.0))
-                    .p(px(16.0))
-                    .rounded(px(12.0))
-                    .border_1()
-                    .border_color(border())
-                    .bg(surface())
-                    .child(self.volume_summary(volume, cx))
-                    .child(self.scan_state_line()),
-            )
-            .into_any_element()
-    }
-
-    fn usage_chart_unavailable(&self) -> &'static str {
+    pub(super) fn usage_chart_unavailable(&self) -> &'static str {
         if self.scanning {
             "正在扫描；等待后台任务退出后显示目录空间。"
         } else if self.scan_failed {
