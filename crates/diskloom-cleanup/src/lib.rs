@@ -127,6 +127,9 @@ pub struct ConfirmedCleanup {
     operation_id: Uuid,
     root: PathBuf,
     root_identity: EntryIdentity,
+    // Keep the original directory objects alive until confirmation is consumed.
+    #[cfg(unix)]
+    _root_pin: fs::File,
     target_base: PathBuf,
     report_revision: u64,
     entries: Vec<ConfirmedEntry>,
@@ -139,11 +142,13 @@ impl ConfirmedCleanup {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct ConfirmedEntry {
     source_index: usize,
     source: PathBuf,
     identity: EntryIdentity,
+    #[cfg(unix)]
+    _pin: fs::File,
 }
 
 /// 单次执行的结果。
@@ -208,6 +213,9 @@ impl CleanupExecutor {
         if !target_matches_plan(&target, plan.destination()) {
             return Err(CleanupError::TargetMismatch);
         }
+        #[cfg(unix)]
+        let (root_identity, root_pin) = pin_directory(plan.root())?;
+        #[cfg(not(unix))]
         let root_identity = snapshot_directory(plan.root())?;
         let operation_id = Uuid::new_v4();
         let target_base = resolve_target_base(plan.root(), &target)?;
@@ -217,9 +225,15 @@ impl CleanupExecutor {
         for entry in plan.entries() {
             let source = entry.finding().path.clone();
             validate_source_path(plan.root(), &source)?;
+            #[cfg(unix)]
+            let (identity, pin) = pin_directory(&source)?;
+            #[cfg(not(unix))]
+            let identity = snapshot_directory(&source)?;
             entries.push(ConfirmedEntry {
                 source_index: entry.source_index(),
-                identity: snapshot_directory(&source)?,
+                identity,
+                #[cfg(unix)]
+                _pin: pin,
                 source,
             });
         }
@@ -227,6 +241,8 @@ impl CleanupExecutor {
             operation_id,
             root: plan.root().to_path_buf(),
             root_identity,
+            #[cfg(unix)]
+            _root_pin: root_pin,
             target_base,
             report_revision: plan.report_revision(),
             entries,
@@ -547,6 +563,29 @@ fn restore_one(
     fs::rename(destination, source).map_err(|error| CleanupError::RestoreIo(error.to_string()))
 }
 
+// Retaining a no-follow read-only directory handle prevents reuse of the
+// confirmed inode while this in-memory confirmation is alive. This does not
+// solve ancestor substitution or the remaining check/rename race, nor does it
+// change the persisted receipt identity or the planned P4-B authorization.
+#[cfg(unix)]
+fn pin_directory(path: &Path) -> Result<(EntryIdentity, fs::File), CleanupError> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let expected = snapshot_directory(path)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(map_source_error)?;
+    let metadata = file.metadata().map_err(map_source_error)?;
+    if !metadata.is_dir()
+        || identity_from_metadata(&metadata) != expected
+        || snapshot_directory(path)? != expected
+    {
+        return Err(CleanupError::SourceChanged);
+    }
+    Ok((expected, file))
+}
+
 fn snapshot_directory(path: &Path) -> Result<EntryIdentity, CleanupError> {
     let metadata = fs::symlink_metadata(path).map_err(map_source_error)?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
@@ -618,7 +657,7 @@ fn system_trash_directory(_root: &Path) -> Result<PathBuf, CleanupError> {
             .map(PathBuf::from)
             .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
             .ok_or(CleanupError::UnsupportedTarget)?;
-        return Ok(data.join("Trash/files"));
+        Ok(data.join("Trash/files"))
     }
     #[cfg(target_os = "macos")]
     {

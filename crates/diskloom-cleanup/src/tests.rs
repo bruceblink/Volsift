@@ -143,6 +143,37 @@ fn changed_source_identity_is_rejected_before_move() {
     assert!(source.is_dir());
 }
 
+#[cfg(unix)]
+#[test]
+fn confirmed_directory_pin_prevents_recycled_inode_from_matching() {
+    use std::os::unix::fs::MetadataExt;
+    let (_directory, root, quarantine) = fixture();
+    let source = root.join("target");
+    fs::create_dir(&source).unwrap();
+    let original = fs::metadata(&source).unwrap();
+    let confirmed = CleanupExecutor::confirm(
+        &plan(&root, source.clone(), 15),
+        WriteGrant::confirm(&root).unwrap(),
+        CleanupTarget::Quarantine(quarantine),
+    )
+    .unwrap();
+    fs::remove_dir(&source).unwrap();
+    fs::create_dir(&source).unwrap();
+    let replacement = fs::metadata(&source).unwrap();
+    assert_ne!(
+        (original.dev(), original.ino()),
+        (replacement.dev(), replacement.ino())
+    );
+    let report = CleanupExecutor::execute(
+        confirmed,
+        &MemoryReceiptStore::default(),
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    assert_eq!((report.moved, report.failed), (0, 1));
+    assert!(source.is_dir());
+}
+
 #[test]
 fn cancellation_marks_unprocessed_entries_without_moving_them() {
     let (_directory, root, quarantine) = fixture();
