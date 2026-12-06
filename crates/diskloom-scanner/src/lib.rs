@@ -21,6 +21,8 @@ use diskloom_core::{
 use diskloom_rules::classify_directory;
 use thiserror::Error;
 
+#[cfg(target_os = "linux")]
+mod mount_boundaries;
 mod usage_capture;
 use usage_capture::Capture;
 

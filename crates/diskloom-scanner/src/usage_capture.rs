@@ -9,6 +9,8 @@ use diskloom_core::{
 pub(super) struct Capture {
     builder: UsageBuilder,
     device: u64,
+    #[cfg(target_os = "linux")]
+    mounts: std::collections::HashSet<std::path::PathBuf>,
 }
 
 // On non-Unix targets we deliberately return no tree until a reliable
@@ -32,6 +34,10 @@ impl Capture {
         }
         Some(Self {
             device: device(&metadata)?,
+            // Without the kernel topology snapshot, do not claim that the
+            // tree respects same-device mount boundaries. Legacy scan remains.
+            #[cfg(target_os = "linux")]
+            mounts: super::mount_boundaries::read(root).ok()?,
             builder: UsageBuilder::new(root, max_entries, limits)?,
         })
     }
@@ -62,10 +68,12 @@ impl Capture {
         } else {
             return None;
         };
-        let same_device = device(metadata) == Some(self.device);
-        let bytes = (same_device && kind == UsageKind::File).then_some(metadata.len());
+        let in_scope = device(metadata) == Some(self.device);
+        #[cfg(target_os = "linux")]
+        let in_scope = in_scope && (self.mounts.is_empty() || !self.mounts.contains(path));
+        let bytes = (in_scope && kind == UsageKind::File).then_some(metadata.len());
         let id = self.builder.push(parent, name, kind, bytes)?;
-        if !same_device {
+        if !in_scope {
             self.builder.mark(id, TreeReason::MountBoundary);
             // The existing scanner can continue its legacy traversal; tree
             // capture cannot inherit the parent ID across this boundary.
@@ -113,6 +121,49 @@ impl Capture {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn injected_same_device_mountpoint_excludes_subtree_and_file_weight() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let dir = root.join("bind space");
+        let file = root.join("bind file");
+        let normal = root.join("normal");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("outside"), [1; 13]).unwrap();
+        fs::write(&file, [2; 19]).unwrap();
+        fs::write(&normal, [3; 7]).unwrap();
+        let mut capture = Capture::new(&root, 16, TreeLimits::default()).unwrap();
+        let rid = capture.root();
+        capture.enumerated(Some(rid));
+        capture.mounts.extend([dir.clone(), file.clone()]);
+        for path in [&dir, &file] {
+            let md = fs::symlink_metadata(path).unwrap();
+            assert_eq!(device(&md), Some(capture.device));
+            assert!(capture.observe(Some(rid), path, Some(&md)).is_none());
+        }
+        assert!(
+            capture
+                .observe(
+                    Some(rid),
+                    &normal,
+                    Some(&fs::symlink_metadata(&normal).unwrap())
+                )
+                .is_some()
+        );
+        let tree = capture.finish(&ScanCompleteness::Complete);
+        assert_eq!(tree.node(rid).unwrap().measured_bytes(), 7);
+        assert_eq!(tree.node(rid).unwrap().total_bytes(), None);
+        for id in tree.children(rid) {
+            let node = tree.node(id).unwrap();
+            if node.name() != "normal" {
+                assert_eq!(node.measured_bytes(), 0);
+                assert!(node.completeness().contains(TreeReason::MountBoundary));
+                assert_eq!(tree.children(id).count(), 0);
+            }
+        }
+    }
 
     #[test]
     fn device_mismatch_retains_unknown_boundary_without_descending() {

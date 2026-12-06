@@ -1,0 +1,408 @@
+{
+  "entries": 200000,
+  "fixture_logical_bytes": 2458730439,
+  "profile": "debug ui-acceptance native GPUI process; no synthetic report",
+  "binary_sha256": "7b2116000ec98f141c4418e1ef574ee0b2f62dff28545a81771d5b531a3fbac0",
+  "method": "monotonic time immediately before XTEST motion to first XGetImage match with prevalidated distinct stable chart pixel signatures; 1ms polling sleep, includes X server round trips, not physical display scanout",
+  "points": [
+    [
+      478,
+      383
+    ],
+    [
+      354,
+      383
+    ],
+    [
+      443,
+      328
+    ],
+    [
+      384,
+      438
+    ]
+  ],
+  "anchors": [
+    [
+      478,
+      383
+    ],
+    [
+      354,
+      383
+    ]
+  ],
+  "signatures": [
+    [
+      4289574596,
+      4283332725,
+      4289574596,
+      4289574596
+    ],
+    [
+      4287206824,
+      4286356892,
+      4287206824,
+      4287206824
+    ]
+  ],
+  "rss_kib": {
+    "before_scan": {
+      "VmRSS": 254604,
+      "VmHWM": 254604
+    },
+    "after_scan": {
+      "VmRSS": 315836,
+      "VmHWM": 315836
+    },
+    "after_hover": {
+      "VmRSS": 316532,
+      "VmHWM": 316532
+    }
+  },
+  "hover": {
+    "n": 60,
+    "median_ms": 45.968427,
+    "p95_ms": 54.694556,
+    "max_ms": 63.79769
+  },
+  "samples": [
+    {
+      "index": 0,
+      "target": 1,
+      "elapsed_ns": 43752721
+    },
+    {
+      "index": 1,
+      "target": 0,
+      "elapsed_ns": 47525413
+    },
+    {
+      "index": 2,
+      "target": 1,
+      "elapsed_ns": 50125454
+    },
+    {
+      "index": 3,
+      "target": 0,
+      "elapsed_ns": 43272670
+    },
+    {
+      "index": 4,
+      "target": 1,
+      "elapsed_ns": 47261333
+    },
+    {
+      "index": 5,
+      "target": 0,
+      "elapsed_ns": 42705041
+    },
+    {
+      "index": 6,
+      "target": 1,
+      "elapsed_ns": 45963952
+    },
+    {
+      "index": 7,
+      "target": 0,
+      "elapsed_ns": 50062883
+    },
+    {
+      "index": 8,
+      "target": 1,
+      "elapsed_ns": 37799818
+    },
+    {
+      "index": 9,
+      "target": 0,
+      "elapsed_ns": 48849224
+    },
+    {
+      "index": 10,
+      "target": 1,
+      "elapsed_ns": 44879951
+    },
+    {
+      "index": 11,
+      "target": 0,
+      "elapsed_ns": 47286493
+    },
+    {
+      "index": 12,
+      "target": 1,
+      "elapsed_ns": 42433980
+    },
+    {
+      "index": 13,
+      "target": 0,
+      "elapsed_ns": 46127012
+    },
+    {
+      "index": 14,
+      "target": 1,
+      "elapsed_ns": 44292302
+    },
+    {
+      "index": 15,
+      "target": 0,
+      "elapsed_ns": 63797690
+    },
+    {
+      "index": 16,
+      "target": 1,
+      "elapsed_ns": 51071384
+    },
+    {
+      "index": 17,
+      "target": 0,
+      "elapsed_ns": 41659470
+    },
+    {
+      "index": 18,
+      "target": 1,
+      "elapsed_ns": 42700101
+    },
+    {
+      "index": 19,
+      "target": 0,
+      "elapsed_ns": 48595493
+    },
+    {
+      "index": 20,
+      "target": 1,
+      "elapsed_ns": 40310769
+    },
+    {
+      "index": 21,
+      "target": 0,
+      "elapsed_ns": 47133233
+    },
+    {
+      "index": 22,
+      "target": 1,
+      "elapsed_ns": 44222001
+    },
+    {
+      "index": 23,
+      "target": 0,
+      "elapsed_ns": 48164263
+    },
+    {
+      "index": 24,
+      "target": 1,
+      "elapsed_ns": 44203121
+    },
+    {
+      "index": 25,
+      "target": 0,
+      "elapsed_ns": 47273863
+    },
+    {
+      "index": 26,
+      "target": 1,
+      "elapsed_ns": 48462823
+    },
+    {
+      "index": 27,
+      "target": 0,
+      "elapsed_ns": 44004011
+    },
+    {
+      "index": 28,
+      "target": 1,
+      "elapsed_ns": 44527511
+    },
+    {
+      "index": 29,
+      "target": 0,
+      "elapsed_ns": 44879952
+    },
+    {
+      "index": 30,
+      "target": 1,
+      "elapsed_ns": 44851101
+    },
+    {
+      "index": 31,
+      "target": 0,
+      "elapsed_ns": 45972902
+    },
+    {
+      "index": 32,
+      "target": 1,
+      "elapsed_ns": 51905855
+    },
+    {
+      "index": 33,
+      "target": 0,
+      "elapsed_ns": 37836828
+    },
+    {
+      "index": 34,
+      "target": 1,
+      "elapsed_ns": 47716993
+    },
+    {
+      "index": 35,
+      "target": 0,
+      "elapsed_ns": 46200492
+    },
+    {
+      "index": 36,
+      "target": 1,
+      "elapsed_ns": 47391043
+    },
+    {
+      "index": 37,
+      "target": 0,
+      "elapsed_ns": 59181389
+    },
+    {
+      "index": 38,
+      "target": 1,
+      "elapsed_ns": 44946701
+    },
+    {
+      "index": 39,
+      "target": 0,
+      "elapsed_ns": 44520341
+    },
+    {
+      "index": 40,
+      "target": 1,
+      "elapsed_ns": 44922332
+    },
+    {
+      "index": 41,
+      "target": 0,
+      "elapsed_ns": 50087914
+    },
+    {
+      "index": 42,
+      "target": 1,
+      "elapsed_ns": 43825301
+    },
+    {
+      "index": 43,
+      "target": 0,
+      "elapsed_ns": 43875111
+    },
+    {
+      "index": 44,
+      "target": 1,
+      "elapsed_ns": 48167453
+    },
+    {
+      "index": 45,
+      "target": 0,
+      "elapsed_ns": 44803191
+    },
+    {
+      "index": 46,
+      "target": 1,
+      "elapsed_ns": 45120702
+    },
+    {
+      "index": 47,
+      "target": 0,
+      "elapsed_ns": 46480512
+    },
+    {
+      "index": 48,
+      "target": 1,
+      "elapsed_ns": 47556983
+    },
+    {
+      "index": 49,
+      "target": 0,
+      "elapsed_ns": 46628882
+    },
+    {
+      "index": 50,
+      "target": 1,
+      "elapsed_ns": 41820910
+    },
+    {
+      "index": 51,
+      "target": 0,
+      "elapsed_ns": 46115752
+    },
+    {
+      "index": 52,
+      "target": 1,
+      "elapsed_ns": 47225403
+    },
+    {
+      "index": 53,
+      "target": 0,
+      "elapsed_ns": 48497963
+    },
+    {
+      "index": 54,
+      "target": 1,
+      "elapsed_ns": 40204169
+    },
+    {
+      "index": 55,
+      "target": 0,
+      "elapsed_ns": 44902972
+    },
+    {
+      "index": 56,
+      "target": 1,
+      "elapsed_ns": 54694556
+    },
+    {
+      "index": 57,
+      "target": 0,
+      "elapsed_ns": 39076898
+    },
+    {
+      "index": 58,
+      "target": 1,
+      "elapsed_ns": 44189041
+    },
+    {
+      "index": 59,
+      "target": 0,
+      "elapsed_ns": 62706400
+    }
+  ],
+  "captures": [
+    {
+      "file": "01-before.jpg",
+      "action": "explicit fixture selected, no scan",
+      "size": "1320x850",
+      "sha256": "7cdd8f7a7d68609b8ff499e4ef155972a3bf294d2d051afdd7d4438285e60cbe",
+      "archived_as": "200000-01-before.jpg"
+    },
+    {
+      "file": "02-report.jpg",
+      "action": "normal scan action completed on generated real files",
+      "size": "1320x850",
+      "sha256": "db63b8c7235e4a813e0558eb23abcefb455b4e2f915ae0376046f1bb8d1c19e2",
+      "archived_as": "200000-02-report.jpg"
+    },
+    {
+      "file": "03-hover-0.jpg",
+      "action": "hover chart anchor",
+      "size": "1320x850",
+      "sha256": "665adb9a9ff3426158e947f9733df035c0d45a43763455a1fb31cb73b4963f3e",
+      "archived_as": "200000-03-hover-0.jpg"
+    },
+    {
+      "file": "03-hover-1.jpg",
+      "action": "hover chart anchor",
+      "size": "1320x850",
+      "sha256": "54fe795724f7b3d1529712e52ccf277ef804122c596dc5609056156c1739a9bc",
+      "archived_as": "200000-03-hover-1.jpg"
+    },
+    {
+      "file": "04-after.jpg",
+      "action": "completed alternating hover measurements",
+      "size": "1320x850",
+      "sha256": "665adb9a9ff3426158e947f9733df035c0d45a43763455a1fb31cb73b4963f3e",
+      "archived_as": "200000-03-hover-0.jpg"
+    }
+  ]
+}

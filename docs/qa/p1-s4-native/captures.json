@@ -1,0 +1,164 @@
+{
+  "observations": [
+    {
+      "file": "01-before.jpg",
+      "action": "explicit fixture selected, no scan",
+      "size": "1320x850",
+      "sha256": "76ad4dfa6d7a64bfc1421aa3c533289a484274b3f25dd4bb7d061c57018c74d3",
+      "archived_as": "10000-01-before.jpg",
+      "suite": "10000"
+    },
+    {
+      "file": "02-report.jpg",
+      "action": "normal scan action completed on generated real files",
+      "size": "1320x850",
+      "sha256": "7cfb55fb48c3ef4a85594139e92747105e5a70981c58e1b030ffd3ba5dcd0e69",
+      "archived_as": "10000-02-report.jpg",
+      "suite": "10000"
+    },
+    {
+      "file": "03-hover-0.jpg",
+      "action": "hover chart anchor",
+      "size": "1320x850",
+      "sha256": "65e1acbc8a1baadf894a958e6528aa0f69777127ed6024582dfcb29b7c66d777",
+      "archived_as": "10000-03-hover-0.jpg",
+      "suite": "10000"
+    },
+    {
+      "file": "03-hover-1.jpg",
+      "action": "hover chart anchor",
+      "size": "1320x850",
+      "sha256": "4713234cd443dfcf502cbd7f30daff0681fe19c5b34ad98ddc646cfc0b958900",
+      "archived_as": "10000-03-hover-1.jpg",
+      "suite": "10000"
+    },
+    {
+      "file": "04-after.jpg",
+      "action": "completed alternating hover measurements",
+      "size": "1320x850",
+      "sha256": "65e1acbc8a1baadf894a958e6528aa0f69777127ed6024582dfcb29b7c66d777",
+      "archived_as": "10000-03-hover-0.jpg",
+      "suite": "10000"
+    },
+    {
+      "file": "01-before.jpg",
+      "action": "explicit fixture selected, no scan",
+      "size": "1320x850",
+      "sha256": "b826a90eae59bf3f8060b1f646cc3e3088ca463d41405c8e2de075164ff35472",
+      "archived_as": "100000-01-before.jpg",
+      "suite": "100000"
+    },
+    {
+      "file": "02-report.jpg",
+      "action": "normal scan action completed on generated real files",
+      "size": "1320x850",
+      "sha256": "45987ecbd880b3d4154b232019ed73969146e6fc5c78d0e80e70abb858f3105a",
+      "archived_as": "100000-02-report.jpg",
+      "suite": "100000"
+    },
+    {
+      "file": "03-hover-0.jpg",
+      "action": "hover chart anchor",
+      "size": "1320x850",
+      "sha256": "d9fda719be9a873a9efc87a32d0efbdd48622ece25874758fd7872e34dbebdf9",
+      "archived_as": "100000-03-hover-0.jpg",
+      "suite": "100000"
+    },
+    {
+      "file": "03-hover-1.jpg",
+      "action": "hover chart anchor",
+      "size": "1320x850",
+      "sha256": "0a806369b132f8dc48ce0b102b1fce7ab82724b0da9a536b448e2f5ddc90f37b",
+      "archived_as": "100000-03-hover-1.jpg",
+      "suite": "100000"
+    },
+    {
+      "file": "04-after.jpg",
+      "action": "completed alternating hover measurements",
+      "size": "1320x850",
+      "sha256": "d9fda719be9a873a9efc87a32d0efbdd48622ece25874758fd7872e34dbebdf9",
+      "archived_as": "100000-03-hover-0.jpg",
+      "suite": "100000"
+    },
+    {
+      "file": "01-before.jpg",
+      "action": "explicit fixture selected, no scan",
+      "size": "1320x850",
+      "sha256": "7cdd8f7a7d68609b8ff499e4ef155972a3bf294d2d051afdd7d4438285e60cbe",
+      "archived_as": "200000-01-before.jpg",
+      "suite": "200000"
+    },
+    {
+      "file": "02-report.jpg",
+      "action": "normal scan action completed on generated real files",
+      "size": "1320x850",
+      "sha256": "db63b8c7235e4a813e0558eb23abcefb455b4e2f915ae0376046f1bb8d1c19e2",
+      "archived_as": "200000-02-report.jpg",
+      "suite": "200000"
+    },
+    {
+      "file": "03-hover-0.jpg",
+      "action": "hover chart anchor",
+      "size": "1320x850",
+      "sha256": "665adb9a9ff3426158e947f9733df035c0d45a43763455a1fb31cb73b4963f3e",
+      "archived_as": "200000-03-hover-0.jpg",
+      "suite": "200000"
+    },
+    {
+      "file": "03-hover-1.jpg",
+      "action": "hover chart anchor",
+      "size": "1320x850",
+      "sha256": "54fe795724f7b3d1529712e52ccf277ef804122c596dc5609056156c1739a9bc",
+      "archived_as": "200000-03-hover-1.jpg",
+      "suite": "200000"
+    },
+    {
+      "file": "04-after.jpg",
+      "action": "completed alternating hover measurements",
+      "size": "1320x850",
+      "sha256": "665adb9a9ff3426158e947f9733df035c0d45a43763455a1fb31cb73b4963f3e",
+      "archived_as": "200000-03-hover-0.jpg",
+      "suite": "200000"
+    },
+    {
+      "file": "01-before.jpg",
+      "action": "explicit real fixture selected, no scan yet",
+      "size": "1320x850",
+      "sha256": "da17be62896cce515dfb019f4e16d6cb253775b51b2b8f9e261b7f58ce853800",
+      "suite": "extreme-paths",
+      "archived_as": "paths-01-before.jpg"
+    },
+    {
+      "file": "02-real-scan.jpg",
+      "action": "normal scan action completed; actual filesystem report",
+      "size": "1320x850",
+      "sha256": "a3abe9b75d073a391d917771ae19f1f1392086ef70378ad279ab67e8ea874b51",
+      "suite": "extreme-paths",
+      "archived_as": "paths-02-real-scan.jpg"
+    },
+    {
+      "file": "03-real-drill.jpg",
+      "action": "drill first measured directory",
+      "size": "1320x850",
+      "sha256": "f7670aabaf702e9d3ea629cfeaa79ef8b1275ca93ebc661d9e9289ff19ff1d24",
+      "suite": "extreme-paths",
+      "archived_as": "paths-03-real-drill.jpg"
+    },
+    {
+      "file": "04-long-path.jpg",
+      "action": "select real long file",
+      "size": "1320x850",
+      "sha256": "a6dbbd5780ca133c0eec4923f2904d706d540b7a1fb77d9614cc536080ef3ffb",
+      "suite": "extreme-paths",
+      "archived_as": "paths-04-long-path.jpg"
+    },
+    {
+      "file": "05-native-path.jpg",
+      "action": "select non-Unicode file",
+      "size": "1320x850",
+      "sha256": "0a3330496d4cdb57d58c87e56636cce50c1e0d895d2e4d2aab3b71f0b65ad976",
+      "suite": "extreme-paths",
+      "archived_as": "paths-05-native-path.jpg"
+    }
+  ]
+}

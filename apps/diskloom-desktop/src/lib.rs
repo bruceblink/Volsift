@@ -119,6 +119,7 @@ fn confidence_label(confidence: Confidence) -> &'static str {
 /// Diskloom 的桌面状态和界面。
 pub struct DiskloomApp {
     acceptance_fixture: bool,
+    acceptance_real_scan: bool,
     active_page: String,
     root_path: Option<PathBuf>,
     choosing_directory: bool,
@@ -166,6 +167,7 @@ impl DiskloomApp {
     pub fn new() -> Self {
         let app = Self {
             acceptance_fixture: false,
+            acceptance_real_scan: false,
             active_page: "overview".to_owned(),
             root_path: None,
             choosing_directory: false,
@@ -418,6 +420,9 @@ impl DiskloomApp {
     }
 
     fn volume_snapshot_label(&self) -> String {
+        if self.acceptance_real_scan {
+            return "验收未读取卷容量".to_owned();
+        }
         if self.acceptance_fixture {
             return "合成容量快照 · 不读取实际卷".to_owned();
         }

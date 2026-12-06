@@ -1,0 +1,95 @@
+{
+  "baseline_commit": "6be85e96913f87401b0da0ed0e21752c471a1a28",
+  "host": "Linux x86_64 AMD EPYC, 8 visible logical CPUs, cgroup quota 1 CPU, Rust 1.99.1, GPUI Kit debug ui-acceptance, Xvfb/Openbox software Vulkan",
+  "scales": [
+    {
+      "entries": 10000,
+      "binary_sha256": "7b2116000ec98f141c4418e1ef574ee0b2f62dff28545a81771d5b531a3fbac0",
+      "metrics_file": "10000-metrics.json",
+      "metrics_sha256": "15eadf9c3c5b3bd694819849505df584d3d550b567348e80c3faf17d96d138da",
+      "hover": {
+        "n": 60,
+        "median_ms": 46.091582,
+        "p95_ms": 56.508147,
+        "max_ms": 59.618659
+      },
+      "rss_kib": {
+        "before_scan": {
+          "VmRSS": 246892,
+          "VmHWM": 246892
+        },
+        "after_scan": {
+          "VmRSS": 266692,
+          "VmHWM": 266692
+        },
+        "after_hover": {
+          "VmRSS": 267120,
+          "VmHWM": 267120
+        }
+      }
+    },
+    {
+      "entries": 100000,
+      "binary_sha256": "7b2116000ec98f141c4418e1ef574ee0b2f62dff28545a81771d5b531a3fbac0",
+      "metrics_file": "100000-metrics.json",
+      "metrics_sha256": "a6d084e7d03cee647cfe2cf9ab843697f48187e4d146ec37038d971a520dc1cf",
+      "hover": {
+        "n": 60,
+        "median_ms": 46.435987,
+        "p95_ms": 54.786086,
+        "max_ms": 64.019871
+      },
+      "rss_kib": {
+        "before_scan": {
+          "VmRSS": 254352,
+          "VmHWM": 254352
+        },
+        "after_scan": {
+          "VmRSS": 289692,
+          "VmHWM": 289692
+        },
+        "after_hover": {
+          "VmRSS": 290056,
+          "VmHWM": 290056
+        }
+      }
+    },
+    {
+      "entries": 200000,
+      "binary_sha256": "7b2116000ec98f141c4418e1ef574ee0b2f62dff28545a81771d5b531a3fbac0",
+      "metrics_file": "200000-metrics.json",
+      "metrics_sha256": "ab2c05032885a7939b55991419c489067e1cef7bd6f05b889c412a2077a38e2a",
+      "hover": {
+        "n": 60,
+        "median_ms": 45.968427,
+        "p95_ms": 54.694556,
+        "max_ms": 63.79769
+      },
+      "rss_kib": {
+        "before_scan": {
+          "VmRSS": 254604,
+          "VmHWM": 254604
+        },
+        "after_scan": {
+          "VmRSS": 315836,
+          "VmHWM": 315836
+        },
+        "after_hover": {
+          "VmRSS": 316532,
+          "VmHWM": 316532
+        }
+      }
+    }
+  ],
+  "clipboard": {
+    "long_utf8_bytes": 300,
+    "native_encoded_characters": 161,
+    "match": true
+  },
+  "mount_test": {
+    "namespace_created": true,
+    "bind_mount_succeeded": false,
+    "reason": "mount: must be superuser to use mount",
+    "elevation_attempted": false
+  }
+}

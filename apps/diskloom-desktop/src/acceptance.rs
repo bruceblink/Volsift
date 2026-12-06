@@ -20,6 +20,7 @@ pub(super) fn configure(mut app: DiskloomApp) -> DiskloomApp {
             .filter(|path| path.is_absolute())
         {
             app.acceptance_fixture = true;
+            app.acceptance_real_scan = true;
             app.volumes_loaded = true;
             app.select_root(path);
         }
