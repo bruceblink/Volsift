@@ -7,8 +7,11 @@ use std::{
     },
 };
 
-use diskloom_core::{ScanEvent, ScanRequest};
-use diskloom_scanner::{ScanControl, scan};
+use diskloom_core::{
+    ScanEvent, ScanRequest,
+    usage::{DiskUsageTree, TreeLimits},
+};
+use diskloom_scanner::{ScanControl, scan, scan_with_tree};
 
 use crate::{
     AccessError,
@@ -164,6 +167,24 @@ pub struct JobFinished {
     pub job: JobId,
     /// Scanner terminal outcome or acquisition/worker failure.
     pub result: Result<ScanTermination, AccessError>,
+}
+
+/// Read-only snapshot associated with the effective grant generation.
+#[derive(Debug)]
+pub struct AuthorizedUsageTree {
+    /// Effective grant used by the worker, including stale refresh.
+    pub grant: GrantRef,
+    /// Immutable tree; this is not permission to reopen any path.
+    pub tree: DiskUsageTree,
+}
+
+/// Opt-in worker completion. No tree leaves the worker before lease release.
+#[derive(Debug)]
+pub struct JobTreeFinished {
+    /// Original job outcome, unchanged.
+    pub finished: JobFinished,
+    /// Absent on failure, revoked grant or unavailable capture.
+    pub snapshot: Option<AuthorizedUsageTree>,
 }
 
 #[derive(Clone)]
@@ -599,7 +620,7 @@ impl<S: CatalogStore> Job<S> {
     ) -> JobFinished {
         let id = self.id;
         let result = catch_unwind(AssertUnwindSafe(|| {
-            self.run_inner(backend, limits, &mut emit)
+            self.run_inner(backend, limits, &mut emit, false, &mut None)
         }))
         .unwrap_or(Err(AccessError::WorkerPanicked));
         // run_inner's lease was destroyed before this point, including on
@@ -608,11 +629,47 @@ impl<S: CatalogStore> Job<S> {
         JobFinished { job: id, result }
     }
 
+    /// Run the same authorized worker with default bounded tree capture.
+    /// No bookmark or native scope is exposed. Consumers must still reject
+    /// obsolete job IDs and grant generations (including later revocations).
+    pub fn run_with_tree<B: AccessBackend>(
+        self,
+        backend: &mut B,
+        limits: ScanLimits,
+        mut emit: impl FnMut(JobEvent),
+    ) -> JobTreeFinished {
+        let id = self.id;
+        let mut snapshot = None;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            self.run_inner(backend, limits, &mut emit, true, &mut snapshot)
+        }))
+        .unwrap_or(Err(AccessError::WorkerPanicked));
+        // The native lease is gone. A grant removed while draining must not
+        // publish a tree. A later revocation is also checked by the consumer.
+        if result.is_err()
+            || snapshot.as_ref().is_some_and(|snapshot| {
+                !self
+                    .broker
+                    .lock()
+                    .is_ok_and(|inner| !inner.dirty && inner.record(snapshot.grant).is_ok())
+            })
+        {
+            snapshot = None;
+        }
+        drop(self);
+        JobTreeFinished {
+            finished: JobFinished { job: id, result },
+            snapshot,
+        }
+    }
+
     fn run_inner<B: AccessBackend>(
         &self,
         backend: &mut B,
         limits: ScanLimits,
         emit: &mut impl FnMut(JobEvent),
+        capture_tree: bool,
+        snapshot: &mut Option<AuthorizedUsageTree>,
     ) -> Result<ScanTermination, AccessError> {
         limits.validate()?;
         self.broker.begin_acquire(self.id)?;
@@ -645,7 +702,7 @@ impl<S: CatalogStore> Job<S> {
             request.max_depth = limits.max_depth;
             request.max_entries = limits.max_entries;
             let mut terminal = None;
-            scan(&request, &self.cancel.scanner, |event| {
+            let event_handler = |event| {
                 match &event {
                     ScanEvent::Completed { .. } => {
                         terminal = Some(ScanTermination::Completed);
@@ -661,8 +718,21 @@ impl<S: CatalogStore> Job<S> {
                     job: self.id,
                     event,
                 });
-            })
-            .map_err(|_| AccessError::ScanFailed)?;
+            };
+            if capture_tree {
+                let grant = self.broker.lock()?.check_job(self.id)?;
+                let tree = scan_with_tree(
+                    &request,
+                    &self.cancel.scanner,
+                    TreeLimits::default(),
+                    event_handler,
+                )
+                .map_err(|_| AccessError::ScanFailed)?;
+                *snapshot = tree.map(|tree| AuthorizedUsageTree { grant, tree });
+            } else {
+                scan(&request, &self.cancel.scanner, event_handler)
+                    .map_err(|_| AccessError::ScanFailed)?;
+            }
             terminal.ok_or(AccessError::ScanFailed)
         })();
         self.broker.mark_draining(self.id);

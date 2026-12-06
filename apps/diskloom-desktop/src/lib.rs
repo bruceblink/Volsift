@@ -22,6 +22,7 @@ mod path_text;
 mod render;
 mod scan_state;
 mod timing;
+mod usage_snapshot;
 mod visual;
 mod volume;
 
@@ -42,6 +43,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
 use scan_state::{FrozenLimits, ScanPhase, ScanTerminal};
 use timing::{ScanTiming, wall_label};
+use usage_snapshot::SnapshotSlot;
+pub use usage_snapshot::UsageSnapshot;
 pub use visual::configure_theme;
 use visual::{border, brand_cyan, canvas, muted, success, surface, surface_raised, warning};
 use volume::{
@@ -123,6 +126,7 @@ pub struct DiskloomApp {
     scan_failed: bool,
     scan_completeness: Option<ScanCompleteness>,
     scan_timing: Option<ScanTiming>,
+    usage_snapshot: SnapshotSlot,
     scan_started: bool,
     scan_terminal: Option<ScanTerminal>,
     frozen_limits: Option<FrozenLimits>,
@@ -166,6 +170,7 @@ impl DiskloomApp {
             scan_failed: false,
             scan_completeness: None,
             scan_timing: None,
+            usage_snapshot: SnapshotSlot::default(),
             scan_started: false,
             scan_terminal: None,
             frozen_limits: None,
@@ -194,6 +199,26 @@ impl DiskloomApp {
         #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]
         let app = acceptance::configure(app);
         app
+    }
+
+    /// Current finalized usage snapshot. Does not perform filesystem I/O.
+    /// Cleanup operation state invalidates visibility without changing the
+    /// P4 executor or its authorization contracts.
+    pub fn usage_snapshot(&self) -> Option<&UsageSnapshot> {
+        if self.scanning
+            || self.scan_failed
+            || self.cleanup_execution.running
+            || self.cleanup_execution.operation_id.is_some()
+            || self.cleanup_execution.rescan_required
+        {
+            return None;
+        }
+        let report = self.usage_snapshot.current(self.root_path.as_deref())?;
+        #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
+        if self.mas.selected_grant() != Some(report.grant) {
+            return None;
+        }
+        Some(report)
     }
 
     fn root_label(&self) -> String {
@@ -241,6 +266,7 @@ impl DiskloomApp {
     }
 
     fn reset_report(&mut self) {
+        self.usage_snapshot.invalidate();
         self.invalidate_cleanup_review();
         self.cleanup_review.page = 0;
         self.entries = 0;

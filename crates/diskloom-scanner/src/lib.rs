@@ -16,9 +16,13 @@ use std::{
 use diskloom_core::{
     CleanupDisposition, Finding, IncompleteReason, SafetyClass, ScanCompleteness, ScanEvent,
     ScanRequest,
+    usage::{DiskUsageTree, TreeLimits, UsageNodeId},
 };
 use diskloom_rules::classify_directory;
 use thiserror::Error;
+
+mod usage_capture;
+use usage_capture::Capture;
 
 const PROGRESS_INTERVAL: u64 = 128;
 
@@ -56,7 +60,36 @@ impl ScanControl {
 }
 
 /// 执行一次同步、可取消的只读扫描。
-pub fn scan<F>(request: &ScanRequest, control: &ScanControl, mut emit: F) -> Result<(), ScanError>
+pub fn scan<F>(request: &ScanRequest, control: &ScanControl, emit: F) -> Result<(), ScanError>
+where
+    F: FnMut(ScanEvent),
+{
+    scan_impl(request, control, None, emit).map(|_| ())
+}
+
+/// Opt into a bounded single-root usage snapshot alongside the unchanged events.
+/// None means capture unavailable (including unsupported platform, no root
+/// observed, multiple roots, or insufficient index budget). A worker must not
+/// publish the snapshot until its authorization lease and task have finished.
+pub fn scan_with_tree<F>(
+    request: &ScanRequest,
+    control: &ScanControl,
+    limits: TreeLimits,
+    emit: F,
+) -> Result<Option<DiskUsageTree>, ScanError>
+where
+    F: FnMut(ScanEvent),
+{
+    let limits = (request.roots.len() == 1).then_some(limits);
+    scan_impl(request, control, limits, emit)
+}
+
+fn scan_impl<F>(
+    request: &ScanRequest,
+    control: &ScanControl,
+    tree_limits: Option<TreeLimits>,
+    mut emit: F,
+) -> Result<Option<DiskUsageTree>, ScanError>
 where
     F: FnMut(ScanEvent),
 {
@@ -71,6 +104,7 @@ where
         request,
         control,
         emit: &mut emit,
+        capture: None,
     };
     for root in &request.roots {
         if state.stop_reason().is_some() {
@@ -81,10 +115,23 @@ where
             return Err(ScanError::RootNotDirectory(root));
         }
         (state.emit)(ScanEvent::Started { root: root.clone() });
-        state.walk_dir(&root, 0);
+        if !control.is_cancelled()
+            && let Some(limits) = tree_limits
+        {
+            state.capture = Capture::new(&root, request.max_entries, limits);
+        }
+        let node = state.capture.as_ref().map(Capture::root);
+        state.walk_dir(&root, 0, node);
     }
-    if control.is_cancelled() {
+    let cancelled = control.is_cancelled();
+    if cancelled {
         state.completeness.mark(IncompleteReason::Cancelled);
+    }
+    // Keep terminal-event timing and cancellation semantics aligned with the
+    // legacy scanner; aggregation remains part of the draining worker.
+    let capture = state.capture.take();
+    let tree_completeness = capture.as_ref().map(|_| state.completeness.clone());
+    if cancelled {
         (state.emit)(ScanEvent::Cancelled {
             entries: state.entries,
             findings: state.findings,
@@ -97,7 +144,9 @@ where
             completeness: state.completeness,
         });
     }
-    Ok(())
+    Ok(capture
+        .zip(tree_completeness)
+        .map(|(capture, completeness)| capture.finish(&completeness)))
 }
 
 struct ScanState<'a, F> {
@@ -107,6 +156,7 @@ struct ScanState<'a, F> {
     request: &'a ScanRequest,
     control: &'a ScanControl,
     emit: &'a mut F,
+    capture: Option<Capture>,
 }
 
 #[derive(Default)]
@@ -173,26 +223,60 @@ where
         });
     }
 
-    fn walk_dir(&mut self, path: &Path, depth: usize) {
-        if self.directory_stop(depth).is_some() {
+    fn tree_mark(&mut self, node: Option<UsageNodeId>, reason: IncompleteReason) {
+        if let Some(capture) = &mut self.capture {
+            capture.mark(node, reason);
+        }
+    }
+
+    fn observe(
+        &mut self,
+        parent: Option<UsageNodeId>,
+        path: &Path,
+        metadata: Option<&fs::Metadata>,
+    ) -> Option<UsageNodeId> {
+        self.capture.as_mut()?.observe(parent, path, metadata)
+    }
+
+    fn tree_enumerated(&mut self, node: Option<UsageNodeId>) {
+        if let Some(capture) = &mut self.capture {
+            capture.enumerated(node);
+        }
+    }
+
+    fn walk_dir(&mut self, path: &Path, depth: usize, node: Option<UsageNodeId>) {
+        if let Some(reason) = self.directory_stop(depth) {
+            self.tree_mark(node, reason);
             return;
         }
         let mut entries = match fs::read_dir(path) {
             Ok(entries) => entries,
             Err(error) => {
+                self.tree_mark(node, IncompleteReason::IoError);
                 self.warning(path, error, IncompleteReason::IoError);
                 return;
             }
         };
         let mut names = Vec::new();
         let mut children = Vec::new();
-        while let Ok(Some(entry)) = self.next_entry(&mut entries) {
-            match entry {
-                Ok(entry) => {
+        loop {
+            match self.next_entry(&mut entries) {
+                Ok(Some(Ok(entry))) => {
                     names.push(entry.file_name().to_string_lossy().into_owned());
                     children.push(entry.path());
                 }
-                Err(error) => self.warning(path, error, IncompleteReason::IoError),
+                Ok(Some(Err(error))) => {
+                    self.tree_mark(node, IncompleteReason::IoError);
+                    self.warning(path, error, IncompleteReason::IoError);
+                }
+                Ok(None) => {
+                    self.tree_enumerated(node);
+                    break;
+                }
+                Err(reason) => {
+                    self.tree_mark(node, reason);
+                    break;
+                }
             }
         }
         drop(entries);
@@ -201,21 +285,28 @@ where
         // reported after budget exhaustion, with partial measurements.
         for child in children {
             if self.control.is_cancelled() {
+                self.tree_mark(node, IncompleteReason::Cancelled);
                 self.completeness.mark(IncompleteReason::Cancelled);
                 return;
             }
             let metadata = match fs::symlink_metadata(&child) {
                 Ok(metadata) => metadata,
                 Err(error) => {
+                    let _ = self.observe(node, &child, None);
+                    self.tree_mark(node, IncompleteReason::IoError);
                     self.warning(&child, error, IncompleteReason::IoError);
                     continue;
                 }
             };
+            let child_node = self.observe(node, &child, Some(&metadata));
             if is_link(&metadata) || !metadata.is_dir() {
                 continue;
             }
             if let Some(rule) = classify_directory(&child, &names) {
-                let measurement = self.measure_tree(&child, depth.saturating_add(1));
+                let measurement = self.measure_tree(&child, depth.saturating_add(1), child_node);
+                if let Some(capture) = &mut self.capture {
+                    capture.associate(child_node, self.findings);
+                }
                 let finding = Finding {
                     rule_id: rule.rule_id.to_owned(),
                     path: child,
@@ -231,18 +322,26 @@ where
                 self.findings += 1;
                 (self.emit)(ScanEvent::Finding(finding));
             } else {
-                self.walk_dir(&child, depth.saturating_add(1));
+                self.walk_dir(&child, depth.saturating_add(1), child_node);
             }
         }
     }
 
-    fn measure_tree(&mut self, path: &Path, depth: usize) -> Measurement {
-        let mut stack = vec![(path.to_owned(), depth)];
+    fn measure_tree(
+        &mut self,
+        path: &Path,
+        depth: usize,
+        node: Option<UsageNodeId>,
+    ) -> Measurement {
+        // The existing candidate stack carries an inline optional ID; tree
+        // capture has no second path queue or filesystem traversal.
+        let mut stack = vec![(path.to_owned(), depth, node)];
         let mut measurement = Measurement::default();
         let mut seen = HashSet::new();
 
-        'tree: while let Some((current, depth)) = stack.pop() {
+        'tree: while let Some((current, depth, node)) = stack.pop() {
             if let Some(reason) = self.directory_stop(depth) {
+                self.tree_mark(node, reason);
                 measurement.completeness.mark(reason);
                 if reason != IncompleteReason::DepthLimit {
                     break;
@@ -252,6 +351,7 @@ where
             let mut entries = match fs::read_dir(&current) {
                 Ok(entries) => entries,
                 Err(error) => {
+                    self.tree_mark(node, IncompleteReason::IoError);
                     measurement.completeness.mark(IncompleteReason::IoError);
                     self.warning(&current, error, IncompleteReason::IoError);
                     continue;
@@ -261,12 +361,17 @@ where
                 let entry = match self.next_entry(&mut entries) {
                     Ok(Some(Ok(entry))) => entry,
                     Ok(Some(Err(error))) => {
+                        self.tree_mark(node, IncompleteReason::IoError);
                         measurement.completeness.mark(IncompleteReason::IoError);
                         self.warning(&current, error, IncompleteReason::IoError);
                         continue;
                     }
-                    Ok(None) => break,
+                    Ok(None) => {
+                        self.tree_enumerated(node);
+                        break;
+                    }
                     Err(reason) => {
+                        self.tree_mark(node, reason);
                         measurement.completeness.mark(reason);
                         break 'tree;
                     }
@@ -275,17 +380,20 @@ where
                 let metadata = match fs::symlink_metadata(&child) {
                     Ok(metadata) => metadata,
                     Err(error) => {
+                        let _ = self.observe(node, &child, None);
+                        self.tree_mark(node, IncompleteReason::IoError);
                         measurement.completeness.mark(IncompleteReason::IoError);
                         self.warning(&child, error, IncompleteReason::IoError);
                         continue;
                     }
                 };
+                let child_node = self.observe(node, &child, Some(&metadata));
                 if is_link(&metadata) {
                     continue;
                 }
                 measurement.count += 1;
                 if metadata.is_dir() {
-                    stack.push((child, depth.saturating_add(1)));
+                    stack.push((child, depth.saturating_add(1), child_node));
                 } else if metadata.is_file() {
                     let unique = match file_identity(&child, &metadata) {
                         Ok(key) => seen.insert(key),
@@ -365,3 +473,5 @@ fn file_identity(_path: &Path, _metadata: &fs::Metadata) -> io::Result<FileIdent
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+mod usage_tests;

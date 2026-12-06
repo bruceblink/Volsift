@@ -1,0 +1,263 @@
+use super::*;
+use diskloom_core::usage::{DiskUsageTree, TreeLimits, TreeReason, UsageKind, UsageNodeId};
+use std::ffi::OsStr;
+
+fn capture(request: &ScanRequest, limits: TreeLimits) -> (DiskUsageTree, Vec<ScanEvent>) {
+    let mut events = Vec::new();
+    let tree = scan_with_tree(request, &ScanControl::new(), limits, |event| {
+        events.push(event);
+    })
+    .unwrap()
+    .unwrap();
+    (tree, events)
+}
+
+fn child(tree: &DiskUsageTree, parent: UsageNodeId, name: &OsStr) -> UsageNodeId {
+    tree.children(parent)
+        .find(|id| tree.node(*id).unwrap().name() == name)
+        .unwrap()
+}
+
+fn assert_conserved(tree: &DiskUsageTree, id: UsageNodeId) {
+    let node = tree.node(id).unwrap();
+    if node.kind() == UsageKind::Directory {
+        let mut total = 0_u128;
+        for child in tree.children(id) {
+            let item = tree.node(child).unwrap();
+            assert_eq!(item.parent(), Some(id));
+            total += item.measured_bytes();
+            assert_conserved(tree, child);
+        }
+        assert_eq!(node.measured_bytes(), total);
+    }
+}
+
+#[test]
+fn ordinary_candidate_zero_sparse_and_hardlink() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::create_dir_all(root.join("ordinary/empty")).unwrap();
+    fs::create_dir_all(root.join(".cache/nested")).unwrap();
+    fs::write(root.join("ordinary/a"), b"abc").unwrap();
+    fs::write(root.join(".cache/a"), b"1234").unwrap();
+    fs::hard_link(root.join(".cache/a"), root.join(".cache/nested/b")).unwrap();
+    fs::File::create(root.join("ordinary/sparse"))
+        .unwrap()
+        .set_len(1_000_000)
+        .unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("outside"), b"not included").unwrap();
+    symlink(outside.path(), root.join("link")).unwrap();
+    let request = ScanRequest::new(vec![root.clone()]);
+    let (tree, events) = capture(&request, TreeLimits::default());
+    let rid = tree.root_id();
+    assert_eq!(tree.root(), root.as_path());
+    assert_eq!(tree.node(rid).unwrap().total_bytes(), Some(1_000_011));
+    assert_conserved(&tree, rid);
+    let ordinary = child(&tree, rid, OsStr::new("ordinary"));
+    assert_eq!(
+        tree.node(child(&tree, ordinary, OsStr::new("empty")))
+            .unwrap()
+            .total_bytes(),
+        Some(0)
+    );
+    let cache = child(&tree, rid, OsStr::new(".cache"));
+    assert_eq!(tree.node(cache).unwrap().total_bytes(), Some(8));
+    assert_eq!(tree.node(cache).unwrap().finding_index(), Some(0));
+    let found = events
+        .iter()
+        .filter_map(|event| match event {
+            ScanEvent::Finding(finding) => Some(finding),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].bytes, 4);
+    assert_eq!(tree.path(cache).unwrap(), found[0].path);
+    assert!(
+        !tree
+            .children(rid)
+            .any(|id| tree.node(id).unwrap().name() == OsStr::new("link"))
+    );
+    // Exact existing event data, ordering and candidate identity semantics.
+    let mut legacy = Vec::new();
+    scan(&request, &ScanControl::new(), |event| legacy.push(event)).unwrap();
+    assert_eq!(format!("{events:?}"), format!("{legacy:?}"));
+}
+
+#[test]
+fn independent_tree_limits_preserve_candidate_events() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join(".cache")).unwrap();
+    fs::write(root.join(".cache/file"), b"abcdef").unwrap();
+    let request = ScanRequest::new(vec![root.to_owned()]);
+    let (tree, events) = capture(
+        &request,
+        TreeLimits {
+            max_nodes: 1,
+            max_index_bytes: 128 * 1024 * 1024,
+        },
+    );
+    assert_eq!(tree.node_count(), 1);
+    let node = tree.node(tree.root_id()).unwrap();
+    assert!(node.completeness().contains(TreeReason::NodeLimit));
+    assert_eq!(node.total_bytes(), None);
+    assert_eq!(node.measured_bytes(), 0);
+    assert!(events.iter().any(|event| matches!(event, ScanEvent::Finding(f) if f.bytes == 6 && f.completeness.is_complete())));
+    assert!(matches!(
+        events.last(),
+        Some(ScanEvent::Completed {
+            entries: 2,
+            completeness: ScanCompleteness::Complete,
+            ..
+        })
+    ));
+    let budget = tree.accounted_index_bytes();
+    let (limited, second) = capture(
+        &request,
+        TreeLimits {
+            max_nodes: usize::MAX,
+            max_index_bytes: budget,
+        },
+    );
+    assert!(limited.accounted_index_bytes() <= budget);
+    assert!(
+        limited
+            .node(limited.root_id())
+            .unwrap()
+            .completeness()
+            .contains(TreeReason::IndexLimit)
+    );
+    assert_eq!(format!("{events:?}"), format!("{second:?}"));
+    let mut third = Vec::new();
+    let unavailable = scan_with_tree(
+        &request,
+        &ScanControl::new(),
+        TreeLimits {
+            max_nodes: 0,
+            max_index_bytes: 0,
+        },
+        |event| third.push(event),
+    )
+    .unwrap();
+    assert!(unavailable.is_none());
+    assert_eq!(format!("{events:?}"), format!("{third:?}"));
+}
+
+#[test]
+fn entry_and_depth_limits_are_partial_not_zero() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join(".cache/nested")).unwrap();
+    fs::write(temp.path().join(".cache/nested/file"), b"abcdef").unwrap();
+    let mut request = ScanRequest::new(vec![temp.path().to_owned()]);
+    request.max_depth = 1;
+    let (tree, _) = capture(&request, TreeLimits::default());
+    let cache = child(&tree, tree.root_id(), OsStr::new(".cache"));
+    let nested = child(&tree, cache, OsStr::new("nested"));
+    assert_eq!(tree.node(nested).unwrap().total_bytes(), None);
+    assert!(
+        tree.node(nested)
+            .unwrap()
+            .completeness()
+            .contains(TreeReason::DepthLimit)
+    );
+    assert_conserved(&tree, tree.root_id());
+    request.max_entries = 1;
+    let (tree, events) = capture(&request, TreeLimits::default());
+    assert!(
+        tree.node(tree.root_id())
+            .unwrap()
+            .completeness()
+            .contains(TreeReason::EntryLimit)
+    );
+    assert!(matches!(
+        events.last(),
+        Some(ScanEvent::Completed { entries: 1, .. })
+    ));
+    assert!(tree.node_count() <= request.max_entries + 1);
+    assert_conserved(&tree, tree.root_id());
+}
+
+#[test]
+fn cancel_on_started_returns_unavailable_and_late_cancel_is_partial() {
+    let temp = tempfile::tempdir().unwrap();
+    for n in 0..256 {
+        fs::write(temp.path().join(format!("file-{n}")), b"x").unwrap();
+    }
+    let request = ScanRequest::new(vec![temp.path().to_owned()]);
+    let control = ScanControl::new();
+    let result = scan_with_tree(&request, &control, TreeLimits::default(), |event| {
+        if matches!(event, ScanEvent::Started { .. }) {
+            control.cancel();
+        }
+    })
+    .unwrap();
+    assert!(result.is_none());
+    let control = ScanControl::new();
+    let mut events = Vec::new();
+    let tree = scan_with_tree(&request, &control, TreeLimits::default(), |event| {
+        if matches!(event, ScanEvent::Progress { .. }) {
+            control.cancel();
+        }
+        events.push(event);
+    })
+    .unwrap()
+    .unwrap();
+    assert!(matches!(events.last(), Some(ScanEvent::Cancelled { .. })));
+    assert!(
+        tree.node(tree.root_id())
+            .unwrap()
+            .completeness()
+            .contains(TreeReason::Cancelled)
+    );
+    assert_conserved(&tree, tree.root_id());
+}
+
+#[test]
+#[ignore = "requires unprivileged filesystem access; run explicitly as non-root"]
+fn permission_failure_preserves_unknown_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let denied = temp.path().join("denied");
+    fs::create_dir(&denied).unwrap();
+    fs::write(denied.join("secret"), b"not counted").unwrap();
+    fs::set_permissions(&denied, fs::Permissions::from_mode(0o000)).unwrap();
+    let probe = fs::read_dir(&denied);
+    let result = scan_with_tree(
+        &ScanRequest::new(vec![temp.path().to_owned()]),
+        &ScanControl::new(),
+        TreeLimits::default(),
+        |_| {},
+    );
+    fs::set_permissions(&denied, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(probe.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    let tree = result.unwrap().unwrap();
+    let node = tree
+        .node(child(&tree, tree.root_id(), OsStr::new("denied")))
+        .unwrap();
+    assert_eq!(node.total_bytes(), None);
+    assert!(node.completeness().contains(TreeReason::IoError));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn non_unicode_paths_are_not_collapsed_to_lossy_display_names() {
+    use std::os::unix::ffi::OsStrExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let a = OsStr::from_bytes(b"invalid-\xff");
+    let b = OsStr::from_bytes(b"invalid-\xfe");
+    assert_eq!(a.to_string_lossy(), b.to_string_lossy());
+    fs::write(root.join(a), b"x").unwrap();
+    fs::write(root.join(b), b"yy").unwrap();
+    let (tree, _) = capture(&ScanRequest::new(vec![root.clone()]), TreeLimits::default());
+    let rid = tree.root_id();
+    assert_eq!(tree.node(rid).unwrap().total_bytes(), Some(3));
+    let aid = child(&tree, rid, a);
+    let bid = child(&tree, rid, b);
+    assert_ne!(aid, bid);
+    assert_eq!(tree.path(aid).unwrap(), root.join(a));
+    assert_eq!(tree.path(bid).unwrap(), root.join(b));
+}

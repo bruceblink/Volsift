@@ -4,6 +4,7 @@
 //! 供 CLI、扫描器和桌面界面共享。
 
 pub mod cleanup;
+pub mod usage;
 
 use std::path::PathBuf;
 

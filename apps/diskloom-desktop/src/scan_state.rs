@@ -2,11 +2,14 @@
 
 use std::time::Duration;
 
-#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use diskloom_core::ScanRequest;
 use diskloom_core::{IncompleteReason, ScanEvent};
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use diskloom_scanner::{ScanControl, scan};
+use diskloom_core::{
+    ScanRequest,
+    usage::{DiskUsageTree, TreeLimits},
+};
+#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+use diskloom_scanner::{ScanControl, scan_with_tree};
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
 use gpui_kit::AppContext as _;
 use gpui_kit::Context;
@@ -163,6 +166,7 @@ impl DiskloomApp {
     }
 
     pub(super) fn fail_scan(&mut self, message: String) {
+        self.usage_snapshot.invalidate();
         self.invalidate_cleanup_review();
         // A worker error supersedes any earlier terminal event. Keep received
         // findings for inspection, but do not present a successful report.
@@ -255,11 +259,40 @@ impl DiskloomApp {
     }
 
     #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+    pub(super) fn finish_scan_with_tree(
+        &mut self,
+        token: Option<u64>,
+        result: Result<Option<DiskUsageTree>, String>,
+    ) {
+        if self.usage_snapshot.token() != token || !self.scanning {
+            return;
+        }
+        match result {
+            Ok(tree) => {
+                self.finish_scan(Ok(()));
+                if !self.scan_failed
+                    && let (Some(report_version), Some(tree)) = (token, tree)
+                {
+                    self.usage_snapshot.commit(
+                        super::UsageSnapshot {
+                            report_version,
+                            tree,
+                        },
+                        self.root_path.as_deref(),
+                    );
+                }
+            }
+            Err(error) => self.finish_scan(Err(error)),
+        }
+    }
+
+    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     pub(super) fn start_scan(&mut self, cx: &mut Context<Self>) {
         let Some((request, control)) = self.prepare_scan() else {
             return;
         };
         self.start_scan_clock(cx);
+        let token = self.usage_snapshot.token();
         let worker_control = control.clone();
         let ui_control = control.clone();
         let (sender, receiver) = async_channel::bounded(64);
@@ -267,7 +300,7 @@ impl DiskloomApp {
             // A Rust unwind must not leave the desktop permanently busy.
             // This does not catch process aborts or forcibly interrupt I/O.
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                scan(&request, &worker_control, |event| {
+                scan_with_tree(&request, &worker_control, TreeLimits::default(), |event| {
                     if sender.send_blocking(event).is_err() {
                         worker_control.cancel();
                     }
@@ -293,8 +326,10 @@ impl DiskloomApp {
                 }
                 if this
                     .update(cx, |this, cx| {
-                        for event in events {
-                            this.apply_event(event);
+                        if this.usage_snapshot.token() == token {
+                            for event in events {
+                                this.apply_event(event);
+                            }
                         }
                         cx.notify();
                     })
@@ -311,7 +346,7 @@ impl DiskloomApp {
             }
             let result = worker.await;
             let _ = this.update(cx, |this, cx| {
-                this.finish_scan(result);
+                this.finish_scan_with_tree(token, result);
                 cx.notify();
             });
         })
