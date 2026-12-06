@@ -1,6 +1,7 @@
 //! 仅供 `ui-acceptance` 构建使用的确定性原生视图夹具。
 //!
-//! 夹具不访问文件系统、不自动扫描、不启用清理操作。截图必须注明合成状态。
+//! 合成报告不访问文件系统；real-tree 仅预选显式提供的临时夹具目录，
+//! 仍须由用户点击启动正常扫描任务。所有夹具均不自动扫描、不启用清理操作。
 
 use super::*;
 use diskloom_core::{CleanupDisposition, SafetyClass, ScanEvent};
@@ -11,6 +12,19 @@ pub(super) fn configure(mut app: DiskloomApp) -> DiskloomApp {
     let Ok(scenario) = std::env::var("DISKLOOM_UI_SCENARIO") else {
         return app;
     };
+    // Only the acceptance build recognizes this opt-in. The real worker is
+    // started by the normal scan action, never by fixture configuration.
+    if scenario == "real-tree" {
+        if let Some(path) = std::env::var_os("DISKLOOM_UI_REAL_SCAN_ROOT")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+        {
+            app.acceptance_fixture = true;
+            app.volumes_loaded = true;
+            app.select_root(path);
+        }
+        return app;
+    }
     if !matches!(
         scenario.as_str(),
         "empty"

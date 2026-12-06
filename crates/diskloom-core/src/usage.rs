@@ -31,6 +31,14 @@ impl Default for TreeLimits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct UsageNodeId(usize);
 
+impl UsageNodeId {
+    /// Dense arena offset, valid only within the snapshot that issued this ID.
+    /// Use for report-local indexes, never persistent or cross-report identity.
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
+
 /// Weight definition (not allocated or reclaimable bytes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UsageMetric {

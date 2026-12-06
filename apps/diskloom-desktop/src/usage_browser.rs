@@ -6,7 +6,7 @@ use diskloom_core::{
     usage::{DiskUsageTree, UsageKind, UsageNodeId},
 };
 
-use super::sunburst::{Hit, MAX_SECTORS, SectorTarget, SunburstLayout, layout};
+use super::sunburst::{Hit, MAX_SECTORS, SectorTarget, SunburstLayout, layout, rank_nodes};
 
 pub(super) const PAGE_SIZE: usize = 20;
 
@@ -45,10 +45,11 @@ pub(super) struct UsageBrowser {
     extent: f32,
     geometry: Option<Rc<SunburstLayout>>,
     groups: HashMap<UsageNodeId, usize>,
-    member_groups: HashMap<UsageNodeId, UsageNodeId>,
+    member_groups: Vec<Option<UsageNodeId>>,
     expanded: Option<UsageNodeId>,
     rows: Vec<Target>,
-    row_indices: HashMap<Target, usize>,
+    row_indices: Vec<Option<usize>>,
+    other_row: Option<(UsageNodeId, usize)>,
     page: usize,
     selected: Option<Target>,
     hover: Option<(HoverSource, Target)>,
@@ -63,10 +64,11 @@ impl Default for UsageBrowser {
             extent: 0.0,
             geometry: None,
             groups: HashMap::new(),
-            member_groups: HashMap::new(),
+            member_groups: Vec::new(),
             expanded: None,
             rows: Vec::new(),
-            row_indices: HashMap::new(),
+            row_indices: Vec::new(),
+            other_row: None,
             page: 0,
             selected: None,
             hover: None,
@@ -89,10 +91,11 @@ impl UsageBrowser {
         self.focus = None;
         self.geometry = None;
         self.groups.clear();
-        self.member_groups.clear();
+        self.member_groups = Vec::new();
         self.expanded = None;
-        self.rows.clear();
-        self.row_indices.clear();
+        self.rows = Vec::new();
+        self.row_indices = Vec::new();
+        self.other_row = None;
         self.page = 0;
         self.selected = None;
     }
@@ -119,13 +122,14 @@ impl UsageBrowser {
             layout(tree, focus, f64::from(self.extent) / 2.0 - 4.0, MAX_SECTORS).map(Rc::new)
         });
         self.groups.clear();
-        self.member_groups.clear();
+        self.member_groups.resize(tree.node_count(), None);
+        self.member_groups.fill(None);
         if let Some(geometry) = &self.geometry {
             for (index, sector) in geometry.sectors.iter().enumerate() {
                 if let SectorTarget::Other { parent, members } = &sector.target {
                     self.groups.insert(*parent, index);
                     for id in members {
-                        self.member_groups.insert(*id, *parent);
+                        self.member_groups[id.index()] = Some(*parent);
                     }
                 }
             }
@@ -136,20 +140,23 @@ impl UsageBrowser {
     fn rebuild_rows(&mut self, tree: &DiskUsageTree) {
         self.rows = if let Some(parent) = self.expanded {
             self.group_members(parent).map_or_else(Vec::new, |members| {
-                members.iter().copied().map(Target::Node).collect()
+                // Deferred ordering: preserve the same weight/name ordering
+                // when shown, rather than paying the cost on every layout.
+                let mut ids = members.to_vec();
+                // Cache native comparison keys so a large aggregate does not
+                // perform random arena lookups for every sort comparison.
+                ids.sort_by_cached_key(|id| {
+                    let node = tree.node(*id).expect("member");
+                    (std::cmp::Reverse(node.measured_bytes()), node.name())
+                });
+                ids.into_iter().map(Target::Node).collect()
             })
         } else if let Some(focus) = self.focus {
             let mut children: Vec<_> = tree
                 .children(focus)
-                .filter(|id| self.member_groups.get(id) != Some(&focus))
+                .filter(|id| self.member_group(*id) != Some(focus))
                 .collect();
-            children.sort_unstable_by(|a, b| {
-                let a = tree.node(*a).expect("child");
-                let b = tree.node(*b).expect("child");
-                b.measured_bytes()
-                    .cmp(&a.measured_bytes())
-                    .then_with(|| a.name().cmp(b.name()))
-            });
+            children.sort_unstable_by(|a, b| rank_nodes(tree, *a, *b));
             let mut rows: Vec<_> = children.into_iter().map(Target::Node).collect();
             if self.groups.contains_key(&focus) {
                 let position = rows
@@ -165,14 +172,30 @@ impl UsageBrowser {
         } else {
             Vec::new()
         };
-        self.row_indices = self
-            .rows
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(i, row)| (row, i))
-            .collect();
+        self.row_indices.resize(tree.node_count(), None);
+        self.row_indices.fill(None);
+        self.other_row = None;
+        for (index, row) in self.rows.iter().copied().enumerate() {
+            match row {
+                Target::Node(id) => self.row_indices[id.index()] = Some(index),
+                Target::Other(parent) => self.other_row = Some((parent, index)),
+            }
+        }
         self.page = self.page.min(self.page_count() - 1);
+    }
+
+    fn member_group(&self, id: UsageNodeId) -> Option<UsageNodeId> {
+        self.member_groups.get(id.index()).copied().flatten()
+    }
+
+    fn row_index(&self, target: Target) -> Option<usize> {
+        match target {
+            Target::Node(id) => self.row_indices.get(id.index()).copied().flatten(),
+            Target::Other(parent) => self
+                .other_row
+                .filter(|(id, _)| *id == parent)
+                .map(|(_, index)| index),
+        }
     }
 
     pub(super) fn token(&self) -> Option<ViewToken> {
@@ -380,7 +403,7 @@ impl UsageBrowser {
             Target::Node(_) => {
                 if let Some(index) = self
                     .row_for(tree, target)
-                    .and_then(|row| self.row_indices.get(&row).copied())
+                    .and_then(|row| self.row_index(row))
                 {
                     let page = index / PAGE_SIZE;
                     if page != self.page {
@@ -416,7 +439,7 @@ impl UsageBrowser {
 
     // Map a deep hit to the corresponding visible direct branch or group.
     pub(super) fn row_for(&self, tree: &DiskUsageTree, target: Target) -> Option<Target> {
-        if self.row_indices.contains_key(&target) {
+        if self.row_index(target).is_some() {
             return Some(target);
         }
         let mut id = match target {
@@ -426,10 +449,10 @@ impl UsageBrowser {
         while let Some(parent) = tree.node(id)?.parent() {
             if parent == list_parent {
                 let direct = Target::Node(id);
-                if self.row_indices.contains_key(&direct) {
+                if self.row_index(direct).is_some() {
                     return Some(direct);
                 }
-                if self.expanded.is_none() && self.member_groups.get(&id) == Some(&list_parent) {
+                if self.expanded.is_none() && self.member_group(id) == Some(list_parent) {
                     return Some(Target::Other(list_parent));
                 }
                 return None;
@@ -441,22 +464,19 @@ impl UsageBrowser {
 
     pub(super) fn chart_target(&self, target: Target) -> Target {
         match target {
-            Target::Node(id) => self
-                .member_groups
-                .get(&id)
-                .map_or(target, |parent| Target::Other(*parent)),
+            Target::Node(id) => self.member_group(id).map_or(target, Target::Other),
             other => other,
         }
     }
 
     pub(super) fn active_row_page(&self, tree: &DiskUsageTree) -> Option<usize> {
         let row = self.row_for(tree, self.active()?)?;
-        Some(self.row_indices.get(&row)? / PAGE_SIZE)
+        Some(self.row_index(row)? / PAGE_SIZE)
     }
 
     pub(super) fn selected_page_row(&self, tree: &DiskUsageTree) -> Option<usize> {
         let row = self.row_for(tree, self.selected?)?;
-        let index = *self.row_indices.get(&row)?;
+        let index = self.row_index(row)?;
         (index / PAGE_SIZE == self.page).then_some(index % PAGE_SIZE)
     }
 
@@ -467,7 +487,7 @@ impl UsageBrowser {
         let current = self
             .selected
             .and_then(|target| self.row_for(tree, target))
-            .and_then(|row| self.row_indices.get(&row).copied());
+            .and_then(|row| self.row_index(row));
         let start = self.page * PAGE_SIZE;
         let index = match current {
             Some(i) if down => (i + 1).min(self.rows.len() - 1),
@@ -604,6 +624,42 @@ mod tests {
         assert!(!browser.matches(token));
         assert!(browser.expanded().is_none());
     }
+    #[test]
+    fn deferred_group_order_is_exact_and_dense_indices_reset() {
+        let (tree, _, _, _) = fixture();
+        let root = tree.root_id();
+        let mut browser = UsageBrowser::default();
+        browser.sync(1, &tree, 300.0);
+        let mut expected = browser.group_members(root).unwrap().to_vec();
+        expected.sort_unstable_by(|a, b| rank_nodes(&tree, *a, *b));
+        assert!(browser.activate(&tree, Target::Other(root)));
+        let rows: Vec<_> = expected.iter().copied().map(Target::Node).collect();
+        assert_eq!(browser.rows, rows);
+        for (index, target) in rows.iter().copied().enumerate() {
+            assert_eq!(browser.row_index(target), Some(index));
+            assert_eq!(browser.chart_target(target), Target::Other(root));
+        }
+        let old = browser.token().unwrap();
+        let mut b = UsageBuilder::new(Path::new("/smaller"), 2, TreeLimits::default()).unwrap();
+        let small_root = b.root_id();
+        b.enumerated(small_root);
+        let id = b
+            .push(small_root, OsStr::new("only"), UsageKind::File, Some(1))
+            .unwrap();
+        let small = b.finish();
+        browser.sync(2, &small, 300.0);
+        assert!(!browser.matches(old));
+        assert_eq!(browser.member_groups.len(), small.node_count());
+        assert_eq!(browser.row_indices.len(), small.node_count());
+        assert_eq!(browser.rows, [Target::Node(id)]);
+        assert_eq!(browser.row_index(Target::Node(id)), Some(0));
+        assert!(browser.group_members(small_root).is_none());
+        browser.clear();
+        assert_eq!(browser.member_groups.capacity(), 0);
+        assert_eq!(browser.row_indices.capacity(), 0);
+        assert_eq!(browser.rows.capacity(), 0);
+    }
+
     #[test]
     fn stale_generation_and_unknown_zero_targets_fail_closed() {
         let (tree, dir, _, _) = fixture();

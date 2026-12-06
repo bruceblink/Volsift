@@ -1,0 +1,108 @@
+{
+  "baseline_commit": "88e533e0917c44daf3e0b6d6bcf81c7f1c6e49d5",
+  "host": "Linux x86_64 AMD EPYC, 8 visible CPUs, cpu.max=100000 100000 (1 CPU quota), Rust 1.99.1, release probe",
+  "scales": [
+    {
+      "entries": 10000,
+      "raw": "10000.json",
+      "sha256": "e350b7dea3031ea2c0b885252c34b2b2b6e85e79215bc3172f33fb02250e2780",
+      "legacy_scan_median_us": 41965,
+      "tree_scan_median_us": 52802,
+      "legacy_peak_median_kib": 4216,
+      "tree_peak_median_kib": 5456,
+      "probe_end_peak_median_kib": 6064,
+      "layout_baseline_p95_us": 768,
+      "layout_candidate_p95_us": 170,
+      "browser_baseline_p95_us": 1412,
+      "browser_candidate_p95_us": 269,
+      "aggregate_baseline_p95_us": 681,
+      "aggregate_candidate_p95_us": 1399,
+      "hover_candidate_p95_ns": 270,
+      "retained_nodes": [
+        10001,
+        10001,
+        10001
+      ],
+      "accounted_index_bytes": [
+        22560128,
+        22560128,
+        22560128
+      ],
+      "complete": [
+        true,
+        true,
+        true
+      ],
+      "terminal_to_return_median_us": 73,
+      "max_sectors": 8
+    },
+    {
+      "entries": 100000,
+      "raw": "100000.json",
+      "sha256": "ac894ad6d04e4122cff463b20d0f1c091fd32bdbe22e700254c6a090b26e4309",
+      "legacy_scan_median_us": 425043,
+      "tree_scan_median_us": 454969,
+      "legacy_peak_median_kib": 17568,
+      "tree_peak_median_kib": 28728,
+      "probe_end_peak_median_kib": 29880,
+      "layout_baseline_p95_us": 23485,
+      "layout_candidate_p95_us": 1369,
+      "browser_baseline_p95_us": 36044,
+      "browser_candidate_p95_us": 2859,
+      "aggregate_baseline_p95_us": 7824,
+      "aggregate_candidate_p95_us": 18515,
+      "hover_candidate_p95_ns": 250,
+      "retained_nodes": [
+        100001,
+        100001,
+        100001
+      ],
+      "accounted_index_bytes": [
+        24000128,
+        24000128,
+        24000128
+      ],
+      "complete": [
+        true,
+        true,
+        true
+      ],
+      "terminal_to_return_median_us": 812,
+      "max_sectors": 8
+    },
+    {
+      "entries": 200000,
+      "raw": "200000.json",
+      "sha256": "6a2472022ff00eaef2740d53c27f1aa405f2f2efd80d4c07d68830c07c1a7758",
+      "legacy_scan_median_us": 859554,
+      "tree_scan_median_us": 909609,
+      "legacy_peak_median_kib": 32592,
+      "tree_peak_median_kib": 54392,
+      "probe_end_peak_median_kib": 56432,
+      "layout_baseline_p95_us": 51566,
+      "layout_candidate_p95_us": 3353,
+      "browser_baseline_p95_us": 66990,
+      "browser_candidate_p95_us": 7029,
+      "aggregate_baseline_p95_us": 14990,
+      "aggregate_candidate_p95_us": 46979,
+      "hover_candidate_p95_ns": 260,
+      "retained_nodes": [
+        200001,
+        200001,
+        200001
+      ],
+      "accounted_index_bytes": [
+        25600128,
+        25600128,
+        25600128
+      ],
+      "complete": [
+        false,
+        false,
+        false
+      ],
+      "terminal_to_return_median_us": 1469,
+      "max_sectors": 8
+    }
+  ]
+}
