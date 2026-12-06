@@ -192,6 +192,8 @@ Reviewed -> SelectingSource -> SelectingDestination -> AwaitingConfirmation -> A
 
 ### 最小增量与文件边界
 
+实施调度以 [唯一线性执行计划](prototype-feature-roadmap.md) 为准。2026-12-06 项目所有者确认 P1-S 优先于 P4-B；P1-S4 验收完成前暂停本节所有新增实现。本 ADR 的授权契约、安全门槛和原生可行性要求不变。
+
 - P4-B1：完善 diskloom-cleanup 的应用层确认/双授权契约、范围和身份检查、原子禁止覆盖、恢复及不确定收据语义。涉及 crates/diskloom-cleanup/src/lib.rs、receipt.rs、tests.rs，拟新增 access.rs。使用确定性假后端，不修改扫描器、规则和 CLI。
 - P4-B2：验证并实现独立清理进程与 macOS 原生选择、临时租约、可信 IPC 和私有收据目录。拟新增 crates/diskloom-cleanup-access-macos/、独立清理进程入口及 packaging/macos/entitlements/cleanup.plist；调整 workspace 和 check-entitlements.py，保留 mas.plist 原样。进程包装与 IPC 具体技术选择须以真机可行性证据确定。禁止在可行性未验证时接通真实沙箱清理。
 - P4-B3：接入 apps/diskloom-desktop/src/cleanup_execution.rs、cleanup_page.rs、cleanup_review.rs、mas_access.rs；保留现有扫描 Broker、计划和分页，添加独立清理请求、授权进度、最终确认、取消、收据、恢复和重新扫描。先验收同卷隔离区，系统回收站单独增量。同步本 ADR 与 prototype-feature-roadmap.md，不建立平行授权规范。
