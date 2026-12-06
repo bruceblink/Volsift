@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use diskloom_access::{
     AccessError, Broker, CancellationHandle, FileStore, GrantId, GrantRef, GrantView, JobEvent,
-    JobFinished, JobId, ScanLimits, ScanTermination,
+    JobId, JobTreeFinished, ScanLimits, ScanTermination,
 };
-use diskloom_access_macos::{begin_pick_directory, open_bookmark_broker, run_job};
+use diskloom_access_macos::{begin_pick_directory, open_bookmark_broker, run_job_with_tree};
 use diskloom_core::ScanEvent;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, IntoElement, ParentElement, Styled,
@@ -82,6 +82,10 @@ impl MasAccess {
         if let Some(job) = &self.job {
             job.cancellation.request_cancel();
         }
+    }
+
+    pub(super) fn selected_grant(&self) -> Option<GrantRef> {
+        self.selected.filter(|_| self.has_selected_grant())
     }
 
     fn can_revoke(&self, id: GrantId, scanning: bool, choosing: bool) -> bool {
@@ -188,6 +192,7 @@ impl DiskloomApp {
         if let Some(selected) = self.mas.selected {
             if let Some(view) = views.iter().find(|view| view.grant.id == selected.id) {
                 if selected != view.grant {
+                    self.usage_snapshot.discard();
                     self.invalidate_cleanup_review();
                 }
                 // A stale bookmark refresh may advance the generation while
@@ -354,6 +359,13 @@ impl DiskloomApp {
             return;
         };
         self.invalidate_cleanup_review();
+        if self
+            .mas
+            .selected
+            .is_some_and(|selected| selected.id == grant)
+        {
+            self.usage_snapshot.invalidate();
+        }
         self.mas.busy = true;
         self.mas.revocation = Some(PendingRevocation {
             grant,
@@ -451,6 +463,7 @@ impl DiskloomApp {
         let id = job.id();
         let cancellation = job.cancellation_handle();
         self.reset_report();
+        let token = self.usage_snapshot.token();
         self.scanning = true;
         self.begin_scan_task(limits.max_depth, limits.max_entries);
         self.start_scan_clock(cx);
@@ -466,7 +479,7 @@ impl DiskloomApp {
         let consumer_cancel = cancellation.clone();
         let (sender, receiver) = async_channel::bounded(64);
         let worker = cx.background_spawn(async move {
-            let finished = run_job(job, limits, |event| {
+            let finished = run_job_with_tree(job, limits, |event| {
                 if sender.send_blocking(event).is_err() {
                     cancellation.request_cancel();
                 }
@@ -504,7 +517,7 @@ impl DiskloomApp {
             }
             let (finished, views) = worker.await;
             let _ = this.update(cx, |this, cx| {
-                this.finish_authorized_scan(finished, views);
+                this.finish_authorized_scan(token, finished, views);
                 cx.notify();
             });
         })
@@ -533,9 +546,11 @@ impl DiskloomApp {
 
     fn finish_authorized_scan(
         &mut self,
-        finished: JobFinished,
+        token: Option<u64>,
+        completion: JobTreeFinished,
         views: Result<Vec<GrantView>, AccessError>,
     ) {
+        let JobTreeFinished { finished, snapshot } = completion;
         let Some(job) = self.mas.job.as_ref().filter(|job| job.id == finished.job) else {
             return;
         };
@@ -574,6 +589,19 @@ impl DiskloomApp {
                     self.status =
                         completion_status(prefix, self.findings.len() as u64, completeness);
                     self.mas.notice = "本次访问租约已释放。再次扫描需重新验证书签。".to_owned();
+                    if let (Some(report_version), Some(snapshot)) = (token, snapshot)
+                        && self.mas.selected == Some(snapshot.grant)
+                    {
+                        self.usage_snapshot.commit(
+                            super::UsageSnapshot {
+                                report_version,
+                                tree: snapshot.tree,
+                                job: finished.job,
+                                grant: snapshot.grant,
+                            },
+                            self.root_path.as_deref(),
+                        );
+                    }
                 } else {
                     self.fail_scan("扫描任务缺少匹配的终止事件；访问租约已释放".to_owned());
                 }

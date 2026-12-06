@@ -538,6 +538,57 @@ fn revoke_during_stale_refresh_cannot_resurrect_grant() {
     assert!(Broker::open(store).unwrap().list().unwrap().is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn tree_completion_uses_refreshed_grant_and_follows_native_stop() {
+    let (_dir, root) = fixture();
+    let (broker, _, grant) = registered(&root);
+    let job = broker.admit(grant).unwrap();
+    let id = job.id();
+    let mut backend = FakeBackend::new(&root);
+    backend.stale = true;
+    let trace = backend.trace.clone();
+    let done = job.run_with_tree(&mut backend, ScanLimits::default(), |event| {
+        assert_eq!(event.job, id);
+        assert!(!trace.lock().unwrap().contains(&"stop"));
+        if matches!(event.event, ScanEvent::Completed { .. }) {
+            assert_eq!(
+                broker.active_job().unwrap().unwrap().phase,
+                JobPhase::Draining
+            );
+        }
+    });
+    assert_eq!(done.finished.result, Ok(ScanTermination::Completed));
+    assert_eq!(done.finished.job, id);
+    assert!(trace.lock().unwrap().contains(&"stop"));
+    assert!(broker.active_job().unwrap().is_none());
+    let snapshot = done.snapshot.unwrap();
+    assert_eq!(snapshot.grant, broker.list().unwrap()[0].grant);
+    assert_ne!(snapshot.grant, grant);
+    assert_eq!(snapshot.tree.root(), root.as_path());
+}
+
+#[cfg(unix)]
+#[test]
+fn revoke_during_terminal_event_discards_tree_after_native_stop() {
+    let (_dir, root) = fixture();
+    let (broker, _, grant) = registered(&root);
+    let job = broker.admit(grant).unwrap();
+    let id = job.id();
+    let mut backend = FakeBackend::new(&root);
+    let trace = backend.trace.clone();
+    let done = job.run_with_tree(&mut backend, ScanLimits::default(), |event| {
+        if matches!(event.event, ScanEvent::Completed { .. }) {
+            assert!(!trace.lock().unwrap().contains(&"stop"));
+            assert_eq!(broker.revoke(grant.id).unwrap(), Revocation::Draining(id));
+        }
+    });
+    assert_eq!(done.finished.result, Ok(ScanTermination::Completed));
+    assert!(done.snapshot.is_none());
+    assert!(trace.lock().unwrap().contains(&"stop"));
+    assert!(broker.active_job().unwrap().is_none());
+}
+
 #[test]
 fn revoking_active_scan_cancels_and_keeps_slot_until_native_stop() {
     let (_dir, root) = fixture();

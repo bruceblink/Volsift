@@ -20,7 +20,7 @@ use std::{
 use block2::RcBlock;
 use diskloom_access::{
     AccessBackend, AccessError, Broker, CatalogStore, FileStore, GrantRef, Job, JobEvent,
-    JobFinished, MAX_BOOKMARK_BYTES, NativeScope, ResolvedScope, ScanLimits,
+    JobFinished, JobTreeFinished, MAX_BOOKMARK_BYTES, NativeScope, ResolvedScope, ScanLimits,
     validate_selected_root,
 };
 use objc2::{
@@ -318,6 +318,15 @@ pub fn run_job<S: CatalogStore>(
     emit: impl FnMut(JobEvent),
 ) -> JobFinished {
     autoreleasepool(|_| job.run(&mut MacBackend, limits, emit))
+}
+
+/// Opt-in bounded tree result using the same native read-only lease and pool.
+pub fn run_job_with_tree<S: CatalogStore>(
+    job: Job<S>,
+    limits: ScanLimits,
+    emit: impl FnMut(JobEvent),
+) -> JobTreeFinished {
+    autoreleasepool(|_| job.run_with_tree(&mut MacBackend, limits, emit))
 }
 
 #[cfg(test)]

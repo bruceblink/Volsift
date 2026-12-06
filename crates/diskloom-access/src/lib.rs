@@ -12,8 +12,9 @@ mod record;
 mod store;
 
 pub use broker::{
-    AccessBackend, ActiveJob, Broker, CancellationHandle, Job, JobEvent, JobFinished, JobId,
-    JobPhase, NativeScope, ResolvedScope, Revocation, ScanLimits, ScanTermination,
+    AccessBackend, ActiveJob, AuthorizedUsageTree, Broker, CancellationHandle, Job, JobEvent,
+    JobFinished, JobId, JobPhase, JobTreeFinished, NativeScope, ResolvedScope, Revocation,
+    ScanLimits, ScanTermination,
 };
 pub use record::{
     Catalog, CatalogStore, GrantId, GrantRef, GrantView, MAX_BOOKMARK_BYTES, validate_selected_root,
