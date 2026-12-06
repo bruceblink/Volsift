@@ -1,31 +1,16 @@
-//! Prototype overview: volume capacity and independent candidate composition.
-//!
-//! The volume ring uses OS-reported capacity. The outer two rings use only
-//! reported candidate logical lengths, not used volume bytes. Unknown data
-//! never creates synthetic segments. Bounded top-N selection keeps rendering
-//! cost independent of the number of paths drawn.
-
-use std::{cmp::Ordering, f32::consts::TAU};
+//! Independent candidate summary. Never use candidate weights as directory usage.
+use std::cmp::Ordering;
 
 use diskloom_core::{Finding, FindingCategory};
 use gpui_kit::{
-    AnyElement, Background, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, Styled,
-    Window, canvas, component::v_flex, div, point, px, rgb,
+    AnyElement, IntoElement, ParentElement, Rgba, Styled, component::v_flex, div, px, rgb,
 };
 
-use super::visual::capacity_gradient;
-use super::volume::{VolumeInfo, format_bytes, used_fraction};
-use super::{canvas as canvas_color, category_label, muted};
+use super::volume::format_bytes;
+use super::{category_label, muted};
 
 const CATEGORY_COUNT: usize = 4;
 const TOP_LIMIT: usize = 6;
-const PER_CATEGORY_LIMIT: usize = 6;
-const CAPACITY_INNER_RADIUS: f32 = 0.40;
-const CAPACITY_OUTER_RADIUS: f32 = 0.72;
-const CATEGORY_RING_RADII: (f32, f32) = (0.75, 0.83);
-const DIRECTORY_RING_RADII: (f32, f32) = (0.86, 0.99);
-const CHART_EDGE_INSET: f32 = 3.0;
-const AVAILABLE_CAPACITY_COLOR: u32 = 0x343A45;
 const CATEGORIES: [FindingCategory; CATEGORY_COUNT] = [
     FindingCategory::DependencyInstall,
     FindingCategory::GeneratedArtifact,
@@ -50,7 +35,6 @@ fn category_color(index: usize) -> Rgba {
 pub(super) struct CategorySummary {
     pub(super) bytes: u128,
     pub(super) count: usize,
-    largest: Vec<Ranked>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,13 +68,6 @@ pub(super) struct OverviewSummary {
     pub(super) top_indices: Vec<usize>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Segment {
-    category: usize,
-    bytes: u128,
-    count: usize,
-}
-
 impl OverviewSummary {
     pub(super) fn from_findings(findings: &[Finding]) -> Self {
         let mut categories: [CategorySummary; CATEGORY_COUNT] =
@@ -110,7 +87,6 @@ impl OverviewSummary {
                 bytes: finding.bytes,
             };
             insert_ranked(&mut top, ranked, TOP_LIMIT);
-            insert_ranked(&mut category.largest, ranked, PER_CATEGORY_LIMIT);
         }
         Self {
             categories,
@@ -119,33 +95,6 @@ impl OverviewSummary {
             partial_count,
             top_indices: top.into_iter().map(|item| item.index).collect(),
         }
-    }
-
-    fn directory_segments(&self) -> Vec<Segment> {
-        let mut segments = Vec::new();
-        for (category, summary) in self.categories.iter().enumerate() {
-            let mut individually_shown = 0_u128;
-            for item in &summary.largest {
-                let bytes = u128::from(item.bytes);
-                individually_shown += bytes;
-                if bytes != 0 {
-                    segments.push(Segment {
-                        category,
-                        bytes,
-                        count: 1,
-                    });
-                }
-            }
-            let remainder = summary.bytes - individually_shown;
-            if remainder != 0 {
-                segments.push(Segment {
-                    category,
-                    bytes: remainder,
-                    count: summary.count - summary.largest.len(),
-                });
-            }
-        }
-        segments
     }
 }
 
@@ -156,216 +105,6 @@ pub(super) fn format_logical_bytes(bytes: u128) -> String {
         // Avoid silently saturating a report containing overlapping/hard-linked data.
         format!("{bytes} B")
     }
-}
-
-fn polar(center: Point<Pixels>, radius: f32, angle: f32) -> Point<Pixels> {
-    point(
-        center.x + px(radius * angle.cos()),
-        center.y + px(radius * angle.sin()),
-    )
-}
-
-fn sector(
-    window: &mut Window,
-    center: Point<Pixels>,
-    inner: f32,
-    outer: f32,
-    start: f32,
-    span: f32,
-    color: impl Into<Background>,
-) {
-    if !span.is_finite() || span <= 0.0 || inner <= 0.0 || outer <= inner {
-        return;
-    }
-    // Do not exaggerate tiny segments by imposing a minimum angular size.
-    let steps = ((span / TAU * 160.0).ceil() as usize).clamp(2, 160);
-    let mut shape = PathBuilder::fill();
-    shape.move_to(polar(center, outer, start));
-    for i in 1..=steps {
-        shape.line_to(polar(center, outer, start + span * i as f32 / steps as f32));
-    }
-    for i in (0..=steps).rev() {
-        shape.line_to(polar(center, inner, start + span * i as f32 / steps as f32));
-    }
-    shape.close();
-    if let Ok(path) = shape.build() {
-        window.paint_path(path, color);
-    }
-}
-
-/// 微调同一类别内的色调，使相邻实际目录易于区分。
-fn mix_color(from: Rgba, to: Rgba, amount: f32) -> Rgba {
-    Rgba {
-        r: from.r + (to.r - from.r) * amount,
-        g: from.g + (to.g - from.g) * amount,
-        b: from.b + (to.b - from.b) * amount,
-        a: from.a + (to.a - from.a) * amount,
-    }
-}
-
-fn directory_tint(color: Rgba, index: usize) -> Rgba {
-    // 按真实候选的绘制顺序微调色调，帮助读者看清目录边界。
-    match index % 3 {
-        0 => color,
-        1 => mix_color(color, rgb(0xF4F6FA), 0.16),
-        _ => mix_color(color, canvas_color(), 0.16),
-    }
-}
-
-fn ring_segments(
-    window: &mut Window,
-    center: Point<Pixels>,
-    radii: (f32, f32),
-    segments: &[(u128, Rgba)],
-) {
-    let total: u128 = segments.iter().map(|(bytes, _)| *bytes).sum();
-    if total == 0 {
-        return;
-    }
-    let mut start = -TAU / 4.0;
-    for &(bytes, color) in segments {
-        if bytes == 0 {
-            continue;
-        }
-        let span = (bytes as f64 / total as f64 * f64::from(TAU)) as f32;
-        // A small proportional gap preserves separation without assigning a
-        // minimum width to zero-byte directories or artificially inflating them.
-        let gap = (span * 0.12).min(0.018);
-        sector(
-            window,
-            center,
-            radii.0,
-            radii.1,
-            start + gap / 2.0,
-            span - gap,
-            color,
-        );
-        start += span;
-    }
-}
-
-/// 原生三层空间图只显示传入快照，不访问文件系统，也不播放动画。
-pub(super) fn space_chart(volume: Option<&VolumeInfo>, summary: &OverviewSummary) -> AnyElement {
-    let capacity = volume.and_then(used_fraction);
-    let capacity_text = volume
-        .filter(|v| v.total_space > 0)
-        .map(|v| format_bytes(v.total_space))
-        .unwrap_or_else(|| "未知".to_owned());
-    let volume_name = volume
-        .map(|v| v.name.clone())
-        .unwrap_or_else(|| "未选择卷".to_owned());
-    let category_segments: Vec<_> = summary
-        .categories
-        .iter()
-        .enumerate()
-        .map(|(i, category)| (category.bytes, category_color(i)))
-        .collect();
-    let directory_segments: Vec<_> = summary
-        .directory_segments()
-        .into_iter()
-        .enumerate()
-        .map(|(index, segment)| {
-            (
-                segment.bytes,
-                directory_tint(category_color(segment.category), index),
-            )
-        })
-        .collect();
-    div()
-        .relative()
-        .w_full()
-        .min_w(px(0.0))
-        .size_full()
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h_full()
-                .child(
-                    canvas(
-                        |_, _, _| {},
-                        move |bounds, _, window, _| {
-                            let radius = f32::from(bounds.size.width.min(bounds.size.height)) / 2.0
-                                - CHART_EDGE_INSET;
-                            if radius <= 20.0 {
-                                return;
-                            }
-                            let center = point(
-                                bounds.origin.x + bounds.size.width / 2.0,
-                                bounds.origin.y + bounds.size.height / 2.0,
-                            );
-                            if let Some(fraction) = capacity {
-                                // 页面提供 360/300 pt 高画布。容量环外径约 255/212 pt，
-                                // 环厚约 57/47 pt；总容量未知时只省略卷容量环。
-                                sector(
-                                    window,
-                                    center,
-                                    radius * CAPACITY_INNER_RADIUS,
-                                    radius * CAPACITY_OUTER_RADIUS,
-                                    -TAU / 4.0,
-                                    TAU,
-                                    rgb(AVAILABLE_CAPACITY_COLOR),
-                                );
-                                // 单个扇区覆盖真实占比，保留样式图从左至右的连续渐变。
-                                sector(
-                                    window,
-                                    center,
-                                    radius * CAPACITY_INNER_RADIUS,
-                                    radius * CAPACITY_OUTER_RADIUS,
-                                    -TAU / 4.0,
-                                    TAU * fraction,
-                                    capacity_gradient(90.0),
-                                );
-                            }
-                            // 候选环使用自己的报告分母；容量未知时仍显示真实候选比例。
-                            ring_segments(
-                                window,
-                                center,
-                                (
-                                    radius * CATEGORY_RING_RADII.0,
-                                    radius * CATEGORY_RING_RADII.1,
-                                ),
-                                &category_segments,
-                            );
-                            ring_segments(
-                                window,
-                                center,
-                                (
-                                    radius * DIRECTORY_RING_RADII.0,
-                                    radius * DIRECTORY_RING_RADII.1,
-                                ),
-                                &directory_segments,
-                            );
-                        },
-                    )
-                    .size_full(),
-                )
-                .child(
-                    v_flex()
-                        .absolute()
-                        .top(px(0.0))
-                        .left(px(0.0))
-                        .size_full()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .text_lg()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .child(capacity_text),
-                        )
-                        .child(
-                            div()
-                                .text_color(muted())
-                                .text_xs()
-                                .max_w(px(110.0))
-                                .truncate()
-                                .child(volume_name),
-                        ),
-                ),
-        )
-        .into_any_element()
 }
 
 /// Text legend remains meaningful without colors or chart rendering.
@@ -386,7 +125,7 @@ pub(super) fn candidate_legend(summary: &OverviewSummary) -> AnyElement {
             .text_color(muted())
             .text_sm()
             .whitespace_normal()
-            .child("图表外两环按候选逻辑长度归一化，与卷容量分母不同；每类最多单列 6 个目录，其余合并。"),
+            .child("候选目录内按文件身份去重；与卷容量和按路径统计的目录旭日图独立，不代表可释放空间。"),
     );
     if summary.count == 0 {
         legend = legend.child(
@@ -454,10 +193,8 @@ mod tests {
     fn empty_and_zero_byte_reports_do_not_invent_segments() {
         let empty = OverviewSummary::from_findings(&[]);
         assert_eq!((empty.count, empty.bytes), (0, 0));
-        assert!(empty.directory_segments().is_empty());
         let zero = OverviewSummary::from_findings(&[finding(0, 0, CATEGORIES[0])]);
         assert_eq!((zero.count, zero.bytes), (1, 0));
-        assert!(zero.directory_segments().is_empty());
         assert_eq!(zero.top_indices, vec![0]);
     }
 
@@ -482,28 +219,20 @@ mod tests {
     }
 
     #[test]
-    fn bounded_directory_segments_preserve_all_category_bytes() {
+    fn category_totals_preserve_all_candidate_bytes() {
         let findings: Vec<_> = (0..100)
             .map(|i| finding(i, i as u64 + 1, CATEGORIES[i % 4]))
             .collect();
         let result = OverviewSummary::from_findings(&findings);
         assert_eq!(result.top_indices, [99, 98, 97, 96, 95, 94]);
-        let segments = result.directory_segments();
-        assert!(segments.len() <= CATEGORY_COUNT * (PER_CATEGORY_LIMIT + 1));
-        for (i, category) in result.categories.iter().enumerate().take(CATEGORY_COUNT) {
-            let bytes: u128 = segments
-                .iter()
-                .filter(|s| s.category == i)
-                .map(|s| s.bytes)
-                .sum();
-            let count: usize = segments
-                .iter()
-                .filter(|s| s.category == i)
-                .map(|s| s.count)
-                .sum();
-            assert_eq!(bytes, category.bytes);
-            assert_eq!(count, category.count);
-        }
+        assert_eq!(
+            result.categories.iter().map(|c| c.bytes).sum::<u128>(),
+            result.bytes
+        );
+        assert_eq!(
+            result.categories.iter().map(|c| c.count).sum::<usize>(),
+            result.count
+        );
     }
 
     #[test]
@@ -514,11 +243,7 @@ mod tests {
         ]);
         assert_eq!(result.bytes, u128::from(u64::MAX) * 2);
         assert_eq!(
-            result
-                .directory_segments()
-                .iter()
-                .map(|s| s.bytes)
-                .sum::<u128>(),
+            result.categories.iter().map(|s| s.bytes).sum::<u128>(),
             result.bytes
         );
         assert_eq!(

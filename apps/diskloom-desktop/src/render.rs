@@ -31,6 +31,9 @@ pub(super) const NAV_ITEMS: [(&str, &str, IconName); 6] = [
 impl Render for DiskloomApp {
     /// 保留原生窗口控制，将页面与固定导航放在同一内容层。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.usage_snapshot().is_none() {
+            self.sunburst_cache.clear();
+        }
         self.ensure_volumes(cx);
         self.ensure_findings_browser(window, cx);
         #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
@@ -124,7 +127,8 @@ fn brand(compact: bool) -> Div {
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(22.0))
+                        .text_size(px(if compact { 18.0 } else { 22.0 }))
+                        .whitespace_nowrap()
                         .child("Diskloom"),
                 )
                 .child(

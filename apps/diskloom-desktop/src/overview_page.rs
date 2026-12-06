@@ -11,8 +11,9 @@ use gpui_kit::{
     AnyElement, ClipboardItem, Context, Div, IntoElement, ParentElement, Styled, div, px, relative,
 };
 
-use super::overview::{OverviewSummary, candidate_legend, space_chart};
+use super::overview::{OverviewSummary, candidate_legend};
 use super::path_text::PathText;
+use super::sunburst_chart::usage_chart;
 use super::visual::{
     border, brand_cyan, capacity_gradient, muted, success, surface, surface_raised, warning,
 };
@@ -27,9 +28,9 @@ impl DiskloomApp {
             .selected_volume
             .and_then(|index| self.volumes.get(index));
         let hero = if side_by_side {
-            self.wide_hero(volume, &overview, cx)
+            self.wide_hero(volume, cx)
         } else {
-            self.compact_hero(volume, &overview, cx)
+            self.compact_hero(volume, cx)
         };
         let mut page = v_flex()
             .flex_1()
@@ -111,12 +112,7 @@ impl DiskloomApp {
             .into_any_element()
     }
 
-    fn wide_hero(
-        &self,
-        volume: Option<&VolumeInfo>,
-        overview: &OverviewSummary,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn wide_hero(&self, volume: Option<&VolumeInfo>, cx: &mut Context<Self>) -> AnyElement {
         h_flex()
             .w_full()
             .min_h(px(360.0))
@@ -130,7 +126,11 @@ impl DiskloomApp {
                     .h(px(360.0))
                     .min_w(px(0.0))
                     .mt(px(12.0))
-                    .child(space_chart(volume, overview)),
+                    .child(usage_chart(
+                        self.usage_snapshot(),
+                        &self.sunburst_cache,
+                        self.usage_chart_unavailable(),
+                    )),
             )
             .child(
                 v_flex()
@@ -146,12 +146,7 @@ impl DiskloomApp {
             .into_any_element()
     }
 
-    fn compact_hero(
-        &self,
-        volume: Option<&VolumeInfo>,
-        overview: &OverviewSummary,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn compact_hero(&self, volume: Option<&VolumeInfo>, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .w_full()
             .min_w(px(0.0))
@@ -161,7 +156,11 @@ impl DiskloomApp {
                     .w_full()
                     .h(px(300.0))
                     .min_w(px(0.0))
-                    .child(space_chart(volume, overview)),
+                    .child(usage_chart(
+                        self.usage_snapshot(),
+                        &self.sunburst_cache,
+                        self.usage_chart_unavailable(),
+                    )),
             )
             .child(
                 v_flex()
@@ -177,6 +176,23 @@ impl DiskloomApp {
                     .child(self.scan_state_line()),
             )
             .into_any_element()
+    }
+
+    fn usage_chart_unavailable(&self) -> &'static str {
+        if self.scanning {
+            "正在扫描；等待后台任务退出后显示目录空间。"
+        } else if self.scan_failed {
+            "本次扫描失败，目录空间快照不可用。"
+        } else if self.cleanup_execution.running
+            || self.cleanup_execution.rescan_required
+            || self.cleanup_execution.operation_id.is_some()
+        {
+            "目录空间已失效；请在操作完成后重新只读扫描。"
+        } else if self.scan_terminal.is_some() {
+            "本次没有可用的目录树快照；候选统计仍独立保留。"
+        } else {
+            "选择目录并扫描后查看空间分布。"
+        }
     }
 
     /// 容量刷新、卷切换和图例均使用当前显示卷，扫描范围由独立控件设置。

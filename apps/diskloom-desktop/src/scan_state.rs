@@ -276,7 +276,7 @@ impl DiskloomApp {
                     self.usage_snapshot.commit(
                         super::UsageSnapshot {
                             report_version,
-                            tree,
+                            tree: tree.into(),
                         },
                         self.root_path.as_deref(),
                     );

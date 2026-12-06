@@ -1,0 +1,73 @@
+{
+  "code_tree": "20da4e1702014773321d442f4c64cd9076351ebb",
+  "host": "Linux x86_64, Rust 1.99.1, Xvfb/X11, software Vulkan lavapipe, GPUI Kit 0.11.0",
+  "fixture": "ui-acceptance; no real user file scanning or cleanup in screenshot capture",
+  "captures": [
+    {
+      "scenario": "empty",
+      "source": "explicit ui-acceptance synthetic fixture; native GPUI X11 window",
+      "size": "1320x850",
+      "file": "empty-1320x850.jpg",
+      "capture_attempt": 1,
+      "mean": 0.14186,
+      "colors": 47562,
+      "sha256": "6c159cf6989baa127205fb2d545d13f373072a4a288c73e26e6723732a0d5085",
+      "bytes": 144846
+    },
+    {
+      "scenario": "tree-results",
+      "source": "explicit ui-acceptance synthetic fixture; native GPUI X11 window",
+      "size": "1320x850",
+      "file": "tree-results-1320x850.jpg",
+      "capture_attempt": 1,
+      "mean": 0.162503,
+      "colors": 62020,
+      "sha256": "f01f6ce9d3fb7c48d46cdc46699fc5534d2694dd2b15f372d8e1432120157b93",
+      "bytes": 188486
+    },
+    {
+      "scenario": "tree-results",
+      "source": "explicit ui-acceptance synthetic fixture; native GPUI X11 window",
+      "size": "1160x735",
+      "file": "tree-results-1160x735.jpg",
+      "capture_attempt": 1,
+      "mean": 0.173572,
+      "colors": 59227,
+      "sha256": "3eb063d8184c7c635aed92f3118c632d359e3d91db148096ab5cd0249a1ad020",
+      "bytes": 169598
+    },
+    {
+      "scenario": "tree-results",
+      "source": "explicit ui-acceptance synthetic fixture; native GPUI X11 window",
+      "size": "980x640",
+      "file": "tree-results-980x640.jpg",
+      "capture_attempt": 1,
+      "mean": 0.166011,
+      "colors": 36831,
+      "sha256": "3f23a1f465a70a8186d340dd49122663e26f693b10ec432c991945c62238f460",
+      "bytes": 99060
+    },
+    {
+      "scenario": "tree-partial",
+      "source": "explicit ui-acceptance synthetic fixture; native GPUI X11 window",
+      "size": "1320x850",
+      "file": "tree-partial-1320x850.jpg",
+      "capture_attempt": 1,
+      "mean": 0.163198,
+      "colors": 64445,
+      "sha256": "01f7c77fab7d72f6cd63c69a379ad9bd744de950e4f3980d08caf0ac18376d3e",
+      "bytes": 197259
+    },
+    {
+      "scenario": "tree-zero",
+      "source": "explicit ui-acceptance synthetic fixture; native GPUI X11 window",
+      "size": "1320x850",
+      "file": "tree-zero-1320x850.jpg",
+      "capture_attempt": 1,
+      "mean": 0.14875,
+      "colors": 52596,
+      "sha256": "deaf6321d610cab9d9fe011f44d1b03312266cf6adc4ccefe9611121790671b2",
+      "bytes": 158649
+    }
+  ]
+}
