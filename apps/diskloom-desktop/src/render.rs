@@ -232,7 +232,11 @@ pub(super) fn safety_badge(app: &DiskloomApp) -> Div {
     } else if app.acceptance_fixture {
         (
             IconName::ShieldCheck,
-            "合成验收 · 只读",
+            if app.acceptance_real_scan {
+                "实扫验收 · 只读"
+            } else {
+                "合成验收 · 只读"
+            },
             warning(),
             0x3C2E20,
             0x654824,

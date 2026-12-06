@@ -1,0 +1,12 @@
+{
+  "long": {
+    "expected": "/tmp/diskloom-native-s4-xo_n2lil/真实扫描夹具/开发项目/long-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "actual": "/tmp/diskloom-native-s4-xo_n2lil/真实扫描夹具/开发项目/long-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "match": true
+  },
+  "native": {
+    "expected": "unix-bytes-hex:2f746d702f6469736b6c6f6f6d2d6e61746976652d73342d786f5f6e326c696c2fe79c9fe5ae9ee689abe68f8fe5a4b9e585b72fe5bc80e58f91e9a1b9e79bae2f6e61746976652dff",
+    "actual": "unix-bytes-hex:2f746d702f6469736b6c6f6f6d2d6e61746976652d73342d786f5f6e326c696c2fe79c9fe5ae9ee689abe68f8fe5a4b9e585b72fe5bc80e58f91e9a1b9e79bae2f6e61746976652dff",
+    "match": true
+  }
+}
