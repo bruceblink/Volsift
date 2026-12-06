@@ -1,5 +1,5 @@
 //! Snapshot ownership and report-version checks, independent of cleanup review.
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use diskloom_core::usage::DiskUsageTree;
 
@@ -9,7 +9,7 @@ pub struct UsageSnapshot {
     /// Monotonic task/report identity within this desktop instance.
     pub report_version: u64,
     /// Final usage tree, with report-local node IDs.
-    pub tree: DiskUsageTree,
+    pub tree: Arc<DiskUsageTree>,
     /// Authorized broker job (MAS builds only).
     #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
     pub job: diskloom_access::JobId,
@@ -91,7 +91,7 @@ mod tests {
         slot.commit(
             UsageSnapshot {
                 report_version: stale,
-                tree: tree(root),
+                tree: tree(root).into(),
             },
             Some(root),
         );
@@ -100,7 +100,7 @@ mod tests {
         slot.commit(
             UsageSnapshot {
                 report_version: token,
-                tree: tree(root),
+                tree: tree(root).into(),
             },
             Some(Path::new("/fixture/other")),
         );
@@ -108,7 +108,7 @@ mod tests {
         slot.commit(
             UsageSnapshot {
                 report_version: token,
-                tree: tree(root),
+                tree: tree(root).into(),
             },
             Some(root),
         );
@@ -120,7 +120,7 @@ mod tests {
         slot.commit(
             UsageSnapshot {
                 report_version: u64::MAX,
-                tree: tree(root),
+                tree: tree(root).into(),
             },
             Some(root),
         );

@@ -21,6 +21,8 @@ mod pages;
 mod path_text;
 mod render;
 mod scan_state;
+pub mod sunburst;
+mod sunburst_chart;
 mod timing;
 mod usage_snapshot;
 mod visual;
@@ -42,6 +44,7 @@ use gpui_kit::PathPromptOptions;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
 use scan_state::{FrozenLimits, ScanPhase, ScanTerminal};
+use sunburst_chart::SunburstCache;
 use timing::{ScanTiming, wall_label};
 use usage_snapshot::SnapshotSlot;
 pub use usage_snapshot::UsageSnapshot;
@@ -127,6 +130,7 @@ pub struct DiskloomApp {
     scan_completeness: Option<ScanCompleteness>,
     scan_timing: Option<ScanTiming>,
     usage_snapshot: SnapshotSlot,
+    sunburst_cache: SunburstCache,
     scan_started: bool,
     scan_terminal: Option<ScanTerminal>,
     frozen_limits: Option<FrozenLimits>,
@@ -171,6 +175,7 @@ impl DiskloomApp {
             scan_completeness: None,
             scan_timing: None,
             usage_snapshot: SnapshotSlot::default(),
+            sunburst_cache: SunburstCache::default(),
             scan_started: false,
             scan_terminal: None,
             frozen_limits: None,
@@ -267,6 +272,7 @@ impl DiskloomApp {
 
     fn reset_report(&mut self) {
         self.usage_snapshot.invalidate();
+        self.sunburst_cache.clear();
         self.invalidate_cleanup_review();
         self.cleanup_review.page = 0;
         self.entries = 0;

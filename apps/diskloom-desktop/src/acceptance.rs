@@ -13,7 +13,16 @@ pub(super) fn configure(mut app: DiskloomApp) -> DiskloomApp {
     };
     if !matches!(
         scenario.as_str(),
-        "empty" | "results" | "partial" | "cancelled" | "error" | "completed-empty" | "warnings"
+        "empty"
+            | "results"
+            | "partial"
+            | "cancelled"
+            | "error"
+            | "completed-empty"
+            | "warnings"
+            | "tree-results"
+            | "tree-partial"
+            | "tree-zero"
     ) {
         return app;
     }
@@ -31,6 +40,7 @@ pub(super) fn configure(mut app: DiskloomApp) -> DiskloomApp {
         app.select_root(PathBuf::from("/验收夹具/开发项目"));
     }
     match scenario.as_str() {
+        "tree-results" | "tree-partial" | "tree-zero" => configure_tree(&mut app, &scenario),
         "results" | "partial" | "warnings" | "cancelled" => {
             let mut completeness = ScanCompleteness::Complete;
             if scenario != "results" {
@@ -103,4 +113,132 @@ pub(super) fn configure(mut app: DiskloomApp) -> DiskloomApp {
         app.active_page = page;
     }
     app
+}
+
+/// Synthetic tree fixtures exercise the real immutable snapshot and renderer.
+/// They do not invoke scan, authorization, or cleanup.
+fn configure_tree(app: &mut DiskloomApp, scenario: &str) {
+    use diskloom_core::usage::{TreeLimits, TreeReason, UsageBuilder, UsageKind};
+    use std::ffi::OsStr;
+    let root = app.root_path.clone().expect("fixture root");
+    let mut builder = UsageBuilder::new(&root, 256, TreeLimits::default()).unwrap();
+    let id = builder.root_id();
+    builder.enumerated(id);
+    let mut completeness = ScanCompleteness::Complete;
+    let mut findings = 0;
+    if scenario == "tree-zero" {
+        let empty = builder
+            .push(id, OsStr::new("空目录"), UsageKind::Directory, None)
+            .unwrap();
+        builder.enumerated(empty);
+        builder
+            .push(id, OsStr::new("零字节文件"), UsageKind::File, Some(0))
+            .unwrap();
+    } else {
+        let mib = 1024_u64 * 1024;
+        for (name, weights) in [
+            ("开发项目", [360, 120, 80]),
+            ("文档", [145, 45, 10]),
+            ("媒体", [200, 50, 30]),
+            (".cache", [60, 20, 10]),
+        ] {
+            let dir = builder
+                .push(id, OsStr::new(name), UsageKind::Directory, None)
+                .unwrap();
+            builder.enumerated(dir);
+            let nested = builder
+                .push(dir, OsStr::new("子目录"), UsageKind::Directory, None)
+                .unwrap();
+            builder.enumerated(nested);
+            for (i, weight) in weights.into_iter().enumerate() {
+                let name = format!("文件-{i}");
+                builder
+                    .push(
+                        if i == 0 { dir } else { nested },
+                        OsStr::new(&name),
+                        UsageKind::File,
+                        Some(weight * mib),
+                    )
+                    .unwrap();
+            }
+            if name == ".cache" {
+                builder.associate(dir, 0);
+                findings = 1;
+                app.apply_event(ScanEvent::Finding(Finding {
+                    rule_id: "fixture.cache".into(),
+                    path: root.join(name),
+                    category: FindingCategory::ToolCache,
+                    bytes: weights.into_iter().sum::<u64>() * mib,
+                    item_count: 4,
+                    completeness: ScanCompleteness::Complete,
+                    confidence: Confidence::High,
+                    reason: "合成验收夹具；只用于候选标记。".into(),
+                    safety_class: SafetyClass::ReviewRequired,
+                    cleanup_disposition: CleanupDisposition::ReportOnly,
+                }));
+            }
+        }
+        for i in 0..80 {
+            let name = format!("小文件-{i:02}");
+            builder
+                .push(id, OsStr::new(&name), UsageKind::File, Some(mib))
+                .unwrap();
+        }
+        if scenario == "tree-partial" {
+            let unknown = builder
+                .push(id, OsStr::new("受限目录"), UsageKind::Directory, None)
+                .unwrap();
+            builder.mark(unknown, TreeReason::IoError);
+            completeness.mark(IncompleteReason::IoError);
+        }
+    }
+    let tree = builder.finish();
+    app.apply_event(ScanEvent::Completed {
+        entries: (tree.node_count() - 1) as u64,
+        findings,
+        completeness,
+    });
+    let report_version = app.usage_snapshot.token().unwrap();
+    app.usage_snapshot.commit(
+        UsageSnapshot {
+            report_version,
+            tree: tree.into(),
+        },
+        Some(&root),
+    );
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use super::*;
+    #[test]
+    fn synthetic_tree_fixtures_keep_candidate_identity_and_zero_partial_distinct() {
+        for scenario in ["tree-results", "tree-partial", "tree-zero"] {
+            let mut app = DiskloomApp::new();
+            app.acceptance_fixture = true;
+            app.select_root(PathBuf::from("/fixture/tree"));
+            configure_tree(&mut app, scenario);
+            let snapshot = app.usage_snapshot().unwrap();
+            let tree = &snapshot.tree;
+            let root = tree.node(tree.root_id()).unwrap();
+            assert_eq!(
+                root.completeness().is_complete(),
+                scenario != "tree-partial"
+            );
+            if scenario == "tree-zero" {
+                assert_eq!(root.total_bytes(), Some(0));
+                assert!(app.findings.is_empty());
+            } else {
+                let cache = tree
+                    .children(tree.root_id())
+                    .find(|id| tree.node(*id).unwrap().finding_index() == Some(0))
+                    .unwrap();
+                assert_eq!(tree.path(cache).unwrap(), app.findings[0].path);
+                assert_eq!(
+                    tree.node(cache).unwrap().measured_bytes(),
+                    u128::from(app.findings[0].bytes)
+                );
+            }
+        }
+    }
 }

@@ -595,7 +595,7 @@ impl DiskloomApp {
                         self.usage_snapshot.commit(
                             super::UsageSnapshot {
                                 report_version,
-                                tree: snapshot.tree,
+                                tree: snapshot.tree.into(),
                                 job: finished.job,
                                 grant: snapshot.grant,
                             },
