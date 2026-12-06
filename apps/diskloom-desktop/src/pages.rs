@@ -1,5 +1,6 @@
 //! Diskloom 页面内容和扫描结果组件。
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
     Disableable as _,
@@ -195,19 +196,7 @@ impl DiskloomApp {
         recent: AnyElement,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut body = v_flex()
-            .gap(px(12.0))
-            .child(
-                v_flex()
-                    .gap(px(6.0))
-                    .p(px(12.0))
-                    .rounded(px(10.0))
-                    .bg(surface())
-                    .child(div().text_color(muted()).child("当前扫描范围"))
-                    .child(selectable_text("scan-root".to_owned(), self.root_label())),
-            )
-            .child(task)
-            .child(recent);
+        let mut body = v_flex().gap(px(12.0)).child(task).child(recent);
         if !self.scanning && (self.scan_terminal.is_some() || !self.findings.is_empty()) {
             body = body.child(
                 Button::new("view-scan-results")
@@ -432,43 +421,76 @@ impl DiskloomApp {
             .into_any_element()
     }
 
-    /// 固定在页面滚动区上方，始终可开始或取消扫描。
+    /// 固定显示扫描范围和目录操作，并在同一位置提供一个任务操作。
     fn scan_controls(&self, cx: &mut Context<Self>) -> AnyElement {
-        h_flex()
-            .flex_wrap()
-            .gap(px(10.0))
+        v_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .flex_shrink_0()
+            .gap(px(8.0))
+            .p(px(12.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(border())
+            .bg(surface())
             .child(
-                Button::new("choose-directory")
-                    .ghost()
-                    .h(px(44.0))
-                    .disabled(!self.can_choose_directory())
-                    .label(if self.choosing_directory {
-                        "等待目录选择…"
-                    } else if cfg!(feature = "mas-sandbox") {
-                        "添加授权目录"
-                    } else {
-                        "选择扫描目录"
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.choose_directory(cx))),
+                v_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap(px(4.0))
+                    .child(div().text_color(muted()).child("当前扫描范围"))
+                    .child(selectable_text("scan-root".to_owned(), self.root_label())),
             )
             .child(
-                Button::new("start-scan")
-                    .primary()
-                    .h(px(44.0))
-                    .min_w(px(176.0))
-                    .disabled(!self.can_start_scan())
-                    .label(self.scan_start_label())
-                    .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx))),
-            )
-            .child(
-                Button::new("cancel-scan")
-                    .ghost()
-                    .h(px(44.0))
-                    .disabled(!self.can_request_cancel())
-                    .label(self.scan_cancel_label())
-                    .on_click(cx.listener(|this, _, _, cx| this.cancel_scan(cx))),
+                h_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(
+                        Button::new("choose-directory")
+                            .ghost()
+                            .h(px(44.0))
+                            .disabled(!self.can_choose_directory())
+                            .label(if self.choosing_directory {
+                                "等待目录选择…"
+                            } else if cfg!(feature = "mas-sandbox") {
+                                "添加授权目录"
+                            } else {
+                                "选择扫描目录"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.choose_directory(cx))),
+                    )
+                    .child(self.scan_action(cx).min_w(px(176.0))),
             )
             .into_any_element()
+    }
+
+    /// 概览和扫描页使用同一任务状态，在固定位置提供开始、取消或等待退出。
+    pub(super) fn scan_action(&self, cx: &mut Context<Self>) -> Button {
+        let (start_id, cancel_id) = if self.active_page == "scan" {
+            ("start-scan", "cancel-scan")
+        } else {
+            ("overview-start-scan", "overview-cancel-scan")
+        };
+        if self.scanning {
+            Button::new(cancel_id)
+                .accessibility_id(cancel_id)
+                .secondary()
+                .h(px(44.0))
+                .disabled(!self.can_request_cancel())
+                .label(self.scan_cancel_label())
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_scan(cx)))
+        } else {
+            Button::new(start_id)
+                .accessibility_id(start_id)
+                .primary()
+                .h(px(44.0))
+                .icon(IconName::Play)
+                .disabled(!self.can_start_scan())
+                .label(self.scan_start_label())
+                .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx)))
+        }
     }
 
     /// 页面标题和操作保持可见，其余内容使用独立的纵向滚动区域。

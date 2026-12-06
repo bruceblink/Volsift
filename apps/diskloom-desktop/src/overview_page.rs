@@ -350,28 +350,6 @@ impl DiskloomApp {
         row.into_any_element()
     }
 
-    /// 扫描期间在同一位置提供取消或等待退出状态。
-    fn scan_action(&self, cx: &mut Context<Self>) -> Button {
-        if self.scanning {
-            Button::new("overview-cancel-scan")
-                .accessibility_id("overview-cancel-scan")
-                .secondary()
-                .h(px(44.0))
-                .disabled(!self.can_request_cancel())
-                .label(self.scan_cancel_label())
-                .on_click(cx.listener(|this, _, _, cx| this.cancel_scan(cx)))
-        } else {
-            Button::new("overview-start-scan")
-                .accessibility_id("overview-start-scan")
-                .primary()
-                .h(px(44.0))
-                .icon(IconName::Play)
-                .disabled(!self.can_start_scan())
-                .label(self.scan_start_label())
-                .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx)))
-        }
-    }
-
     fn scan_state_line(&self) -> AnyElement {
         let phase = self.scan_phase();
         let color = if phase.is_problem() {
