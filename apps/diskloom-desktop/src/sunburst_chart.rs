@@ -1,61 +1,23 @@
 //! GPUI rendering of the report-local sunburst; no filesystem access.
-use std::{cell::RefCell, f64::consts::TAU, path::Path, rc::Rc, sync::Arc};
+use gpui_kit::StatefulInteractiveElement;
+use std::{cell::RefCell, f64::consts::TAU, rc::Rc};
 
-use diskloom_core::usage::{DiskUsageTree, TreeReason, UsageNodeId};
+use diskloom_core::usage::TreeReason;
 use gpui_kit::{
-    AnyElement, IntoElement, ParentElement, PathBuilder, Pixels, Point, Rgba, Styled, Window,
-    canvas, component::v_flex, div, point, px, rgb,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels,
+    Point, Rgba, Styled, Window, canvas, component::v_flex, div, point, px, rgb,
 };
 
 use super::{
-    UsageSnapshot,
+    DiskloomApp,
     overview::format_logical_bytes,
-    path_text::PathText,
-    sunburst::{MAX_SECTORS, Sector, SectorTarget, SunburstLayout, layout},
+    sunburst::{Sector, SectorTarget, SunburstLayout},
+    usage_browser::{HoverSource, Target},
+    usage_browser_view::node_name,
     visual::{canvas as canvas_color, muted, warning},
 };
 
-#[derive(Default, Clone)]
-pub(super) struct SunburstCache(Rc<RefCell<Option<CacheEntry>>>);
-
-struct CacheEntry {
-    version: u64,
-    focus: UsageNodeId,
-    radius: f64,
-    geometry: Rc<SunburstLayout>,
-}
-
-impl SunburstCache {
-    pub(super) fn clear(&self) {
-        self.0.borrow_mut().take();
-    }
-
-    fn geometry(
-        &self,
-        version: u64,
-        tree: &DiskUsageTree,
-        focus: UsageNodeId,
-        radius: f64,
-    ) -> Option<Rc<SunburstLayout>> {
-        if let Some(entry) = self.0.borrow().as_ref()
-            && entry.version == version
-            && entry.focus == focus
-            && entry.radius == radius
-        {
-            return Some(Rc::clone(&entry.geometry));
-        }
-        let geometry = Rc::new(layout(tree, focus, radius, MAX_SECTORS)?);
-        *self.0.borrow_mut() = Some(CacheEntry {
-            version,
-            focus,
-            radius,
-            geometry: Rc::clone(&geometry),
-        });
-        Some(geometry)
-    }
-}
-
-fn completeness_reason(reason: TreeReason) -> &'static str {
+pub(super) fn completeness_reason(reason: TreeReason) -> &'static str {
     match reason {
         TreeReason::Unvisited => "未读取目录",
         TreeReason::EntryLimit => "目录项达到上限",
@@ -136,11 +98,23 @@ fn paint_interval(
     }
 }
 
-fn paint(window: &mut Window, center: Point<Pixels>, geometry: &SunburstLayout) {
+fn paint(
+    window: &mut Window,
+    center: Point<Pixels>,
+    geometry: &SunburstLayout,
+    active: Option<Target>,
+) {
     for sector in &geometry.sectors {
         let angles = sector.painted_angles();
         let (inner, outer) = sector.painted_radii();
-        paint_interval(window, center, (inner, outer), angles, fill_color(sector));
+        let color = fill_color(sector);
+        let highlighted = active == Some(Target::sector(&sector.target));
+        let color = if highlighted {
+            mix(color, rgb(0xF4F6FA), 0.34)
+        } else {
+            color
+        };
+        paint_interval(window, center, (inner, outer), angles, color);
         let marker = ((outer - inner) * 0.16).min(2.0);
         if sector.finding_index.is_some() {
             paint_interval(
@@ -157,16 +131,17 @@ fn paint(window: &mut Window, center: Point<Pixels>, geometry: &SunburstLayout) 
     }
 }
 
-/// Root-only view for P1-S2. P1-S3 will add focus and interaction routing.
-pub(super) fn usage_chart(
-    snapshot: Option<&UsageSnapshot>,
-    cache: &SunburstCache,
-    unavailable: &'static str,
-) -> AnyElement {
-    let Some(snapshot) = snapshot else {
-        cache.clear();
+/// The actual painted center is recorded by prepaint, not inferred from the viewport.
+pub(super) fn usage_chart(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> AnyElement {
+    let Some((snapshot, token, geometry)) = app
+        .usage_snapshot()
+        .zip(app.usage_browser.token())
+        .zip(app.usage_browser.geometry())
+        .map(|((s, t), g)| (s, t, g))
+    else {
         return v_flex()
-            .size_full()
+            .h(px(280.0))
+            .w_full()
             .items_center()
             .justify_center()
             .gap(px(8.0))
@@ -175,7 +150,7 @@ pub(super) fn usage_chart(
                 div()
                     .text_color(muted())
                     .whitespace_normal()
-                    .child(unavailable),
+                    .child(app.usage_chart_unavailable()),
             )
             .child(
                 div()
@@ -186,9 +161,9 @@ pub(super) fn usage_chart(
             )
             .into_any_element();
     };
-    let tree = Arc::clone(&snapshot.tree);
-    let root = tree.root_id();
-    let node = tree.node(root).expect("snapshot root");
+    let tree = &snapshot.tree;
+    let focus = geometry.focus;
+    let node = tree.node(focus).expect("focused directory");
     let partial = !node.completeness().is_complete();
     let bytes = node.measured_bytes();
     let size = if partial && bytes == 0 {
@@ -196,49 +171,40 @@ pub(super) fn usage_chart(
     } else {
         format_logical_bytes(bytes)
     };
-    let name = PathText::new(
-        tree.root()
-            .file_name()
-            .map(Path::new)
-            .unwrap_or(tree.root()),
-    )
-    .text;
-    let detail = if partial {
-        format!(
-            "仅已统计数据 · {}",
-            node.completeness()
-                .reasons()
-                .map(completeness_reason)
-                .collect::<Vec<_>>()
-                .join("、")
-        )
-    } else {
-        "范围内统计完整".to_owned()
-    };
-    let version = snapshot.report_version;
-    let cache = cache.clone();
+    let name = node_name(tree, focus);
+    let active = app
+        .usage_browser
+        .active()
+        .map(|target| app.usage_browser.chart_target(target));
+    let frame = Rc::new(RefCell::new(None::<Point<Pixels>>));
+    let prepaint_frame = Rc::clone(&frame);
+    let hover_frame = Rc::clone(&frame);
+    let click_frame = Rc::clone(&frame);
+    let extent = app.usage_browser.extent();
     let drawing = canvas(
         move |bounds, _, _| {
-            let radius =
-                f64::from(f32::from(bounds.size.width.min(bounds.size.height))) / 2.0 - 4.0;
-            cache.geometry(version, &tree, root, radius)
+            let center = point(
+                bounds.origin.x + bounds.size.width / 2.0,
+                bounds.origin.y + bounds.size.height / 2.0,
+            );
+            // Layout and hit testing share the fixed logical canvas size. Reject
+            // unexpected geometry instead of mapping a click to a different path.
+            let actual = f32::from(bounds.size.width.min(bounds.size.height));
+            *prepaint_frame.borrow_mut() = ((actual - extent).abs() < 0.5).then_some(center);
+            center
         },
-        move |bounds, geometry, window, _| {
-            if let Some(geometry) = geometry {
-                let center = point(
-                    bounds.origin.x + bounds.size.width / 2.0,
-                    bounds.origin.y + bounds.size.height / 2.0,
-                );
-                paint(window, center, &geometry);
+        move |_, center, window, _| {
+            if frame.borrow().is_some() {
+                paint(window, center, &geometry, active);
             }
         },
     )
     .size_full();
     v_flex()
-        .size_full()
+        .w_full()
         .min_w(px(0.0))
-        .min_h(px(0.0))
-        .gap(px(4.0))
+        .items_center()
+        .gap(px(5.0))
         .child(
             div()
                 .text_sm()
@@ -248,10 +214,43 @@ pub(super) fn usage_chart(
         )
         .child(
             div()
+                .id("usage-sunburst")
                 .relative()
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
+                .size(px(extent))
+                .flex_shrink_0()
+                .on_mouse_move(
+                    cx.listener(move |this, event: &gpui_kit::MouseMoveEvent, _, cx| {
+                        let Some(center) = *hover_frame.borrow() else {
+                            return;
+                        };
+                        this.usage_chart_hover(
+                            token,
+                            f64::from(f32::from(event.position.x - center.x)),
+                            f64::from(f32::from(event.position.y - center.y)),
+                            cx,
+                        );
+                    }),
+                )
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if !*hovered {
+                        this.usage_leave(token, HoverSource::Chart, None, cx);
+                    }
+                }))
+                .on_click(
+                    cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                        let Some(center) = *click_frame.borrow() else {
+                            return;
+                        };
+                        let position = event.position();
+                        this.usage_chart_click(
+                            token,
+                            f64::from(f32::from(position.x - center.x)),
+                            f64::from(f32::from(position.y - center.y)),
+                            window,
+                            cx,
+                        );
+                    }),
+                )
                 .child(drawing)
                 .child(
                     v_flex()
@@ -262,20 +261,14 @@ pub(super) fn usage_chart(
                         .items_center()
                         .justify_center()
                         .gap(px(3.0))
-                        .child(
-                            div()
-                                .max_w(px(100.0))
-                                .truncate()
-                                .text_xs()
-                                .child(name.clone()),
-                        )
+                        .child(div().max_w(px(100.0)).truncate().text_xs().child(name))
                         .child(
                             div()
                                 .max_w(px(110.0))
                                 .truncate()
                                 .text_sm()
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .child(size.clone()),
+                                .child(size),
                         )
                         .child(
                             div()
@@ -287,16 +280,10 @@ pub(super) fn usage_chart(
         )
         .child(
             div()
-                .text_sm()
-                .whitespace_normal()
-                .child(format!("{name} · {size}")),
-        )
-        .child(
-            div()
                 .text_xs()
-                .text_color(if partial { warning() } else { muted() })
+                .text_color(muted())
                 .whitespace_normal()
-                .child(detail),
+                .child("白色外边：候选 · 琥珀内边：部分统计 · 半透明：其他小项"),
         )
         .children((bytes == 0).then(|| {
             div()
@@ -309,40 +296,5 @@ pub(super) fn usage_chart(
                     "没有非零逻辑长度；零值不生成扇区。"
                 })
         }))
-        .children((bytes > 0).then(|| {
-            div()
-                .text_xs()
-                .text_color(muted())
-                .whitespace_normal()
-                .child("白色外边：候选 · 琥珀内边：部分统计 · 半透明：其他小项")
-        }))
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use diskloom_core::usage::{TreeLimits, UsageBuilder, UsageKind};
-    use std::ffi::OsStr;
-
-    #[test]
-    fn cache_reuses_only_matching_report_focus_and_radius() {
-        let mut b = UsageBuilder::new(Path::new("/fixture"), 2, TreeLimits::default()).unwrap();
-        let root = b.root_id();
-        b.enumerated(root);
-        b.push(root, OsStr::new("a"), UsageKind::File, Some(8))
-            .unwrap();
-        let tree = b.finish();
-        let cache = SunburstCache::default();
-        let a = cache.geometry(1, &tree, root, 120.0).unwrap();
-        let b = cache.geometry(1, &tree, root, 120.0).unwrap();
-        assert!(Rc::ptr_eq(&a, &b));
-        let changed = cache.geometry(2, &tree, root, 120.0).unwrap();
-        assert!(!Rc::ptr_eq(&a, &changed));
-        let resized = cache.geometry(2, &tree, root, 150.0).unwrap();
-        assert!(!Rc::ptr_eq(&changed, &resized));
-        cache.clear();
-        let new = cache.geometry(2, &tree, root, 150.0).unwrap();
-        assert!(!Rc::ptr_eq(&resized, &new));
-    }
 }
