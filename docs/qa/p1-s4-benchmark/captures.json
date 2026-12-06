@@ -1,0 +1,229 @@
+{
+  "host": "Linux x86_64 Xvfb/Openbox GPUI Kit native X11 windows; software Vulkan",
+  "observations": [
+    {
+      "file": "01-before.jpg",
+      "action": "explicit real fixture selected, no scan yet",
+      "size": "1320x850",
+      "sha256": "82514a2f0403542d899e3e362f27c68beb79ae99ede77fe1de10b142b9c8808f",
+      "suite": "actual-scan",
+      "archived_as": "docs/qa/p1-s4-benchmark/actual-scan-01-before.jpg"
+    },
+    {
+      "file": "02-real-scan.jpg",
+      "action": "normal scan action completed; actual filesystem report",
+      "size": "1320x850",
+      "sha256": "784379389c843f2a14288c72f2b04ad4e7df79fd6cf564a72ef837efc77d8255",
+      "suite": "actual-scan",
+      "archived_as": "docs/qa/p1-s4-benchmark/actual-scan-02-real-scan.jpg"
+    },
+    {
+      "file": "03-real-drill.jpg",
+      "action": "drill first measured directory",
+      "size": "1320x850",
+      "sha256": "dbe832728b6e2a8954bfd378700da24c4d2aa638d5ecb45ddd1a1f1269ed60eb",
+      "suite": "actual-scan",
+      "archived_as": "docs/qa/p1-s4-benchmark/actual-scan-03-real-drill.jpg"
+    },
+    {
+      "file": "04-real-back.jpg",
+      "action": "return from drilled directory",
+      "size": "1320x850",
+      "sha256": "784379389c843f2a14288c72f2b04ad4e7df79fd6cf564a72ef837efc77d8255",
+      "suite": "actual-scan",
+      "archived_as": "docs/qa/p1-s4-benchmark/actual-scan-02-real-scan.jpg"
+    },
+    {
+      "file": "05-compact.jpg",
+      "action": "actual scan report in compact native window",
+      "size": "980x640",
+      "sha256": "95c52c1c15cb55d324d83bd0dbeada32209c3f51a0935c0e8abe3ba35e38cbc5",
+      "suite": "actual-scan",
+      "archived_as": "docs/qa/p1-s4-benchmark/actual-scan-05-compact.jpg"
+    },
+    {
+      "file": "01-root.jpg",
+      "action": "root initial",
+      "size": "1320x850",
+      "sha256": "6a210085927c89df18d3a6c94540aa822d89246bc571320de9923c80f4167e2a",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/01-root.jpg"
+    },
+    {
+      "file": "02-chart-hover.jpg",
+      "action": "hover largest sector",
+      "size": "1320x850",
+      "sha256": "e837b5447297bf158edba0cb30c7f67c5238b638f7baeeb9313dbdb7bf4915b4",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/02-chart-hover.jpg"
+    },
+    {
+      "file": "03-drill.jpg",
+      "action": "click largest sector; hover cleared",
+      "size": "1320x850",
+      "sha256": "1d7a7f0e695a3e6b2ecef101183b362f0f06923b4c6273853a8927fd05717ed4",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/03-drill.jpg"
+    },
+    {
+      "file": "04-center-back.jpg",
+      "action": "click chart center",
+      "size": "1320x850",
+      "sha256": "6a210085927c89df18d3a6c94540aa822d89246bc571320de9923c80f4167e2a",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/01-root.jpg"
+    },
+    {
+      "file": "05-candidate-hover.jpg",
+      "action": "hover candidate row",
+      "size": "1320x850",
+      "sha256": "1b89bf036e325e697f4f938743e22e906708d8ca3429d731c001196191b9ab05",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/05-candidate-hover.jpg"
+    },
+    {
+      "file": "06-candidate-focus.jpg",
+      "action": "click candidate row",
+      "size": "1320x850",
+      "sha256": "7730e7ccd079521a04a2823f4d609f2ee86130df87e81da3d48f00ec902cbdaf",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/06-candidate-focus.jpg"
+    },
+    {
+      "file": "07-preview.jpg",
+      "action": "click add to cleanup preview; no execution",
+      "size": "1320x850",
+      "sha256": "25e0ea6edb2f7cb33b6cf7e4ae30d3dbe5ea2cb572ff77785089a28a357e0ed2",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/07-preview.jpg"
+    },
+    {
+      "file": "08-finding-detail.jpg",
+      "action": "click candidate finding detail",
+      "size": "1320x850",
+      "sha256": "134c352c37b1db5c61d9bb45c86a54645259c965102c757c354a7493efac07e9",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/08-finding-detail.jpg"
+    },
+    {
+      "file": "09-breadcrumb.jpg",
+      "action": "click root breadcrumb",
+      "size": "1320x850",
+      "sha256": "6a210085927c89df18d3a6c94540aa822d89246bc571320de9923c80f4167e2a",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/01-root.jpg"
+    },
+    {
+      "file": "10-aggregate.jpg",
+      "action": "click other-items row",
+      "size": "1320x850",
+      "sha256": "5e5c04d5de2f809c1900cef11e8ad88495958b1b7d8ca78ab82cc3b487c75f2d",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/10-aggregate.jpg"
+    },
+    {
+      "file": "11-keyboard-page.jpg",
+      "action": "21 Down keys after aggregate focus",
+      "size": "1320x850",
+      "sha256": "b7728329e59596f6873e982ba4610a5f6f84e2c806da1440689b6173ff74e9ae",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/11-keyboard-page.jpg"
+    },
+    {
+      "file": "12-keyboard-back.jpg",
+      "action": "Escape closes aggregate",
+      "size": "1320x850",
+      "sha256": "6a210085927c89df18d3a6c94540aa822d89246bc571320de9923c80f4167e2a",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/01-root.jpg"
+    },
+    {
+      "file": "17-keyboard-enter.jpg",
+      "action": "Down then Enter drills first directory",
+      "size": "1320x850",
+      "sha256": "1d7a7f0e695a3e6b2ecef101183b362f0f06923b4c6273853a8927fd05717ed4",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/03-drill.jpg"
+    },
+    {
+      "file": "18-keyboard-parent.jpg",
+      "action": "Escape returns from directory",
+      "size": "1320x850",
+      "sha256": "6a210085927c89df18d3a6c94540aa822d89246bc571320de9923c80f4167e2a",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/01-root.jpg"
+    },
+    {
+      "file": "13-wide.jpg",
+      "action": "root at wide threshold",
+      "size": "1160x735",
+      "sha256": "b9d334a58a21fbfb4c62561afdfde62950187804ed3484be7ee735ad8795be6d",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/13-wide.jpg"
+    },
+    {
+      "file": "19-wide-drill.jpg",
+      "action": "wide threshold chart click",
+      "size": "1160x735",
+      "sha256": "743fd78ab49ef45b17475681210181bf6636c45f6f3036d6e610a11cd2450e13",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/19-wide-drill.jpg"
+    },
+    {
+      "file": "14-compact.jpg",
+      "action": "root at compact minimum",
+      "size": "980x640",
+      "sha256": "9f41419c814923d38763ee445bb6560fa92bad69714fd0dac6e770b8a3e00406",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/14-compact.jpg"
+    },
+    {
+      "file": "20-compact-drill.jpg",
+      "action": "compact chart click",
+      "size": "980x640",
+      "sha256": "a0fed9a190d525cd8e9df97c4ccc7c37929a89cf9900705361093cc3171f0150",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/20-compact-drill.jpg"
+    },
+    {
+      "file": "21-compact-scroll.jpg",
+      "action": "compact scroll exposes list; scan control remains fixed",
+      "size": "980x640",
+      "sha256": "6c5378192a720e973858fd2a612b4e6db8624c114881dd848bb3cee5b742218c",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/21-compact-scroll.jpg"
+    },
+    {
+      "file": "15-partial.jpg",
+      "action": "tree-partial",
+      "size": "1320x850",
+      "sha256": "f37082ddebcaa272a7857fe8a9df3c41557626fa26ef81b8dc80bed1241dd046",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/15-partial.jpg"
+    },
+    {
+      "file": "22-unknown.jpg",
+      "action": "keyboard select unmeasured directory",
+      "size": "1320x850",
+      "sha256": "264203dbf307729aadf7a6318751eef15cff2333d4e5bf5a1d5c2a0e94404d7a",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/22-unknown.jpg"
+    },
+    {
+      "file": "16-zero.jpg",
+      "action": "tree-zero",
+      "size": "1320x850",
+      "sha256": "cd9676d317de4b220cc034650c943b676d8dd9eb3c474e8553c682eb5e07f570",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/16-zero.jpg"
+    },
+    {
+      "file": "23-zero-drill.jpg",
+      "action": "open empty directory without invented sector",
+      "size": "1320x850",
+      "sha256": "cfd28a88d0d9ca2e9a206bdfece3a3d875a5ce7033c36e2bcb065543917c67d6",
+      "suite": "synthetic-regression",
+      "archived_as": "docs/qa/2026-12-06-sunburst-navigation/23-zero-drill.jpg"
+    }
+  ]
+}

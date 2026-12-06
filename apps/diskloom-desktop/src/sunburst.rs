@@ -1,5 +1,5 @@
 //! Pure, read-only hierarchical sunburst geometry. Angles are clockwise from twelve o'clock.
-use std::f64::consts::TAU;
+use std::{cmp::Ordering, f64::consts::TAU};
 
 use diskloom_core::usage::{DiskUsageTree, UsageKind, UsageNodeId};
 
@@ -13,7 +13,7 @@ const RADIAL_GAP: f64 = 1.5;
 pub enum SectorTarget {
     /// A node of the current report.
     Node(UsageNodeId),
-    /// A set of positive-weight direct siblings, in the stable layout order.
+    /// A set of positive-weight direct siblings; members are not sorted until expanded.
     Other {
         /// Their common parent.
         parent: UsageNodeId,
@@ -123,6 +123,15 @@ struct ParentSpan {
     branch: usize,
 }
 
+/// Display order shared by visible sectors and the on-demand member list.
+pub(super) fn rank_nodes(tree: &DiskUsageTree, a: UsageNodeId, b: UsageNodeId) -> Ordering {
+    let a = tree.node(a).expect("child");
+    let b = tree.node(b).expect("child");
+    b.measured_bytes()
+        .cmp(&a.measured_bytes())
+        .then_with(|| a.name().cmp(b.name()))
+}
+
 /// Build a bounded layout from a current tree. Never touches the filesystem.
 /// Only positive measured weights occupy angles. Every displayed parent
 /// partition conserves exact u128 bytes; depth/budget can omit a whole
@@ -165,27 +174,8 @@ pub fn layout(
             let allotment = remaining
                 .saturating_sub(parents.len() - parent_index - 1)
                 .max(1);
-            let mut children: Vec<_> = tree
-                .children(parent.id)
-                .filter(|id| tree.node(*id).is_some_and(|node| node.measured_bytes() > 0))
-                .collect();
-            children.sort_unstable_by(|a, b| {
-                let a = tree.node(*a).expect("child");
-                let b = tree.node(*b).expect("child");
-                b.measured_bytes()
-                    .cmp(&a.measured_bytes())
-                    .then_with(|| a.name().cmp(b.name()))
-            });
-            if children.is_empty() {
-                continue;
-            }
             let total = tree.node(parent.id)?.measured_bytes();
-            let sum: u128 = children
-                .iter()
-                .map(|id| tree.node(*id).expect("child").measured_bytes())
-                .sum();
-            if total == 0 || total != sum {
-                // Never claim a partition for malformed/inconsistent input.
+            if total == 0 {
                 continue;
             }
             let inner = center_radius + level as f64 * thickness;
@@ -196,21 +186,42 @@ pub fn layout(
             };
             let span = parent.end - parent.start;
             let mid_radius = (inner + outer) / 2.0;
-            let eligible = children
-                .iter()
-                .take_while(|id| {
-                    let bytes = tree.node(**id).expect("child").measured_bytes();
-                    span * (bytes as f64 / total as f64) * mid_radius >= MIN_ARC
-                })
-                .count();
-            let individual = if eligible == children.len() && children.len() <= allotment {
-                children.len()
+            // Classify before sorting. Most entries in a wide directory cannot
+            // occupy an individual visible arc. Keep their exact IDs and bytes
+            // without sorting a list the user may never expand.
+            let mut visible = Vec::new();
+            let mut members = Vec::new();
+            let mut sum = 0_u128;
+            for id in tree.children(parent.id) {
+                let child = tree.node(id).expect("child");
+                let bytes = child.measured_bytes();
+                if bytes == 0 {
+                    continue;
+                }
+                sum += bytes;
+                if span * (bytes as f64 / total as f64) * mid_radius >= MIN_ARC {
+                    visible.push(id);
+                } else {
+                    members.push(id);
+                }
+            }
+            if sum != total {
+                // Never claim a partition for malformed/inconsistent input.
+                continue;
+            }
+            let individual = if members.is_empty() && visible.len() <= allotment {
+                visible.len()
             } else {
-                eligible.min(allotment - 1)
+                visible.len().min(allotment - 1)
             };
+            if individual > 0 && individual < visible.len() {
+                visible.select_nth_unstable_by(individual, |a, b| rank_nodes(tree, *a, *b));
+            }
+            members.extend(visible.drain(individual..));
+            visible.sort_unstable_by(|a, b| rank_nodes(tree, *a, *b));
             let mut consumed = 0_u128;
             let mut start = parent.start;
-            for (i, id) in children.iter().take(individual).copied().enumerate() {
+            for (i, id) in visible.into_iter().enumerate() {
                 let item = tree.node(id).expect("child");
                 let bytes = item.measured_bytes();
                 consumed += bytes;
@@ -245,8 +256,7 @@ pub fn layout(
                 }
                 start = end;
             }
-            if individual < children.len() {
-                let members = children.split_off(individual);
+            if !members.is_empty() {
                 let partial = members
                     .iter()
                     .any(|id| !tree.node(*id).expect("child").completeness().is_complete());
@@ -426,6 +436,34 @@ mod tests {
         check_partitions(&t, &all);
         assert!(layout(&t, r, 180.0, 0).unwrap().sectors.is_empty());
     }
+    #[test]
+    fn partition_selects_the_ranked_prefix_and_preserves_exact_members() {
+        let mut b = builder(200);
+        let root = b.root_id();
+        b.enumerated(root);
+        let mut expected = Vec::new();
+        for i in (0..96).rev() {
+            let id = file(&mut b, root, &format!("file-{i:03}"), 100 + (i % 7) as u64);
+            expected.push(id);
+        }
+        let zero = file(&mut b, root, "zero", 0);
+        let tree = b.finish();
+        expected.sort_unstable_by(|a, b| rank_nodes(&tree, *a, *b));
+        let result = layout(&tree, root, 300.0, 5).unwrap();
+        assert_eq!(result.sectors.len(), 5);
+        for (sector, id) in result.sectors[..4].iter().zip(&expected) {
+            assert_eq!(sector.target, SectorTarget::Node(*id));
+        }
+        let SectorTarget::Other { members, .. } = &result.sectors[4].target else {
+            panic!("expected aggregate");
+        };
+        let mut actual = members.clone();
+        actual.sort_unstable_by(|a, b| rank_nodes(&tree, *a, *b));
+        assert_eq!(actual, expected[4..]);
+        assert!(!members.contains(&zero));
+        check_partitions(&tree, &result);
+    }
+
     #[test]
     fn hit_test_matches_angular_and_radial_gaps() {
         let mut b = builder(5);
