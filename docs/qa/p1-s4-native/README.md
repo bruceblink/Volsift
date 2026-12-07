@@ -195,3 +195,14 @@ python3 docs/qa/p1-s4-native/check-native-window-a11y.py --binary target/release
 On Windows use the same build, `target/release/diskloom-desktop.exe` and `docs/qa/p1-s4-native/native-a11y-windows.ps1` as the helper. Choose a new output directory for each run.
 
 Local portable harness tests (unique accessible identity and fixture-integrity changes), Python syntax, Rust formatting and diff checks passed. Native Swift/Windows compilation and actual accessibility interaction are pending CI; do not mark the stage complete from this candidate.
+
+## PR #27 native interaction failures and correction (2026-12-07)
+
+[Run 47810467203](https://github.com/bruceblink/diskloom/actions/runs/47810467203) compiled both native accessibility fixtures and helpers. Linux Release response, the macOS mounted-volume and signed no-grant denial, and both platforms' native build/regression steps passed. The overall run failed; the interaction gate has not passed.
+
+- [macOS failure receipt and last AX tree](https://github.com/bruceblink/diskloom/actions/runs/47810467203/artifacts/16057081210): actual AX start-scan succeeded, the next action was labelled `重新只读扫描`, and the tree contained the real project (8.0 KiB) and 120-byte aggregate. The subsequent AXPress on nav-scan returned success but the observed tree remained the overview. The expected scan-phase observation never occurred. Fixture unchanged.
+- [Windows failure receipt and last UIA tree](https://github.com/bruceblink/diskloom/actions/runs/47810467203/artifacts/16056617862): the expected usage-chart-unavailable ControlType.Text existed with an empty Name, before scan. No scan was invoked in this run. Fixture unchanged.
+
+Source inspection of the locked AccessKit Windows adapter (accesskit_windows 0.34.0 and accesskit_consumer 0.38.0) shows that Role::Label obtains its UIA Name from its value, not its label. The correction supplies both from the actual displayed state. Source inspection of GPUI Fast 0.1.19 shows that default accessible Click falls back to synthetic pointer-down/up at the cached node center when no explicit listener exists. The failed macOS observation is consistent with that route, but does not establish exactly which event was lost. The correction binds an explicit semantic Click handler to the same GPUI Kit button callback used by pointer and keyboard activation, without changing layout, focus, disabled predicates or live report validation. This covers navigation, scan start/cancel, directory rows, ancestor/return controls, pagination and finding detail. No accessibility permission changes, mocks, or weaker assertions are introduced.
+
+The original native interaction gate remains mandatory. Re-run it against the corrected commit; only actual observed states and unchanged fixtures can close the gate. No signed production picker, visual acceptance or physical-input performance pass is inferred.

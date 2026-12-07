@@ -152,6 +152,7 @@ pub(super) fn usage_chart(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> A
                     .role(gpui_kit::Role::Label)
                     .accessibility_id("usage-chart-unavailable")
                     .aria_label(app.usage_chart_unavailable())
+                    .aria_value(app.usage_chart_unavailable())
                     .text_color(muted())
                     .whitespace_normal()
                     .child(app.usage_chart_unavailable()),

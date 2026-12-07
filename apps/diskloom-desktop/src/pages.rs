@@ -12,6 +12,8 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, div, px,
 };
 
+use super::semantic_button::SemanticClick;
+
 use super::finding_list::selectable_text;
 use super::{
     DiskloomApp, border, brand_cyan, canvas, completeness_label, muted, success, surface,
@@ -72,6 +74,7 @@ impl DiskloomApp {
                     .role(Role::Label)
                     .accessibility_id("scan-phase")
                     .aria_label(phase.label())
+                    .aria_value(phase.label())
                     .text_lg()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(color)
@@ -487,7 +490,10 @@ impl DiskloomApp {
                 .h(px(44.0))
                 .disabled(!self.can_request_cancel())
                 .label(self.scan_cancel_label())
-                .on_click(cx.listener(|this, _, _, cx| this.cancel_scan(cx)))
+                .semantic_click(
+                    self.can_request_cancel(),
+                    cx.listener(|this, _, _, cx| this.cancel_scan(cx)),
+                )
         } else {
             Button::new(start_id)
                 .accessibility_id(start_id)
@@ -496,7 +502,10 @@ impl DiskloomApp {
                 .icon(IconName::Play)
                 .disabled(!self.can_start_scan())
                 .label(self.scan_start_label())
-                .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx)))
+                .semantic_click(
+                    self.can_start_scan(),
+                    cx.listener(|this, _, _, cx| this.start_scan(cx)),
+                )
         }
     }
 

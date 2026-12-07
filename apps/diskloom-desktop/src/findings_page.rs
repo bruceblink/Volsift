@@ -10,6 +10,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 
+use super::semantic_button::SemanticClick;
+
 use super::finding_list::{copy_path_button, finding_card, selectable_text};
 use super::findings_browser::CATEGORIES;
 use super::pages::SIZE_LIMITATION;
@@ -252,9 +254,12 @@ impl DiskloomApp {
                                         .ghost()
                                         .h(px(40.0))
                                         .label("查看详情")
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.open_finding_detail(index, window, cx)
-                                        })),
+                                        .semantic_click(
+                                            true,
+                                            cx.listener(move |this, _, window, cx| {
+                                                this.open_finding_detail(index, window, cx)
+                                            }),
+                                        ),
                                 )
                                 .child(copy_path_button(format!("finding-copy-{index}"), finding))
                                 .child(
