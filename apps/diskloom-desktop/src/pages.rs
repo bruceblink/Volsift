@@ -7,7 +7,10 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
-use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui_kit::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, div, px,
+};
 
 use super::finding_list::selectable_text;
 use super::{
@@ -65,6 +68,10 @@ impl DiskloomApp {
             .bg(surface())
             .child(
                 div()
+                    .id("scan-phase")
+                    .role(Role::Label)
+                    .accessibility_id("scan-phase")
+                    .aria_label(phase.label())
                     .text_lg()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(color)

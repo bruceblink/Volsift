@@ -148,6 +148,10 @@ pub(super) fn usage_chart(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> A
             .child(div().text_lg().child("目录空间"))
             .child(
                 div()
+                    .id("usage-chart-unavailable")
+                    .role(gpui_kit::Role::Label)
+                    .accessibility_id("usage-chart-unavailable")
+                    .aria_label(app.usage_chart_unavailable())
                     .text_color(muted())
                     .whitespace_normal()
                     .child(app.usage_chart_unavailable()),

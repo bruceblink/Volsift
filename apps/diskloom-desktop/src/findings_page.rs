@@ -244,6 +244,11 @@ impl DiskloomApp {
                                 .gap(px(8.0))
                                 .child(
                                     Button::new(format!("finding-{index}"))
+                                        .accessibility_id(format!("finding-detail-{index}"))
+                                        .accessibility_label(format!(
+                                            "查看详情：{}",
+                                            super::path_text::PathText::new(&finding.path).text
+                                        ))
                                         .ghost()
                                         .h(px(40.0))
                                         .label("查看详情")

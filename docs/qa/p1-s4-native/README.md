@@ -173,3 +173,25 @@ The scripts create and remove only their own generated temporary fixtures; they 
 ## Remaining P1-S4 gates
 
 Linux Release native input-to-observable-frame performance passed in run 47731926454; native macOS and Windows build/test passed within the documented scope. Remaining: physical/native macOS performance and actual security-scoped sandbox runtime; Windows native window runtime (tree unavailable on the current implementation); macOS actual different-device mounted-volume verification passed in run 47778231068; same-device aliases where applicable remain unverified; external assistive-technology and final cross-platform visual verification. Linux static same-device directory and file bind integration is now verified. Do not claim full acceptance or advance P4-B until remaining gates are resolved or explicitly rescheduled.
+
+## PR #26 native CI follow-up (2026-12-07)
+
+[Run 47792845974](https://github.com/bruceblink/diskloom/actions/runs/47792845974) completed successfully on Linux, macOS and Windows. Its tested tree matches merged main `7e81f06676e9b81c7b7ab82e134c0514c98c08be`. The [isolated ad-hoc signed macOS evidence](https://github.com/bruceblink/diskloom/actions/runs/47792845974/artifacts/16047601561) confirms an ordinary unsandboxed control can read and create fixture files, and the sandboxed QA helper with the unchanged three production entitlements receives four actual EPERM denials for reading and creating files in both ungranted directories. No fixture mutation. This closes the isolated signed no-grant runtime gate, not the production app's real picker and persisted bookmark lifecycle. The Linux Release response rerun again meets the 50 ms P95 gate (200,000-entry aggregate expansion: 46.743098 ms).
+
+## Native accessibility interaction candidate (2026-12-07)
+
+The new driver runs the real GPUI `ui-acceptance` binary on macOS or Windows, with a newly generated real directory fixture and `GPUI_A11Y_ACTIVE=1`. It uses only the launched process's native AX or UI Automation tree and actions. No synthetic report or internal state injection is used. It verifies the initial scan state, invokes the normal scan button, verifies the actual completed state, then navigates on macOS through the project directory, candidate target, back navigation and aggregated small entries. Windows verifies the explicit tree-unavailable fallback and preserved real candidate. Both open the real candidate details and verify fixture contents and directory structure are unchanged. New accessibility identifiers and labels expose existing state/actions without changing authorization or scan semantics.
+
+The Swift helper requires an already-authorized interactive accessibility session (`AXIsProcessTrusted`); it never requests or modifies system permissions. The Windows helper uses Windows UI Automation via Windows PowerShell. Missing permission, window, unique identifier, expected state, or supported invoke action fails the gate rather than substituting mock data. CI preserves the receipt and logs. Neither successful native AX/UIA actions nor a build prove physical mouse/keyboard latency, actual screenshot layout or screen-reader behavior. These require separate evidence. The signed production picker and bookmark lifecycle remain separate.
+
+Reproduce from a native development session:
+
+```bash
+cargo build --locked --release -p diskloom-desktop --features ui-acceptance
+swiftc -swift-version 5 docs/qa/p1-s4-native/native-a11y-macos.swift -o /tmp/diskloom-native-a11y
+python3 docs/qa/p1-s4-native/check-native-window-a11y.py --binary target/release/diskloom-desktop --helper /tmp/diskloom-native-a11y --output /tmp/diskloom-a11y-run
+```
+
+On Windows use the same build, `target/release/diskloom-desktop.exe` and `docs/qa/p1-s4-native/native-a11y-windows.ps1` as the helper. Choose a new output directory for each run.
+
+Local portable harness tests (unique accessible identity and fixture-integrity changes), Python syntax, Rust formatting and diff checks passed. Native Swift/Windows compilation and actual accessibility interaction are pending CI; do not mark the stage complete from this candidate.

@@ -33,7 +33,8 @@ pub(super) fn selectable_text(id: String, text: String) -> Div {
 /// 独立操作按钮避免长路径被单行按钮标签截断。
 pub(super) fn copy_path_button(id: String, finding: &Finding) -> Button {
     let (item, label) = path_clipboard_item(&finding.path);
-    Button::new(id)
+    Button::new(id.clone())
+        .accessibility_id(id)
         .ghost()
         .h(px(40.0))
         .label(label)
