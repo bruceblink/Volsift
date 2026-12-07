@@ -111,6 +111,41 @@ python3 docs/qa/p1-s4-native/check-macos-mounted-volume.py \
 
 Candidate local validation on Linux x86_64 / Rust 1.99.1: both portable parser/criteria tests passed; YAML, macOS shell syntax, Python AST, entitlement-template, Cargo fmt and Git diff checks passed. The actual Release production scanner probe compiled offline and its output parsed against a generated, unmounted fixture (3 entries, 1 finding, 13 candidate bytes, 4 tree nodes, 20 logical bytes, complete, zero warnings). This is not macOS mount evidence. The mount operation requires actual macOS. The native CI candidate also runs the three previously ignored scanner permission cases as a non-root user. This is a different-device mount check, not proof for same-device mount aliases, concurrent replacement or signed sandbox authorization. No native result is claimed before the new job actually executes.
 
+## PR #25 native CI follow-up (2026-12-07)
+
+[Run 47778231068](https://github.com/bruceblink/diskloom/actions/runs/47778231068) passed all three native jobs. Tested head `af15ce9ef0516e687e3c5c8a0253da41815dc063` and merged main `f3830976a8a5e6ba0715db6d0199cc8354a55012` have identical tree `a5a1b5048643f37138d5c4eec0d0fea201cc5eb0`.
+
+- [Actual macOS mounted-volume job](https://github.com/bruceblink/diskloom/actions/runs/47778231068/job/146490575562), [raw JSON artifact](https://github.com/bruceblink/diskloom/actions/runs/47778231068/artifacts/16040303575): macOS 15.8.2 arm64, UID 501. Read-only HFS+ fixture on a different device (16777237 vs. 16777226); scanner SHA-256 `034ac48b7b89daeedd47467b0a413f5393c3bf6ebd283d2642623ddc51721ce8`. Legacy/tree scan both 3 entries, 1 finding, 13 candidate bytes, complete, zero warnings. Parent tree 3 nodes, 7 measured bytes, partial; explicitly mounted root 2 nodes, 13 bytes, complete. Detach and fixture integrity verified. This closes the macOS actual different-device mount check, not same-device alias or concurrent replacement.
+- macOS three formerly ignored non-root permission tests now passed, in addition to the 90 native tests from the other test commands (93 total). Native Release MAS build passed; no signed product UI or bookmark lifecycle test.
+- [Windows native job](https://github.com/bruceblink/diskloom/actions/runs/47778231068/job/146490576064): 22 native tests and Release build/type check passed; no Windows native window test, tree capture remains unsupported.
+- [Linux Release job](https://github.com/bruceblink/diskloom/actions/runs/47778231068/job/146490575963), [raw metrics/screenshots artifact](https://github.com/bruceblink/diskloom/actions/runs/47778231068/artifacts/16041843200): binary SHA-256 `b37e74ac8458470d4d326d9b2d85c2acd8219ce42083b98420517b3ed74d6551`, uploaded ZIP SHA-256 `7c923b68c9da4830fb43b50b3d9e83c3545a1fa2a0332f02c1d3de814b433ed9`. All nine P95 values meet 50 ms, in milliseconds:
+
+| Entries | Hover (60) | Expand (30) | Return (30) |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 14.022221 | 26.702002 | 23.740662 |
+| 100,000 | 14.197896 | 26.988533 | 23.354154 |
+| 200,000 | 14.352471 | 44.475970 | 22.760744 |
+
+## Signed macOS sandbox runtime candidate (pending native CI)
+
+The new [Rust QA example](../../../crates/diskloom-access-macos/examples/p1_s4_sandbox_probe.rs) and [driver](check-macos-sandbox.py) use a newly generated fixture under the test user's home (outside the app container, not a system temp directory), separate random QA bundle identity, ad-hoc local signature, and the **unchanged** production read-only entitlement template. The identical compiled example is first run as a signed control without entitlements to verify normal read and create-new access to both fixture directories. The signed app must then return four actual OS PermissionDenied results (read/create-new for each directory without a grant). Codesign strict verification, exact bundle and executable entitlements, marker integrity, and a successful mode receipt are mandatory. A missing or unexpected denial, signature, timeout or evidence fails CI. No Full Disk Access, sudo, TCC change, distribution signing or store registration is requested.
+
+On a native non-root macOS machine (prefer a disposable test account):
+
+```bash
+cargo build --locked --release -p diskloom-access-macos --example p1_s4_sandbox_probe
+python3 docs/qa/p1-s4-native/test-macos-sandbox.py
+python3 docs/qa/p1-s4-native/check-macos-sandbox.py \
+  --probe target/release/examples/p1_s4_sandbox_probe \
+  --output /tmp/diskloom-sandbox-denial.json
+```
+
+CI runs this no-grant gate, **not** interactive consent. The isolated example is not the signed production desktop. To exercise the actual native picker and production bookmark broker/worker manually, repeat the driver with `--interactive` and a separate evidence output path. Follow its prompts to cancel the first real NSOpenPanel and explicitly choose only its generated `selected` directory in the second. It will require: unchanged catalog and denial after cancel; native read-only bookmark persistence; 100 real scoped scanner/tree cycles with selected marker readable only during the lease, write attempts and sibling access denied, exact 7-byte tree and released admission slot; a fresh process explicitly restoring the saved grant; actual revocation during a scan, cancellation and withheld tree; another fresh process proving removal persisted. The QA container's Foundation-resolved identity and support path must match the random bundle ID before any catalog is opened. Only generated fixture files and that separate QA catalog are used. The driver removes its own fixture/app bundle, not any app container; use a disposable account to avoid leaving QA containers in a normal profile.
+
+The interactive candidate requires a real WindowServer/session and user selection, and ad-hoc signing may not support persistent app-scoped bookmarks on a particular host. A failure is evidence of an unclosed gate, not permission to substitute paths or forge bookmarks. Stable signing, full GPUI desktop/window interaction and visual/performance/assistive-technology checks remain separate. A successful helper test does not satisfy all ADR A3–A6 cases (stale/moved/offline/identity changes, real window close, persistence failure etc.).
+
+Local validation: Linux-hosted Rust 1.99.1 strict Clippy for the actual aarch64-apple-darwin example passed. Formatting, Python syntax, exact entitlement template, workflow YAML/macOS shell and Git diff checks passed. Two new portable signature/fixture predicate tests and two existing mounted-volume parser/criteria tests passed. These are not native signed runtime results.
+
 ## Engineering checks
 
 - Linux workspace: 144 tests passed, zero failed/ignored, including ignored permission cases with all capabilities removed.
@@ -137,4 +172,4 @@ The scripts create and remove only their own generated temporary fixtures; they 
 
 ## Remaining P1-S4 gates
 
-Linux Release native input-to-observable-frame performance passed in run 47731926454; native macOS and Windows build/test passed within the documented scope. Remaining: physical/native macOS performance and actual security-scoped sandbox runtime; Windows native window runtime (tree unavailable on the current implementation); macOS actual mounted-volume verification (new integration candidate pending native run), same-device aliases where applicable; external assistive-technology and final cross-platform visual verification. Linux static same-device directory and file bind integration is now verified. Do not claim full acceptance or advance P4-B until remaining gates are resolved or explicitly rescheduled.
+Linux Release native input-to-observable-frame performance passed in run 47731926454; native macOS and Windows build/test passed within the documented scope. Remaining: physical/native macOS performance and actual security-scoped sandbox runtime; Windows native window runtime (tree unavailable on the current implementation); macOS actual different-device mounted-volume verification passed in run 47778231068; same-device aliases where applicable remain unverified; external assistive-technology and final cross-platform visual verification. Linux static same-device directory and file bind integration is now verified. Do not claim full acceptance or advance P4-B until remaining gates are resolved or explicitly rescheduled.
