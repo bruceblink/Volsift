@@ -90,7 +90,7 @@ The proposed workflow `.github/workflows/p1-s4-native-acceptance.yml` runs Linux
 | 100,000 | 14.285856 | 28.717493 | 24.001199 |
 | 200,000 | 14.181878 | 48.112127 | 25.284088 |
 
-All nine P95 values meet the 50 ms gate. The 200,000-entry expansion margin is 1.887873 ms; retain the gate and report raw values on every rerun. This is not a physical-display latency or macOS performance pass. Historical Debug failures remain valid for their environment.
+All nine P95 values meet the 50 ms gate. The 200,000-entry expansion margin under the historical uniform gate was 1.887873 ms. Continue reporting raw values on every rerun; see the owner-approved current gate policy below. This is not a physical-display latency or macOS performance pass. Historical Debug failures remain valid for their environment.
 
 ### Native macOS and Windows build/test: passed within stated scope
 
@@ -235,3 +235,25 @@ The [macOS failure receipt and last AX tree](https://github.com/bruceblink/diskl
 The next correction requests an explicit window refresh after direct native semantic activation, consistent with the already deferred view-token path. Pointer/keyboard callbacks, authorization, data and stale-token validation remain unchanged. The real-scan UI-acceptance build now records named control IDs at native callback receipt and completion, native window-active state, and navigation source/destination; the native harness explicitly opts into this fixture-only trace. No filesystem paths, bookmark bytes, or file contents are logged by these diagnostics. The harness additionally requires the actual overview scan control and absence of the scan-page phase before continuing to chart assertions. No retries of actions, relaxed expectations, or native permission changes are introduced. If the next run fails, the traces must distinguish absent callback delivery from state change without corresponding AX tree update before further product changes.
 
 Native CI must actually pass on the new commit. Do not infer that the macOS interaction defect has been fixed from this diagnostic correction or earlier Windows/Linux success.
+
+
+## Owner-approved split performance gate (2026-12-07)
+
+The project owner explicitly approved relaxing the aggregate expansion gate. For the shared Linux Release X11 CI at 10k, 100k and 200k real generated entries:
+
+- Hover and Escape collapse: hard P95 limit remains 50 ms.
+- Aggregate expansion: P95 ≤ 50 ms meets the optimization target; 50 < P95 ≤ 100 ms produces an explicit non-blocking warning; P95 > 100 ms fails the job.
+- Keep 60 hover and 30 samples per expansion/collapse action, the existing nearest-rank estimator, all actual state transitions, raw samples, screenshots and fixture constraints. Missing/invalid measurements or incorrect sample counts fail closed. All native AX/UIA interaction, mounted-volume, build/regression and sandbox authorization gates remain unchanged.
+- The JSON artifact records each action's observed P95, target, hard limit, sample counts and verdict. The console emits an Actions warning for a missed optimization target. The old uniform CLI option remains compatible unless the explicit expansion override is supplied.
+
+Historical [run 47837547032](https://github.com/bruceblink/diskloom/actions/runs/47837547032) passed Linux strict Clippy, 81 desktop and 13 shared layout tests, and Windows native UIA. Its [Linux evidence](https://github.com/bruceblink/diskloom/actions/runs/47837547032/artifacts/16066359788) measured the following P95 values in milliseconds:
+
+| Entries | Hover | Expand | Escape collapse |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 14.486371 | 32.542674 | 23.807029 |
+| 100,000 | 14.561973 | 31.386726 | 25.930894 |
+| 200,000 | 14.707173 | 50.939470 | 25.181412 |
+
+The 200k expansion exceeded the then-current 50 ms hard limit. The historical CI conclusion remains failure; under the new policy these numeric measurements would pass with one warning. macOS was cancelled without running, so that run has no macOS acceptance evidence. The new commit requires actual CI and review before merge. This change is a gate-policy adjustment, not a performance optimization or complete P1-S4 acceptance.
+
+Reproduce the pure policy boundary tests with `python3 docs/qa/p1-s4-native/test-performance-gate.py`. For native measurement, retain `--require-p95-ms 50` and add `--require-expand-p95-ms 100 --target-expand-p95-ms 50` to the existing capture command.

@@ -38,6 +38,8 @@ jobs:
           cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-scanner --example p1_s4_probe
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --features ui-acceptance
           sha256sum target/release/diskloom-desktop
+      - name: Performance gate regression tests
+        run: python3 docs/qa/p1-s4-native/test-performance-gate.py
       - name: Real-scan native window response
         # Continue every size even if an earlier measured P95 misses the gate.
         run: |
@@ -46,6 +48,7 @@ jobs:
             dbus-run-session -- python3 docs/qa/p1-s4-native/capture-large-tree.py \
               --binary target/release/diskloom-desktop --profile release \
               --size "$n" --samples 60 --expand-samples 30 --require-p95-ms 50 \
+              --require-expand-p95-ms 100 --target-expand-p95-ms 50 \
               --output "$RUNNER_TEMP/diskloom-native-$n" || status=1
           done
           exit "$status"
