@@ -76,6 +76,41 @@ Extended capture-large-tree.py with explicit build-profile labeling, lavapipe IC
 
 The proposed workflow `.github/workflows/p1-s4-native-acceptance.yml` runs Linux Release real-scan hover/expand/collapse at 10k/100k/200k with a 50 ms threshold, native macOS scanner/access/desktop MAS tests and build, and native Windows scanner/CLI tests and desktop build. It uses read-only repository permissions, pinned official actions, the recorded Rust 1.99.1 toolchain, and temporary synthetic fixtures. It does not enable P4, publish an app, or perform user-file cleanup. CI definitions alone are not execution evidence. GitHub-hosted macOS tests cannot substitute for signed App Sandbox/NSOpenPanel and security-scoped lifecycle acceptance; Windows tree capture remains unavailable under the current implementation.
 
+## GitHub Actions actual native results (2026-12-07)
+
+[Run 47731926454](https://github.com/bruceblink/diskloom/actions/runs/47731926454) completed successfully on all three runners. The tested commit `dcc74e05ff7419e754451dd380218e2700ece4b0` and merged PR #24 commit `fe72f7303f9fa9a144d500610e60b598525b0530` have the identical Git tree `2f6629bce436281e922e16453a1db6df6a186b5c`.
+
+### Linux Release native response: passed
+
+[Actual job log](https://github.com/bruceblink/diskloom/actions/runs/47731926454/job/146343057700); [raw measurements and screenshots artifact 16022437967](https://github.com/bruceblink/diskloom/actions/runs/47731926454/artifacts/16022437967), uploaded ZIP SHA-256 `d611d50bed71bce9870e0ce65ba2210b13062150e8c01a05cd8d40a1a5ae781f`. Rust 1.99.1; Ubuntu 24.04 GitHub-hosted runner; X11 observable frame method as above. Release binary SHA-256 `d43a448c3ba2b9c1534d8ff7b90c9f17cad7b1fc6e31d23c50c3a2f83b5517be`. Log values, milliseconds:
+
+| Entries | Hover P95 (60 samples) | Expand P95 (30 samples) | Escape return P95 (30 samples) |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 14.191832 | 16.944088 | 23.989771 |
+| 100,000 | 14.285856 | 28.717493 | 24.001199 |
+| 200,000 | 14.181878 | 48.112127 | 25.284088 |
+
+All nine P95 values meet the 50 ms gate. The 200,000-entry expansion margin is 1.887873 ms; retain the gate and report raw values on every rerun. This is not a physical-display latency or macOS performance pass. Historical Debug failures remain valid for their environment.
+
+### Native macOS and Windows build/test: passed within stated scope
+
+- [macOS arm64 job](https://github.com/bruceblink/diskloom/actions/runs/47731926454/job/146343057713): access 22, native bookmark bridge 3, CLI 1, core 14, scanner 13, MAS desktop library 37 tests passed (90 total); three scanner permission tests ignored; native Release MAS desktop build and entitlement template check passed. No signed sandbox interaction, real NSOpenPanel or persisted scope lifecycle was tested.
+- [Windows MSVC x64 job](https://github.com/bruceblink/diskloom/actions/runs/47731926454/job/146343057449): CLI 1, core 14, scanner 7 tests passed (22 total); native all-target desktop check and Release build passed. Tree capture remains unavailable on Windows; no native window or accessibility test was performed.
+
+### macOS mounted-volume integration candidate (pending native run)
+
+The new `check-macos-mounted-volume.py` uses the production Release scanner probe, a private temporary HFS+ read-only image, and an actual different-device mountpoint. It verifies legacy/tree scan parity, no mounted bytes counted in the parent tree, partial marking, explicit selection of the mounted root, fixture integrity and successful detach before deleting only the generated temporary directory. It does not elevate privileges, touch user files, modify entitlements or invoke cleanup. Ambiguous attach/detach errors retain the generated fixture and fail the test.
+
+```bash
+cargo build --locked --release -p diskloom-scanner --example p1_s4_probe
+python3 docs/qa/p1-s4-native/test-macos-mounted-volume.py
+python3 docs/qa/p1-s4-native/check-macos-mounted-volume.py \
+  --probe target/release/examples/p1_s4_probe \
+  --output /tmp/diskloom-macos-mounted-volume.json
+```
+
+Candidate local validation on Linux x86_64 / Rust 1.99.1: both portable parser/criteria tests passed; YAML, macOS shell syntax, Python AST, entitlement-template, Cargo fmt and Git diff checks passed. The actual Release production scanner probe compiled offline and its output parsed against a generated, unmounted fixture (3 entries, 1 finding, 13 candidate bytes, 4 tree nodes, 20 logical bytes, complete, zero warnings). This is not macOS mount evidence. The mount operation requires actual macOS. The native CI candidate also runs the three previously ignored scanner permission cases as a non-root user. This is a different-device mount check, not proof for same-device mount aliases, concurrent replacement or signed sandbox authorization. No native result is claimed before the new job actually executes.
+
 ## Engineering checks
 
 - Linux workspace: 144 tests passed, zero failed/ignored, including ignored permission cases with all capabilities removed.
@@ -102,4 +137,4 @@ The scripts create and remove only their own generated temporary fixtures; they 
 
 ## Remaining P1-S4 gates
 
-Release native input-to-observable-frame performance (including aggregate expansion/collapse); physical/native macOS performance and actual security-scoped sandbox runtime; Windows native runtime (tree unavailable on the current implementation); macOS mount-boundary runtime verification; external assistive-technology and final cross-platform visual verification. Linux static same-device directory and file bind integration is now verified. Do not claim full acceptance or advance P4-B until remaining gates are resolved or explicitly rescheduled.
+Linux Release native input-to-observable-frame performance passed in run 47731926454; native macOS and Windows build/test passed within the documented scope. Remaining: physical/native macOS performance and actual security-scoped sandbox runtime; Windows native window runtime (tree unavailable on the current implementation); macOS actual mounted-volume verification (new integration candidate pending native run), same-device aliases where applicable; external assistive-technology and final cross-platform visual verification. Linux static same-device directory and file bind integration is now verified. Do not claim full acceptance or advance P4-B until remaining gates are resolved or explicitly rescheduled.
