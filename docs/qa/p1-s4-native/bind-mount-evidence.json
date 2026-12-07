@@ -1,0 +1,42 @@
+{
+  "namespace_isolated": true,
+  "scanner_cap_eff": "0000000000000000",
+  "same_device": true,
+  "devices": {
+    "selected": 65040,
+    "external-dir": 65040,
+    "external-file": 65040,
+    ".cache": 65040,
+    "bind file": 65040
+  },
+  "legacy": {
+    "mode": "legacy",
+    "entries": 4,
+    "findings": 1,
+    "candidate_bytes": 13,
+    "scan_complete": true,
+    "warnings": 0
+  },
+  "tree": {
+    "mode": "tree",
+    "entries": 4,
+    "findings": 1,
+    "candidate_bytes": 13,
+    "scan_complete": true,
+    "warnings": 0,
+    "nodes": 4,
+    "measured_bytes": 7,
+    "tree_complete": false
+  },
+  "explicit_mount_root": {
+    "mode": "tree",
+    "entries": 1,
+    "findings": 0,
+    "candidate_bytes": 0,
+    "scan_complete": true,
+    "warnings": 0,
+    "nodes": 2,
+    "measured_bytes": 13,
+    "tree_complete": true
+  }
+}

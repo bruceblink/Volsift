@@ -1,0 +1,108 @@
+name: P1-S4 native acceptance
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  RUST_TOOLCHAIN: '1.99.1'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  linux-release:
+    name: Linux Release native response
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang lld pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-cursor-dev libx11-dev libx11-xcb-dev libxi-dev libxrandr-dev libxtst-dev libdbus-1-dev libssl-dev libasound2-dev libudev-dev libvulkan-dev mesa-vulkan-drivers libegl1-mesa-dev xvfb openbox xdotool xclip imagemagick dbus-x11 xdg-desktop-portal xdg-desktop-portal-gtk fonts-noto-cjk
+      - name: Build pinned Release acceptance binary
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          rustc +"$RUST_TOOLCHAIN" -Vv
+          cargo +"$RUST_TOOLCHAIN" fmt --all -- --check
+          cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --features ui-acceptance
+          sha256sum target/release/diskloom-desktop
+      - name: Real-scan native window response
+        # Continue every size even if an earlier measured P95 misses the gate.
+        run: |
+          status=0
+          for n in 10000 100000 200000; do
+            dbus-run-session -- python3 docs/qa/p1-s4-native/capture-large-tree.py \
+              --binary target/release/diskloom-desktop --profile release \
+              --size "$n" --samples 60 --expand-samples 30 --require-p95-ms 50 \
+              --output "$RUNNER_TEMP/diskloom-native-$n" || status=1
+          done
+          exit "$status"
+      - name: Preserve actual measurement evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p1-s4-linux-release
+          path: |
+            ${{ runner.temp }}/diskloom-native-*/metrics.json
+            ${{ runner.temp }}/diskloom-native-*/*.jpg
+            ${{ runner.temp }}/diskloom-native-*/*.log
+          if-no-files-found: warn
+          retention-days: 14
+  macos-native:
+    name: macOS native build and regression
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Host and toolchain
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustc +"$RUST_TOOLCHAIN" -Vv
+      - name: Native scanner, CLI and bookmark-bridge tests
+        run: cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-core -p diskloom-scanner -p diskloom-cli -p diskloom-access -p diskloom-access-macos
+      - name: Native desktop MAS build and tests
+        run: |
+          python3 packaging/macos/check-entitlements.py
+          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-desktop --features mas-sandbox --lib
+          cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --no-default-features --features mas-sandbox
+          shasum -a 256 target/release/diskloom-desktop
+      - name: Record scope of automated evidence
+        run: |
+          echo "Native OS build and tests only. Interactive NSOpenPanel, signed App Sandbox denial and security-scoped bookmark lifecycle still require actual runtime evidence."
+  windows-native:
+    name: Windows native scanner and desktop build
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Host and toolchain
+        run: |
+          cmd.exe /c ver
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustc +"$RUST_TOOLCHAIN" -Vv
+      - name: Native scanner and CLI tests
+        run: cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-core -p diskloom-scanner -p diskloom-cli
+      - name: Native desktop type check and Release build
+        run: |
+          cargo +"$RUST_TOOLCHAIN" check --locked -p diskloom-desktop --all-targets
+          cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop
+      - name: Record scope of automated evidence
+        run: echo "Windows directory tree capture remains unavailable by design; automated native build/tests do not prove window or assistive-technology acceptance."

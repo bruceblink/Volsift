@@ -6,14 +6,26 @@ parser.add_argument("--binary", required=True, type=pathlib.Path)
 parser.add_argument("--output", required=True, type=pathlib.Path)
 parser.add_argument("--size", type=int, choices=[10000,100000,200000], required=True)
 parser.add_argument("--samples", type=int, default=60)
+parser.add_argument("--profile", choices=["debug","release"], default="debug")
+parser.add_argument("--expand-samples", type=int, default=0,
+                    help="optional actual chart-click / Escape transitions")
+parser.add_argument("--require-p95-ms", type=float,
+                    help="fail after writing evidence if any measured P95 exceeds this value")
 args = parser.parse_args()
 assert 20 <= args.samples <= 200
+assert args.expand_samples == 0 or 20 <= args.expand_samples <= 200
+if args.require_p95_ms is not None:
+    assert math.isfinite(args.require_p95_ms) and args.require_p95_ms > 0
 root = args.output.resolve()
 root.mkdir(parents=True, exist_ok=True)
 binary = args.binary.resolve()
 assert binary.is_file()
 env = os.environ.copy()
 env.pop("WAYLAND_DISPLAY", None)
+# Ubuntu and other distributions use different lavapipe ICD filenames.
+icd = next((p for p in sorted(pathlib.Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json")) if p.is_file()), None)
+if icd is None:
+    raise RuntimeError("No lavapipe software Vulkan ICD found")
 children, records = [], []
 
 def run(args, **kw):
@@ -42,6 +54,12 @@ def capture(win, name, action, width=1320, height=850):
         run(["import","-window",win,"-quality","88",str(path)])
         size,mean,colors=subprocess.check_output(["identify","-format","%wx%h %[fx:mean] %k",str(path)],text=True).split()
         if size==f"{width}x{height}" and float(mean)>0.03 and int(colors)>100: break
+        # Some software-rendered X11 windows need an initial expose after
+        # resize. Only retry the pre-scan capture; don't perturb measured state.
+        if name=="01-before" and attempt==3:
+            run(["xdotool","windowsize","--sync",win,str(width+2),str(height+2)])
+            run(["xdotool","windowsize","--sync",win,str(width),str(height)])
+            run(["xdotool","mousemove","--window",win,str(width-50),"80"])
     else: raise RuntimeError("Invalid capture: "+name)
     records.append({"file":path.name,"action":action,"size":size,"sha256":hashlib.sha256(path.read_bytes()).hexdigest()})
     (root/"captures.json").write_text(json.dumps(records,ensure_ascii=False,indent=2)+"\n")
@@ -98,6 +116,10 @@ class X11:
         self.x.XDefaultRootWindow.argtypes=[C.c_void_p];self.x.XDefaultRootWindow.restype=C.c_ulong
         self.x.XTranslateCoordinates.argtypes=[C.c_void_p,C.c_ulong,C.c_ulong,C.c_int,C.c_int,C.POINTER(C.c_int),C.POINTER(C.c_int),C.POINTER(C.c_ulong)]
         self.xt.XTestFakeMotionEvent.argtypes=[C.c_void_p,C.c_int,C.c_int,C.c_int,C.c_ulong]
+        self.xt.XTestFakeButtonEvent.argtypes=[C.c_void_p,C.c_uint,C.c_int,C.c_ulong]
+        self.xt.XTestFakeKeyEvent.argtypes=[C.c_void_p,C.c_uint,C.c_int,C.c_ulong]
+        self.x.XKeysymToKeycode.argtypes=[C.c_void_p,C.c_ulong]
+        self.x.XKeysymToKeycode.restype=C.c_uint
         self.x.XFlush.argtypes=[C.c_void_p]
         self.x.XGetImage.argtypes=[C.c_void_p,C.c_ulong,C.c_int,C.c_int,C.c_uint,C.c_uint,C.c_ulong,C.c_int];self.x.XGetImage.restype=C.c_void_p
         self.x.XGetPixel.argtypes=[C.c_void_p,C.c_int,C.c_int];self.x.XGetPixel.restype=C.c_ulong
@@ -119,6 +141,21 @@ class X11:
             raise RuntimeError("XTEST motion failed")
         self.x.XFlush(self.d)
 
+    def click(self):
+        for down in (1,0):
+            if not self.xt.XTestFakeButtonEvent(self.d,1,down,0):
+                raise RuntimeError("XTEST button failed")
+        self.x.XFlush(self.d)
+
+    def escape(self):
+        key=self.x.XKeysymToKeycode(self.d,0xff1b)
+        if not key:
+            raise RuntimeError("Escape key not mapped")
+        for down in (1,0):
+            if not self.xt.XTestFakeKeyEvent(self.d,key,down,0):
+                raise RuntimeError("XTEST Escape failed")
+        self.x.XFlush(self.d)
+
     def signature(self,points):
         left=min(x for x,y in points);top=min(y for x,y in points)
         width=max(x for x,y in points)-left+1;height=max(y for x,y in points)-top+1
@@ -126,6 +163,15 @@ class X11:
         if not img: raise RuntimeError("XGetImage failed")
         try: return tuple(self.x.XGetPixel(img,x-left,y-top) for x,y in points)
         finally:self.x.XDestroyImage(img)
+
+    def observe_change(self,points,previous,timeout=2):
+        limit=time.monotonic()+timeout
+        while time.monotonic()<limit:
+            current=self.signature(points)
+            if current!=previous:
+                return current
+            time.sleep(.001)
+        raise RuntimeError("Expected distinct rendered state not observed")
 
     def observe(self,points,expected,timeout=2):
         limit=time.monotonic()+timeout
@@ -142,7 +188,7 @@ try:
     profile=root/"profile"
     for part in ["home","config","data","cache","runtime"]: (profile/part).mkdir(parents=True,exist_ok=True)
     (profile/"runtime").chmod(0o700)
-    env.update(HOME=str(profile/"home"),XDG_CONFIG_HOME=str(profile/"config"),XDG_DATA_HOME=str(profile/"data"),XDG_CACHE_HOME=str(profile/"cache"),XDG_RUNTIME_DIR=str(profile/"runtime"),XDG_CURRENT_DESKTOP="LXQt",LIBGL_ALWAYS_SOFTWARE="1",VK_ICD_FILENAMES="/usr/share/vulkan/icd.d/lvp_icd.json")
+    env.update(HOME=str(profile/"home"),XDG_CONFIG_HOME=str(profile/"config"),XDG_DATA_HOME=str(profile/"data"),XDG_CACHE_HOME=str(profile/"cache"),XDG_RUNTIME_DIR=str(profile/"runtime"),XDG_CURRENT_DESKTOP="LXQt",LIBGL_ALWAYS_SOFTWARE="1",VK_ICD_FILENAMES=str(icd))
     xv=subprocess.Popen(["Xvfb",env["DISPLAY"],"-screen","0","1600x1000x24","-nolisten","tcp"],stdout=(root/"xvfb.log").open("wb"),stderr=subprocess.STDOUT);children.append(xv)
     for _ in range(40):
         if xv.poll() is not None: raise RuntimeError("Xvfb exited")
@@ -203,18 +249,71 @@ try:
                     time.sleep(.05)
                 after=rss(proc.pid)
                 capture(win,"04-after","completed alternating hover measurements")
+                expand_samples=[]
+                expand_signatures=None
+                if args.expand_samples:
+                    # Group hover anchor is already validated by the two chart
+                    # states. The right-side member list changes on activation.
+                    list_points=[(x,y) for x in (600,640,690,760,840,960,1080,1210)
+                                 for y in (238,250,267,283,303,323,350,375,402,429,458,485)]
+                    x11.move(positions[1]);time.sleep(.4)
+                    initial_closed=x11.signature(list_points)
+                    x11.click()
+                    x11.observe_change(list_points,initial_closed)
+                    time.sleep(.35)
+                    opened=x11.signature(list_points)
+                    capture(win,"05-expanded","actual aggregate expanded member list")
+                    x11.escape()
+                    x11.observe_change(list_points,opened)
+                    time.sleep(.35)
+                    closed=x11.signature(list_points)
+                    capture(win,"06-collapsed","actual Escape returns to directory list")
+                    if opened==closed:
+                        raise RuntimeError("Expanded and closed states are not distinct")
+                    # Prevalidate repeatability before accepting timing samples.
+                    x11.click();x11.observe(list_points,opened);time.sleep(.2)
+                    x11.escape();x11.observe(list_points,closed);time.sleep(.2)
+                    expand_signatures={"points":list_points,"expanded":opened,"closed":closed}
+                    for i in range(args.expand_samples):
+                        if x11.signature(list_points)!=closed:
+                            raise RuntimeError("Aggregate closed state was not stable")
+                        start=time.monotonic_ns()
+                        x11.click()
+                        end=x11.observe(list_points,opened)
+                        expand_samples.append({"index":i,"action":"expand","elapsed_ns":end-start})
+                        time.sleep(.1)
+                        if x11.signature(list_points)!=opened:
+                            raise RuntimeError("Aggregate open state was not stable")
+                        start=time.monotonic_ns()
+                        x11.escape()
+                        end=x11.observe(list_points,closed)
+                        expand_samples.append({"index":i,"action":"collapse","elapsed_ns":end-start})
+                        time.sleep(.1)
+                    after=rss(proc.pid)
             finally:
                 x11.close()
             result={"entries":args.size,"fixture_logical_bytes":logical,
-                    "profile":"debug ui-acceptance native GPUI process; no synthetic report",
+                    "profile":args.profile+" ui-acceptance native GPUI process; no synthetic report",
+                    "host":{"kernel":os.uname().release,"machine":os.uname().machine,
+                            "logical_cpus":os.cpu_count(),"icd":str(icd),
+                            "cpu_max":pathlib.Path("/sys/fs/cgroup/cpu.max").read_text().strip() if pathlib.Path("/sys/fs/cgroup/cpu.max").exists() else None},
                     "binary_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),
                     "method":"monotonic time immediately before XTEST motion to first XGetImage match with prevalidated distinct stable chart pixel signatures; 1ms polling sleep, includes X server round trips, not physical display scanout",
                     "points":points,"anchors":anchors,"signatures":signatures,
                     "rss_kib":{"before_scan":initial,"after_scan":scanned,"after_hover":after},
                     "hover":distribution([r["elapsed_ns"]/1e6 for r in samples]),"samples":samples,
-                    "captures":records}
+                    "captures":records,"expand_signatures":expand_signatures,
+                    "expand_samples":expand_samples}
+            if expand_samples:
+                for action in ("expand","collapse"):
+                    result[action]=distribution([r["elapsed_ns"]/1e6 for r in expand_samples if r["action"]==action])
             (root/"metrics.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
-            print(json.dumps({k:v for k,v in result.items() if k not in ("samples","captures")},ensure_ascii=False,indent=2))
+            print(json.dumps({k:v for k,v in result.items() if k not in ("samples","captures","expand_samples","expand_signatures")},ensure_ascii=False,indent=2))
+            if args.require_p95_ms is not None:
+                failed=[name for name in ("hover","expand","collapse")
+                        if name in result and result[name]["p95_ms"]>args.require_p95_ms]
+                if failed:
+                    raise RuntimeError("P95 limit not met: "+", ".join(failed))
         finally:stop(proc)
 finally:
     for p in reversed(children): stop(p)
