@@ -73,7 +73,8 @@ def run_test(binary, helper, output):
         for i in range(120):
             (root / f"small-{i:03}").write_bytes(b"x")
         before = manifest(root)
-        env = dict(os.environ, GPUI_A11Y_ACTIVE="1", DISKLOOM_UI_SCENARIO="real-tree",
+        env = dict(os.environ, GPUI_A11Y_ACTIVE="1", DISKLOOM_UI_TRACE_A11Y="1",
+                   DISKLOOM_UI_SCENARIO="real-tree",
                    DISKLOOM_UI_REAL_SCAN_ROOT=str(root), DISKLOOM_UI_PAGE="overview")
         with (output / "desktop.log").open("wb") as log:
             proc = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -133,6 +134,10 @@ def run_test(binary, helper, output):
                 invoke("nav-scan")
                 wait("scan-phase", "扫描完成")
                 invoke("nav-overview")
+                # Assert the actual page transition independently of the
+                # platform-specific chart contents before further actions.
+                wait("overview-start-scan", "重新只读扫描", enabled=True)
+                wait("scan-phase", absent=True)
                 if system == "Darwin":
                     wait("usage-row-0-0", "project；目录")
                     invoke("usage-row-0-0")

@@ -217,6 +217,10 @@ fn nav_button(
         .semantic_click(
             true,
             cx.listener(move |app, _, _, cx| {
+                #[cfg(feature = "ui-acceptance")]
+                if app.acceptance_real_scan {
+                    eprintln!("P1_S4_NAV from={} to={key}", app.active_page);
+                }
                 app.active_page = key.to_owned();
                 app.clear_activity_confirm = false;
                 cx.notify();

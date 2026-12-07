@@ -136,6 +136,7 @@ P1-S 首版目录树采用按路径统计普通文件逻辑字节数（metadata.
 - [PR #27 首轮 CI 47810467203](https://github.com/bruceblink/diskloom/actions/runs/47810467203) 失败：macOS 实际扫描及真实目录树已观察到，但 AX 导航未切换页面；Windows 静态文本 UIA Name 为空，尚未启动扫描。两端夹具未修改。补充真实状态文本值及独立语义点击回调，保留原有禁用和报告校验，等待原生复验。
 - [PR #27 第二轮 CI 47815549538](https://github.com/bruceblink/diskloom/actions/runs/47815549538)：Windows 实际 UIA 全流程和夹具完整性通过，最终 CP1252 控制台输出失败；macOS AX 扫描、下钻、返回及聚合通过，仅发现项详情抽屉未观察到。修复控制台 Unicode 序列化和详情抽屉打开时序，保留真实报告身份校验，并显式预检既有 AX 信任，不申请权限、不跳过验收。等待原生复验。
 - [PR #27 第三轮 CI 47823597829](https://github.com/bruceblink/diskloom/actions/runs/47823597829)：Windows 原生 UIA 完整流程通过；Linux Release 与 macOS 原生回归、挂载、签名拒绝通过；macOS AX 在返回上级时未更新目录状态，未到达详情抽屉。补充视图代次隔离、令牌校验后的语义动作分发、回归及诊断，等待真实复验。
+- [PR #27 第四轮 CI 47831906562](https://github.com/bruceblink/diskloom/actions/runs/47831906562)：Linux 严格 Clippy、81 项桌面测试、13 项共享布局测试与九组 Release P95 通过；Windows UIA 通过；macOS AX 返回概览动作后仍停留扫描页，尚未进入下钻。本轮补充语义动作后的显式重绘、夹具专用动作回调诊断及页面转换断言，未确认故障根因，等待原生复验。
 - 剩余门槛：macOS 原生性能、签名生产应用交互授权生命周期、适用的同设备挂载别名、macOS/Windows 原生窗口与辅助技术端到端及最终平台视觉验收（Windows 目录树暂不可用）。Linux Debug 大树内存、极端路径剪贴板及静态同设备目录/文件 bind mount 已测，不代表其他平台和并发挂载替换安全。2026-12-07 项目所有者再次明确先完成 P1-S4 验收，再进行下一步；P1-S4 保持唯一当前阶段，P4-B 暂停；不得以合并或 CI 定义替代实际验收。
 
 ## 容量刷新和任务计时说明（P1）
