@@ -92,6 +92,21 @@ jobs:
           path: ${{ runner.temp }}/diskloom-macos-mounted-volume.json
           if-no-files-found: warn
           retention-days: 14
+      - name: Actual ad-hoc signed read-only sandbox denial
+        run: |
+          python3 docs/qa/p1-s4-native/test-macos-sandbox.py
+          cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-access-macos --example p1_s4_sandbox_probe
+          python3 docs/qa/p1-s4-native/check-macos-sandbox.py \
+            --probe target/release/examples/p1_s4_sandbox_probe \
+            --output "$RUNNER_TEMP/diskloom-macos-sandbox.json"
+      - name: Preserve signed sandbox probe evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p1-s4-macos-sandbox
+          path: ${{ runner.temp }}/diskloom-macos-sandbox.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Native desktop MAS build and tests
         run: |
           python3 packaging/macos/check-entitlements.py
@@ -100,7 +115,7 @@ jobs:
           shasum -a 256 target/release/diskloom-desktop
       - name: Record scope of automated evidence
         run: |
-          echo "Native OS build and tests only. Interactive NSOpenPanel, signed App Sandbox denial and security-scoped bookmark lifecycle still require actual runtime evidence."
+          echo "Native builds, regressions, mounted volume and isolated signed denial probe only. Interactive production window, real NSOpenPanel, stable-signing bookmark lifecycle and assistive technology still require actual runtime evidence."
   windows-native:
     name: Windows native scanner and desktop build
     runs-on: windows-2025
