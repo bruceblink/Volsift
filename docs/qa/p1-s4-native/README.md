@@ -42,6 +42,40 @@ New scanner tests: mountpoint parsing for same-device entries, root exclusion, c
 
 An isolated private mount namespace was successfully created. The subsequent actual bind mount of an owned temporary source was rejected by the kernel/tool with `mount: must be superuser to use mount`. No elevation was attempted. The real bind-mount integration check is therefore **not executed successfully**. It remains necessary in a permitted isolated Linux environment; the kernel-table snapshot is not a race-proof traversal authorization mechanism. macOS same-device mount behavior remains unverified.
 
+## Follow-up acceptance (2026-12-07)
+
+Baseline: PR #23, commit `55e513c892172cc5270d8686bccc9a67e4fc3b1d`. The project owner explicitly requires P1-S4 acceptance before any P4-B implementation.
+
+### Actual same-device bind mounts: Linux passed
+
+[Reproducible integration test](check-bind-mount.py) and [actual result](bind-mount-evidence.json). The test creates a private user/mount namespace with the invoking UID mapped to namespace root, without sudo or host root. All mount sources and targets are owned temporary fixtures. Before starting the Release scanner probe, all capabilities are removed; CapEff is zero. Both the directory bind and file bind have the same device identity as the selected root, and the mounted inode identities match their respective source objects. The test asserts exact results:
+
+- Legacy scan and tree-enabled scan: 4 entries, 1 candidate, 13 candidate bytes, completed, zero warnings.
+- Directory tree: 4 retained nodes, 7 local logical bytes, explicitly partial. The 13-byte bound directory and 19-byte bound file do not contribute to the tree.
+- Explicitly selecting the mounted directory as the root: 2 nodes, 13 bytes, complete.
+- Both actual mounts were removed in the private namespace. No host mount, user file, application cleanup, or write grant was changed.
+
+The prior denied mount attempt remains historical evidence. This follow-up closes the static same-device Linux bind-mount integration gap, not the residual concurrent mount-substitution threat or macOS runtime gap.
+
+Reproduce using the production Release scanner probe:
+
+```bash
+cargo build --locked --release -p diskloom-scanner --example p1_s4_probe
+python3 docs/qa/p1-s4-native/check-bind-mount.py \
+  --probe target/release/examples/p1_s4_probe \
+  --output /tmp/diskloom-bind-mount-evidence.json
+```
+
+### Native click/return measurement pilot: functional pass, latency not met
+
+Extended capture-large-tree.py with explicit build-profile labeling, lavapipe ICD discovery, pre-scan black-frame recovery, actual XTEST aggregate click and Escape transitions, prevalidated distinct list pixel signatures, and an optional strict P95 threshold. The initial black-frame run was rejected. A retry on the existing verified Debug acceptance binary and 10,000 generated real entries produced 20 hover, 20 expansion and 20 collapse samples; all transitions completed. P95: hover 55.726 ms, aggregate expand 76.750 ms, Escape collapse 103.075 ms. All exceed 50 ms. The actual application peak RSS was 264,960 KiB after these interactions. The aggregate screenshot contains 8,997 members (450 pages); Escape returns to the root list. These are debug X11-observable transitions, not Release acceptance or physical display latency.
+
+[Raw samples, signatures and captured image hashes](debug-expansion-pilot/metrics.json); [expanded member list](debug-expansion-pilot/05-expanded.jpg); [returned root list](debug-expansion-pilot/06-collapsed.jpg).
+
+### Native platform CI entry
+
+The proposed workflow `.github/workflows/p1-s4-native-acceptance.yml` runs Linux Release real-scan hover/expand/collapse at 10k/100k/200k with a 50 ms threshold, native macOS scanner/access/desktop MAS tests and build, and native Windows scanner/CLI tests and desktop build. It uses read-only repository permissions, pinned official actions, the recorded Rust 1.99.1 toolchain, and temporary synthetic fixtures. It does not enable P4, publish an app, or perform user-file cleanup. CI definitions alone are not execution evidence. GitHub-hosted macOS tests cannot substitute for signed App Sandbox/NSOpenPanel and security-scoped lifecycle acceptance; Windows tree capture remains unavailable under the current implementation.
+
 ## Engineering checks
 
 - Linux workspace: 144 tests passed, zero failed/ignored, including ignored permission cases with all capabilities removed.
@@ -68,4 +102,4 @@ The scripts create and remove only their own generated temporary fixtures; they 
 
 ## Remaining P1-S4 gates
 
-Release native input-to-present performance (including click/aggregate expansion, not just hover); physical/native macOS performance and actual security-scoped sandbox runtime; Windows native runtime (tree unavailable on the current implementation); actual same-device mount integration; external assistive-technology and final cross-platform visual verification. Do not claim full acceptance or advance P4-B until remaining gates are resolved or explicitly rescheduled.
+Release native input-to-observable-frame performance (including aggregate expansion/collapse); physical/native macOS performance and actual security-scoped sandbox runtime; Windows native runtime (tree unavailable on the current implementation); macOS mount-boundary runtime verification; external assistive-technology and final cross-platform visual verification. Linux static same-device directory and file bind integration is now verified. Do not claim full acceptance or advance P4-B until remaining gates are resolved or explicitly rescheduled.
