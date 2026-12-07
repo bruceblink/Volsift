@@ -135,6 +135,7 @@ P1-S 首版目录树采用按路径统计普通文件逻辑字节数（metadata.
 - 新增 macOS AX 与 Windows UI Automation 原生交互验收候选，使用真实临时目录、正常扫描入口、真实状态和稳定可访问标识。macOS 验证下钻、返回及聚合；Windows 验证目录树不可用时的候选保留。脚本不能代替实际原生执行证据；不申请辅助功能权限，不执行清理。
 - [PR #27 首轮 CI 47810467203](https://github.com/bruceblink/diskloom/actions/runs/47810467203) 失败：macOS 实际扫描及真实目录树已观察到，但 AX 导航未切换页面；Windows 静态文本 UIA Name 为空，尚未启动扫描。两端夹具未修改。补充真实状态文本值及独立语义点击回调，保留原有禁用和报告校验，等待原生复验。
 - [PR #27 第二轮 CI 47815549538](https://github.com/bruceblink/diskloom/actions/runs/47815549538)：Windows 实际 UIA 全流程和夹具完整性通过，最终 CP1252 控制台输出失败；macOS AX 扫描、下钻、返回及聚合通过，仅发现项详情抽屉未观察到。修复控制台 Unicode 序列化和详情抽屉打开时序，保留真实报告身份校验，并显式预检既有 AX 信任，不申请权限、不跳过验收。等待原生复验。
+- [PR #27 第三轮 CI 47823597829](https://github.com/bruceblink/diskloom/actions/runs/47823597829)：Windows 原生 UIA 完整流程通过；Linux Release 与 macOS 原生回归、挂载、签名拒绝通过；macOS AX 在返回上级时未更新目录状态，未到达详情抽屉。补充视图代次隔离、令牌校验后的语义动作分发、回归及诊断，等待真实复验。
 - 剩余门槛：macOS 原生性能、签名生产应用交互授权生命周期、适用的同设备挂载别名、macOS/Windows 原生窗口与辅助技术端到端及最终平台视觉验收（Windows 目录树暂不可用）。Linux Debug 大树内存、极端路径剪贴板及静态同设备目录/文件 bind mount 已测，不代表其他平台和并发挂载替换安全。2026-12-07 项目所有者再次明确先完成 P1-S4 验收，再进行下一步；P1-S4 保持唯一当前阶段，P4-B 暂停；不得以合并或 CI 定义替代实际验收。
 
 ## 容量刷新和任务计时说明（P1）

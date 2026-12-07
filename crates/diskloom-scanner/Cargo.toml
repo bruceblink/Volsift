@@ -16,6 +16,8 @@ file-id = { package = "rolldown-file-id", version = "=0.2.12" }
 
 [dev-dependencies]
 tempfile = "3"
+# Shared production layout tests use UUIDs for isolated temporary fixtures.
+uuid = { version = "1", features = ["v4"] }
 
 [lints]
 workspace = true

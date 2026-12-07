@@ -35,6 +35,7 @@ jobs:
           cargo +"$RUST_TOOLCHAIN" fmt --all -- --check
           cargo +"$RUST_TOOLCHAIN" clippy --locked --release -p diskloom-desktop --features ui-acceptance --all-targets --no-deps -- -D warnings
           cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-desktop --features ui-acceptance --lib
+          cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-scanner --example p1_s4_probe
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --features ui-acceptance
           sha256sum target/release/diskloom-desktop
       - name: Real-scan native window response

@@ -26,6 +26,43 @@ pub(super) trait SemanticClick {
         enabled: bool,
         handler: impl Fn(&(), &mut Window, &mut App) + 'static,
     ) -> Self;
+
+    /// Only for callbacks that validate their captured report/view token.
+    fn semantic_click_deferred(
+        self,
+        enabled: bool,
+        handler: impl Fn(&(), &mut Window, &mut App) + 'static,
+    ) -> Self;
+}
+
+fn bind_semantic_click(
+    button: Button,
+    enabled: bool,
+    deferred: bool,
+    handler: impl Fn(&(), &mut Window, &mut App) + 'static,
+) -> Button {
+    if !enabled {
+        return button;
+    }
+    let handler = Rc::new(handler);
+    let pointer_handler = Rc::clone(&handler);
+    let button = button.on_click(move |_, window, cx| pointer_handler(&(), window, cx));
+    StatefulButton(button)
+        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+            if deferred {
+                // GPUI temporarily removes this node's listener during
+                // dispatch. Finish dispatch before changing view/focus.
+                // These handlers validate their captured ViewToken again.
+                let handler = Rc::clone(&handler);
+                window.defer(cx, move |window, cx| {
+                    handler(&(), window, cx);
+                    window.refresh();
+                });
+            } else {
+                handler(&(), window, cx);
+            }
+        })
+        .0
 }
 
 impl SemanticClick for Button {
@@ -34,18 +71,14 @@ impl SemanticClick for Button {
         enabled: bool,
         handler: impl Fn(&(), &mut Window, &mut App) + 'static,
     ) -> Self {
-        if !enabled {
-            // Do not register an accessible or pointer action for a disabled
-            // control. Callers must also retain their live state validation.
-            return self;
-        }
-        let handler = Rc::new(handler);
-        let pointer_handler = Rc::clone(&handler);
-        let button = self.on_click(move |_, window, cx| pointer_handler(&(), window, cx));
-        StatefulButton(button)
-            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-                handler(&(), window, cx);
-            })
-            .0
+        bind_semantic_click(self, enabled, false, handler)
+    }
+
+    fn semantic_click_deferred(
+        self,
+        enabled: bool,
+        handler: impl Fn(&(), &mut Window, &mut App) + 'static,
+    ) -> Self {
+        bind_semantic_click(self, enabled, true, handler)
     }
 }
