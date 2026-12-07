@@ -73,6 +73,25 @@ jobs:
           rustc +"$RUST_TOOLCHAIN" -Vv
       - name: Native scanner, CLI and bookmark-bridge tests
         run: cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-core -p diskloom-scanner -p diskloom-cli -p diskloom-access -p diskloom-access-macos
+      - name: Native unprivileged permission regressions
+        run: |
+          test "$(id -u)" -ne 0
+          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-scanner -- --ignored
+      - name: Actual read-only mounted volume boundary
+        run: |
+          python3 docs/qa/p1-s4-native/test-macos-mounted-volume.py
+          cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-scanner --example p1_s4_probe
+          python3 docs/qa/p1-s4-native/check-macos-mounted-volume.py \
+            --probe target/release/examples/p1_s4_probe \
+            --output "$RUNNER_TEMP/diskloom-macos-mounted-volume.json"
+      - name: Preserve mounted volume evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p1-s4-macos-mounted-volume
+          path: ${{ runner.temp }}/diskloom-macos-mounted-volume.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Native desktop MAS build and tests
         run: |
           python3 packaging/macos/check-entitlements.py
