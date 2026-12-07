@@ -90,7 +90,7 @@ The proposed workflow `.github/workflows/p1-s4-native-acceptance.yml` runs Linux
 | 100,000 | 14.285856 | 28.717493 | 24.001199 |
 | 200,000 | 14.181878 | 48.112127 | 25.284088 |
 
-All nine P95 values meet the 50 ms gate. The 200,000-entry expansion margin is 1.887873 ms; retain the gate and report raw values on every rerun. This is not a physical-display latency or macOS performance pass. Historical Debug failures remain valid for their environment.
+All nine P95 values meet the 50 ms gate. The 200,000-entry expansion margin under the historical uniform gate was 1.887873 ms. Continue reporting raw values on every rerun; see the owner-approved current gate policy below. This is not a physical-display latency or macOS performance pass. Historical Debug failures remain valid for their environment.
 
 ### Native macOS and Windows build/test: passed within stated scope
 
@@ -173,3 +173,87 @@ The scripts create and remove only their own generated temporary fixtures; they 
 ## Remaining P1-S4 gates
 
 Linux Release native input-to-observable-frame performance passed in run 47731926454; native macOS and Windows build/test passed within the documented scope. Remaining: physical/native macOS performance and actual security-scoped sandbox runtime; Windows native window runtime (tree unavailable on the current implementation); macOS actual different-device mounted-volume verification passed in run 47778231068; same-device aliases where applicable remain unverified; external assistive-technology and final cross-platform visual verification. Linux static same-device directory and file bind integration is now verified. Do not claim full acceptance or advance P4-B until remaining gates are resolved or explicitly rescheduled.
+
+## PR #26 native CI follow-up (2026-12-07)
+
+[Run 47792845974](https://github.com/bruceblink/diskloom/actions/runs/47792845974) completed successfully on Linux, macOS and Windows. Its tested tree matches merged main `7e81f06676e9b81c7b7ab82e134c0514c98c08be`. The [isolated ad-hoc signed macOS evidence](https://github.com/bruceblink/diskloom/actions/runs/47792845974/artifacts/16047601561) confirms an ordinary unsandboxed control can read and create fixture files, and the sandboxed QA helper with the unchanged three production entitlements receives four actual EPERM denials for reading and creating files in both ungranted directories. No fixture mutation. This closes the isolated signed no-grant runtime gate, not the production app's real picker and persisted bookmark lifecycle. The Linux Release response rerun again meets the 50 ms P95 gate (200,000-entry aggregate expansion: 46.743098 ms).
+
+## Native accessibility interaction candidate (2026-12-07)
+
+The new driver runs the real GPUI `ui-acceptance` binary on macOS or Windows, with a newly generated real directory fixture and `GPUI_A11Y_ACTIVE=1`. It uses only the launched process's native AX or UI Automation tree and actions. No synthetic report or internal state injection is used. It verifies the initial scan state, invokes the normal scan button, verifies the actual completed state, then navigates on macOS through the project directory, candidate target, back navigation and aggregated small entries. Windows verifies the explicit tree-unavailable fallback and preserved real candidate. Both open the real candidate details and verify fixture contents and directory structure are unchanged. New accessibility identifiers and labels expose existing state/actions without changing authorization or scan semantics.
+
+The Swift helper requires an already-authorized interactive accessibility session (`AXIsProcessTrusted`); it never requests or modifies system permissions. The Windows helper uses Windows UI Automation via Windows PowerShell. Missing permission, window, unique identifier, expected state, or supported invoke action fails the gate rather than substituting mock data. CI preserves the receipt and logs. Neither successful native AX/UIA actions nor a build prove physical mouse/keyboard latency, actual screenshot layout or screen-reader behavior. These require separate evidence. The signed production picker and bookmark lifecycle remain separate.
+
+Reproduce from a native development session:
+
+```bash
+cargo build --locked --release -p diskloom-desktop --features ui-acceptance
+swiftc -swift-version 5 docs/qa/p1-s4-native/native-a11y-macos.swift -o /tmp/diskloom-native-a11y
+python3 docs/qa/p1-s4-native/check-native-window-a11y.py --binary target/release/diskloom-desktop --helper /tmp/diskloom-native-a11y --output /tmp/diskloom-a11y-run
+```
+
+On Windows use the same build, `target/release/diskloom-desktop.exe` and `docs/qa/p1-s4-native/native-a11y-windows.ps1` as the helper. Choose a new output directory for each run.
+
+Local portable harness tests (unique accessible identity and fixture-integrity changes), Python syntax, Rust formatting and diff checks passed. Native Swift/Windows compilation and actual accessibility interaction are pending CI; do not mark the stage complete from this candidate.
+
+## PR #27 native interaction failures and correction (2026-12-07)
+
+[Run 47810467203](https://github.com/bruceblink/diskloom/actions/runs/47810467203) compiled both native accessibility fixtures and helpers. Linux Release response, the macOS mounted-volume and signed no-grant denial, and both platforms' native build/regression steps passed. The overall run failed; the interaction gate has not passed.
+
+- [macOS failure receipt and last AX tree](https://github.com/bruceblink/diskloom/actions/runs/47810467203/artifacts/16057081210): actual AX start-scan succeeded, the next action was labelled `重新只读扫描`, and the tree contained the real project (8.0 KiB) and 120-byte aggregate. The subsequent AXPress on nav-scan returned success but the observed tree remained the overview. The expected scan-phase observation never occurred. Fixture unchanged.
+- [Windows failure receipt and last UIA tree](https://github.com/bruceblink/diskloom/actions/runs/47810467203/artifacts/16056617862): the expected usage-chart-unavailable ControlType.Text existed with an empty Name, before scan. No scan was invoked in this run. Fixture unchanged.
+
+Source inspection of the locked AccessKit Windows adapter (accesskit_windows 0.34.0 and accesskit_consumer 0.38.0) shows that Role::Label obtains its UIA Name from its value, not its label. The correction supplies both from the actual displayed state. Source inspection of GPUI Fast 0.1.19 shows that default accessible Click falls back to synthetic pointer-down/up at the cached node center when no explicit listener exists. The failed macOS observation is consistent with that route, but does not establish exactly which event was lost. The correction binds an explicit semantic Click handler to the same GPUI Kit button callback used by pointer and keyboard activation, without changing layout, focus, disabled predicates or live report validation. This covers navigation, scan start/cancel, directory rows, ancestor/return controls, pagination and finding detail. No accessibility permission changes, mocks, or weaker assertions are introduced.
+
+The original native interaction gate remains mandatory. Re-run it against the corrected commit; only actual observed states and unchanged fixtures can close the gate. No signed production picker, visual acceptance or physical-input performance pass is inferred.
+
+## PR #27 semantic-action rerun and remaining correction (2026-12-07)
+
+[Run 47815549538](https://github.com/bruceblink/diskloom/actions/runs/47815549538) passed Linux Release response, strict desktop Clippy and regressions, macOS mounted-volume and signed denial, and both native builds/regressions. The native interaction gate remains failed.
+
+- [Windows receipt](https://github.com/bruceblink/diskloom/actions/runs/47815549538/artifacts/16059530204): all UIA assertions passed, including real scan, readable state, explicit unavailable-tree fallback, candidate details, and the actual sheet copy button; receipt status passed and fixture unchanged. The final console print failed with UnicodeEncodeError on redirected CP1252 stdout. The correction uses ASCII-escaped JSON only for console output (lossless Unicode round trip); the UTF-8 receipt remains unchanged, and CI enables Python UTF-8 mode. A portable regression covers Chinese labels under CP1252.
+- [macOS receipt](https://github.com/bruceblink/diskloom/actions/runs/47815549538/artifacts/16059092405): actual AX scan, navigation, directory down/back, candidate linkage and 120-byte aggregate expand/close passed. The last detail-sheet copy control was not observed after the finding detail action; fixture unchanged. The precise reason the sheet was not exposed is not yet established. The correction defers opening the existing GPUI sheet until the current action dispatch completes, revalidates report revision, page, selection and finding identity, explicitly labels the sheet content group, and adds fixture-only boolean diagnostics of actual sheet state and the last internal accessibility tree. The native AX/UIA test requires both the actual group and copy control; internal diagnostics cannot substitute for either.
+
+The macOS helper now performs an explicit, read-only existing Accessibility trust preflight and preserves failure evidence. The gate fails closed on absent trust; it neither grants TCC permission nor skips the test. Both previous macOS runs reached actual interactions, demonstrating that trust was available on those particular runners, not on every possible runner. Interactive signed production picker, bookmark lifecycle, visual acceptance and physical-input latency remain open.
+
+## PR #27 third native rerun and view identity correction (2026-12-07)
+
+[Run 47823597829](https://github.com/bruceblink/diskloom/actions/runs/47823597829): Linux Release performance and engineering checks passed; Windows native UIA completed all assertions and emitted a successful UTF-8 receipt, including actual sheet group and copy control, unchanged fixture ([artifact](https://github.com/bruceblink/diskloom/actions/runs/47823597829/artifacts/16061493723)). macOS build/regression, mounted volume and signed no-grant denial passed. The overall CI still failed.
+
+The [macOS failed receipt and final AX tree](https://github.com/bruceblink/diskloom/actions/runs/47823597829/artifacts/16061339074) prove existing Accessibility trust, actual scan completion, page navigation, project and target drill-down, and candidate linkage. AXPress on usage-back reported success, but the final tree remained at target; the expected removal of usage-crumb-2 never occurred. No fixture mutation. This run did not reach the detail sheet, so it does not validate the preceding macOS sheet correction.
+
+Inspection of GPUI Fast 0.1.19 shows that its internal accessibility NodeId hashes the full element identity path. Diskloom previously reused the same usage-browser internal identity even when the captured report/view generation changed; cached callbacks could therefore retain obsolete tokens. This is a plausible failure mechanism, not a proved root cause. The correction scopes the internal usage-browser subtree identity to the exact report version and view generation, leaving public accessibility IDs unchanged. Scope changes on navigation, page, aggregate, extent and report changes, not hover. Native semantic dispatch is deferred only for token-validated usage controls, after GPUI restores its temporarily removed action listeners. Pointer and keyboard behavior and stale report rejection are preserved. The native test additionally verifies the expected parent breadcrumb and row after returning; it does not retry clicks or relax a previous assertion. Fixture-only diagnostics record whether the back callback received a current token and whether navigation changed.
+
+A new model regression checks view identity across hover, navigation, aggregation, pagination, resize and report replacement. Running the shared layout example as a test exposed a pre-existing missing UUID dev dependency. The scanner now declares the already locked UUID version for tests only, and CI runs the actual example test target. Local Rust test attempts were blocked by shared build/cache contention or timeout; no completed post-change Rust result is claimed. Native AX sheet and navigation acceptance still require the new actual CI run.
+
+## PR #27 fourth native rerun and action-dispatch diagnostics (2026-12-07)
+
+[Run 47831906562](https://github.com/bruceblink/diskloom/actions/runs/47831906562) tested head `2ed2c1a74bab8468cc7e6d36fbe172d7fe4a4d08`. Linux strict desktop Clippy, 81 desktop tests and 13 shared layout/probe tests passed. The [Linux performance artifact](https://github.com/bruceblink/diskloom/actions/runs/47831906562/artifacts/16064004506) records all nine Release P95 values below 50 ms; 200,000-entry aggregate expand was 44.709260 ms. Windows native UIA passed with unchanged fixture and actual sheet controls ([artifact](https://github.com/bruceblink/diskloom/actions/runs/47831906562/artifacts/16067135314)). macOS mounted volume, signed no-grant denial, and native build/regressions passed. The overall CI failed.
+
+The [macOS failure receipt and last AX tree](https://github.com/bruceblink/diskloom/actions/runs/47831906562/artifacts/16067095452) show a real completed scan and successful navigation to the scan page. AXPress on nav-overview was reported as invoked, but the final observed tree still contains start-scan and scan-phase, not the overview controls. The fixture is unchanged. This failure occurred before any directory drill-down; it neither demonstrates a bad tree calculation nor verifies the preceding directory-generation correction. The desktop log was empty, so action delivery versus post-action redraw is not established.
+
+The next correction requests an explicit window refresh after direct native semantic activation, consistent with the already deferred view-token path. Pointer/keyboard callbacks, authorization, data and stale-token validation remain unchanged. The real-scan UI-acceptance build now records named control IDs at native callback receipt and completion, native window-active state, and navigation source/destination; the native harness explicitly opts into this fixture-only trace. No filesystem paths, bookmark bytes, or file contents are logged by these diagnostics. The harness additionally requires the actual overview scan control and absence of the scan-page phase before continuing to chart assertions. No retries of actions, relaxed expectations, or native permission changes are introduced. If the next run fails, the traces must distinguish absent callback delivery from state change without corresponding AX tree update before further product changes.
+
+Native CI must actually pass on the new commit. Do not infer that the macOS interaction defect has been fixed from this diagnostic correction or earlier Windows/Linux success.
+
+
+## Owner-approved split performance gate (2026-12-07)
+
+The project owner explicitly approved relaxing the aggregate expansion gate. For the shared Linux Release X11 CI at 10k, 100k and 200k real generated entries:
+
+- Hover and Escape collapse: hard P95 limit remains 50 ms.
+- Aggregate expansion: P95 ≤ 50 ms meets the optimization target; 50 < P95 ≤ 100 ms produces an explicit non-blocking warning; P95 > 100 ms fails the job.
+- Keep 60 hover and 30 samples per expansion/collapse action, the existing nearest-rank estimator, all actual state transitions, raw samples, screenshots and fixture constraints. Missing/invalid measurements or incorrect sample counts fail closed. All native AX/UIA interaction, mounted-volume, build/regression and sandbox authorization gates remain unchanged.
+- The JSON artifact records each action's observed P95, target, hard limit, sample counts and verdict. The console emits an Actions warning for a missed optimization target. The old uniform CLI option remains compatible unless the explicit expansion override is supplied.
+
+Historical [run 47837547032](https://github.com/bruceblink/diskloom/actions/runs/47837547032) passed Linux strict Clippy, 81 desktop and 13 shared layout tests, and Windows native UIA. Its [Linux evidence](https://github.com/bruceblink/diskloom/actions/runs/47837547032/artifacts/16066359788) measured the following P95 values in milliseconds:
+
+| Entries | Hover | Expand | Escape collapse |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 14.486371 | 32.542674 | 23.807029 |
+| 100,000 | 14.561973 | 31.386726 | 25.930894 |
+| 200,000 | 14.707173 | 50.939470 | 25.181412 |
+
+The 200k expansion exceeded the then-current 50 ms hard limit. The historical CI conclusion remains failure; under the new policy these numeric measurements would pass with one warning. macOS was cancelled without running, so that run has no macOS acceptance evidence. The new commit requires actual CI and review before merge. This change is a gate-policy adjustment, not a performance optimization or complete P1-S4 acceptance.
+
+Reproduce the pure policy boundary tests with `python3 docs/qa/p1-s4-native/test-performance-gate.py`. For native measurement, retain `--require-p95-ms 50` and add `--require-expand-p95-ms 100 --target-expand-p95-ms 50` to the existing capture command.

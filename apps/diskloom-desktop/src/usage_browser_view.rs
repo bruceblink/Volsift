@@ -16,6 +16,8 @@ use gpui_kit::{
     div, px,
 };
 
+use super::semantic_button::SemanticClick;
+
 use super::{
     DiskloomApp,
     finding_list::selectable_text,
@@ -309,16 +311,19 @@ impl DiskloomApp {
                     .accessibility_label(format!("返回目录 {name}"))
                     .child(div().truncate().child(name))
                     .disabled(i + 1 == crumbs.len())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let Some(tree) = this.usage_context(token) else {
-                            return;
-                        };
-                        if this.usage_browser.jump_ancestor(&tree, id) {
-                            this.usage_scroll_to_selected(&tree);
-                            cx.notify();
-                        }
-                        this.usage_focus_keyboard(window, cx);
-                    })),
+                    .semantic_click_deferred(
+                        i + 1 != crumbs.len(),
+                        cx.listener(move |this, _, window, cx| {
+                            let Some(tree) = this.usage_context(token) else {
+                                return;
+                            };
+                            if this.usage_browser.jump_ancestor(&tree, id) {
+                                this.usage_scroll_to_selected(&tree);
+                                cx.notify();
+                            }
+                            this.usage_focus_keyboard(window, cx);
+                        }),
+                    ),
             );
         }
         line.into_any_element()
@@ -438,9 +443,12 @@ impl DiskloomApp {
                                             .child(description),
                                     ),
                             )
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.usage_activate(token, target, window, cx)
-                            })),
+                            .semantic_click_deferred(
+                                true,
+                                cx.listener(move |this, _, window, cx| {
+                                    this.usage_activate(token, target, window, cx)
+                                }),
+                            ),
                     ),
             );
         }
@@ -501,16 +509,19 @@ impl DiskloomApp {
                         .h(px(30.0))
                         .label("返回目录列表")
                         .accessibility_id("usage-close-group")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let Some(tree) = this.usage_context(token) else {
-                                return;
-                            };
-                            if this.usage_browser.close_group(&tree) {
-                                this.usage_scroll_to_selected(&tree);
-                                cx.notify();
-                            }
-                            this.usage_focus_keyboard(window, cx);
-                        })),
+                        .semantic_click_deferred(
+                            true,
+                            cx.listener(move |this, _, window, cx| {
+                                let Some(tree) = this.usage_context(token) else {
+                                    return;
+                                };
+                                if this.usage_browser.close_group(&tree) {
+                                    this.usage_scroll_to_selected(&tree);
+                                    cx.notify();
+                                }
+                                this.usage_focus_keyboard(window, cx);
+                            }),
+                        ),
                 );
         }
         panel
@@ -535,16 +546,19 @@ impl DiskloomApp {
                             .label("上一页")
                             .disabled(page == 0)
                             .accessibility_id("usage-prev")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let Some(tree) = this.usage_context(token) else {
-                                    return;
-                                };
-                                if this.usage_browser.set_page(page.saturating_sub(1)) {
-                                    this.usage_scroll_to_selected(&tree);
-                                    cx.notify();
-                                }
-                                this.usage_focus_keyboard(window, cx);
-                            })),
+                            .semantic_click_deferred(
+                                page > 0,
+                                cx.listener(move |this, _, window, cx| {
+                                    let Some(tree) = this.usage_context(token) else {
+                                        return;
+                                    };
+                                    if this.usage_browser.set_page(page.saturating_sub(1)) {
+                                        this.usage_scroll_to_selected(&tree);
+                                        cx.notify();
+                                    }
+                                    this.usage_focus_keyboard(window, cx);
+                                }),
+                            ),
                     )
                     .child(div().flex_1().text_xs().text_color(muted()).child(format!(
                         "{}/{} 页 · {} 项",
@@ -559,16 +573,19 @@ impl DiskloomApp {
                             .label("下一页")
                             .disabled(page + 1 >= pages)
                             .accessibility_id("usage-next")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let Some(tree) = this.usage_context(token) else {
-                                    return;
-                                };
-                                if this.usage_browser.set_page(page + 1) {
-                                    this.usage_scroll_to_selected(&tree);
-                                    cx.notify();
-                                }
-                                this.usage_focus_keyboard(window, cx);
-                            })),
+                            .semantic_click_deferred(
+                                page + 1 < browser.page_count(),
+                                cx.listener(move |this, _, window, cx| {
+                                    let Some(tree) = this.usage_context(token) else {
+                                        return;
+                                    };
+                                    if this.usage_browser.set_page(page + 1) {
+                                        this.usage_scroll_to_selected(&tree);
+                                        cx.notify();
+                                    }
+                                    this.usage_focus_keyboard(window, cx);
+                                }),
+                            ),
                     ),
             )
             .into_any_element()
@@ -663,17 +680,20 @@ impl DiskloomApp {
                                 .h(px(32.0))
                                 .label("发现项详情")
                                 .accessibility_id("usage-candidate-detail")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if let Some(tree) = this.usage_context(token)
-                                        && this.usage_browser.candidate_index(
-                                            &tree,
-                                            &this.findings,
-                                            target,
-                                        ) == Some(index)
-                                    {
-                                        this.open_finding_detail(index, window, cx);
-                                    }
-                                })),
+                                .semantic_click_deferred(
+                                    true,
+                                    cx.listener(move |this, _, window, cx| {
+                                        if let Some(tree) = this.usage_context(token)
+                                            && this.usage_browser.candidate_index(
+                                                &tree,
+                                                &this.findings,
+                                                target,
+                                            ) == Some(index)
+                                        {
+                                            this.open_finding_detail(index, window, cx);
+                                        }
+                                    }),
+                                ),
                         )
                         .child(
                             Button::new("usage-candidate-select")
@@ -737,7 +757,7 @@ impl DiskloomApp {
         let has_parent =
             focus.is_some_and(|id| id != tree.root_id()) || self.usage_browser.expanded().is_some();
         v_flex()
-            .id("usage-browser")
+            .id(token.element_scope())
             .track_focus(handle)
             .tab_index(0)
             .w_full()
@@ -755,16 +775,32 @@ impl DiskloomApp {
                             .label("返回上级")
                             .disabled(!has_parent)
                             .accessibility_id("usage-back")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let Some(tree) = this.usage_context(token) else {
-                                    return;
-                                };
-                                if this.usage_browser.back(&tree) {
-                                    this.usage_scroll_to_selected(&tree);
-                                    cx.notify();
-                                }
-                                this.usage_focus_keyboard(window, cx);
-                            })),
+                            .semantic_click_deferred(
+                                has_parent,
+                                cx.listener(move |this, _, window, cx| {
+                                    #[cfg(feature = "ui-acceptance")]
+                                    if this.acceptance_real_scan {
+                                        eprintln!(
+                                            "P1_S4_BACK_REQUEST current={} scope={}",
+                                            this.usage_browser.matches(token),
+                                            token.element_scope(),
+                                        );
+                                    }
+                                    let Some(tree) = this.usage_context(token) else {
+                                        return;
+                                    };
+                                    let changed = this.usage_browser.back(&tree);
+                                    if changed {
+                                        this.usage_scroll_to_selected(&tree);
+                                        cx.notify();
+                                    }
+                                    #[cfg(feature = "ui-acceptance")]
+                                    if this.acceptance_real_scan {
+                                        eprintln!("P1_S4_BACK_RESULT changed={changed}");
+                                    }
+                                    this.usage_focus_keyboard(window, cx);
+                                }),
+                            ),
                     )
                     .child(
                         div()

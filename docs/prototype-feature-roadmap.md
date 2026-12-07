@@ -131,7 +131,14 @@ P1-S 首版目录树采用按路径统计普通文件逻辑字节数（metadata.
 - 2026-12-07 实际 CI 证据：[原生验收运行 47731926454](https://github.com/bruceblink/diskloom/actions/runs/47731926454) 三个平台任务均成功，测试代码树与 PR #24 合并树一致。Linux Release 的 1 万、10 万、20 万项悬停、聚合展开和返回共九组 P95 均不超过 50 ms，其中 20 万项展开 P95 48.112127 ms；macOS 原生构建及 90 项测试（3 项权限测试忽略）、Windows 原生构建及 22 项测试通过。实际数值、范围及日志见[验收记录](qa/p1-s4-native/README.md#github-actions-actual-native-results-2026-12-07)。新增 macOS 真实只读挂载卷与非 root 权限测试入口，必须获得实际原生 CI 结果后才可登记通过。
 - 2026-12-07 [PR #25](https://github.com/bruceblink/diskloom/pull/25) 已合并，实际 [CI 47778231068](https://github.com/bruceblink/diskloom/actions/runs/47778231068) 三个平台任务通过；合并树与测试树一致。macOS 15.8.2 非 root 实际异设备 HFS+ 只读挂载、父树 7 字节部分统计、显式挂载根 13 字节完整统计及卸载均通过；补跑 3 项权限回归，macOS 合计 93 项、Windows 22 项测试通过。Linux Release 九组窗口 P95 再次达标，20 万项展开 44.475970 ms。[证据与范围](qa/p1-s4-native/README.md#pr-25-native-ci-follow-up-2026-12-07)。
 - 新增独立 QA 签名沙箱探针及实际原生 CI 拒绝测试入口；复用原生选择器、Broker、worker 和原 Entitlement，非交互 CI 验证无授权访问拒绝；独立交互模式需要真实用户选择，验证 100 次租约、重启及撤销。新入口及交叉检查不等于原生沙箱通过。
-- 剩余门槛：macOS 原生性能、实际签名沙箱拒绝及交互授权生命周期、适用的同设备挂载别名、Windows 原生窗口运行（目录树暂不可用）、辅助技术端到端及最终平台视觉验收。Linux Debug 大树内存、极端路径剪贴板及静态同设备目录/文件 bind mount 已测，不代表其他平台和并发挂载替换安全。2026-12-07 项目所有者再次明确先完成 P1-S4 验收，再进行下一步；P1-S4 保持唯一当前阶段，P4-B 暂停；不得以合并或 CI 定义替代实际验收。
+- 2026-12-07 [PR #26](https://github.com/bruceblink/diskloom/pull/26) 已合并，[CI 47792845974](https://github.com/bruceblink/diskloom/actions/runs/47792845974) 全部通过。独立签名 QA 应用采用原三个只读 Entitlement，未授权两个目录的读取与创建均被 macOS 实际拒绝（四项 EPERM），普通对照程序可访问，夹具未修改；Linux Release P95 再次达标。此结果不代表签名生产窗口、真实选择器和持久书签生命周期已验收。
+- 新增 macOS AX 与 Windows UI Automation 原生交互验收候选，使用真实临时目录、正常扫描入口、真实状态和稳定可访问标识。macOS 验证下钻、返回及聚合；Windows 验证目录树不可用时的候选保留。脚本不能代替实际原生执行证据；不申请辅助功能权限，不执行清理。
+- [PR #27 首轮 CI 47810467203](https://github.com/bruceblink/diskloom/actions/runs/47810467203) 失败：macOS 实际扫描及真实目录树已观察到，但 AX 导航未切换页面；Windows 静态文本 UIA Name 为空，尚未启动扫描。两端夹具未修改。补充真实状态文本值及独立语义点击回调，保留原有禁用和报告校验，等待原生复验。
+- [PR #27 第二轮 CI 47815549538](https://github.com/bruceblink/diskloom/actions/runs/47815549538)：Windows 实际 UIA 全流程和夹具完整性通过，最终 CP1252 控制台输出失败；macOS AX 扫描、下钻、返回及聚合通过，仅发现项详情抽屉未观察到。修复控制台 Unicode 序列化和详情抽屉打开时序，保留真实报告身份校验，并显式预检既有 AX 信任，不申请权限、不跳过验收。等待原生复验。
+- [PR #27 第三轮 CI 47823597829](https://github.com/bruceblink/diskloom/actions/runs/47823597829)：Windows 原生 UIA 完整流程通过；Linux Release 与 macOS 原生回归、挂载、签名拒绝通过；macOS AX 在返回上级时未更新目录状态，未到达详情抽屉。补充视图代次隔离、令牌校验后的语义动作分发、回归及诊断，等待真实复验。
+- [PR #27 第四轮 CI 47831906562](https://github.com/bruceblink/diskloom/actions/runs/47831906562)：Linux 严格 Clippy、81 项桌面测试、13 项共享布局测试与九组 Release P95 通过；Windows UIA 通过；macOS AX 返回概览动作后仍停留扫描页，尚未进入下钻。本轮补充语义动作后的显式重绘、夹具专用动作回调诊断及页面转换断言，未确认故障根因，等待原生复验。
+- 2026-12-07 项目所有者确认调整共享 CI 性能门禁：聚合展开 P95 ≤ 50 ms 保留为优化目标，50 < P95 ≤ 100 ms 记录警告但不阻止合并，P95 > 100 ms 阻止合并；悬停及 Escape 返回仍要求 P95 ≤ 50 ms。所有原始采样、样本数、功能断言及安全门槛保持不变。第五轮 CI 47837547032 的 20 万项展开实测 50.939470 ms 按新规则为目标警告，历史运行仍为原门禁下的失败；Windows 通过，macOS 任务取消，不能据此登记完整原生验收通过。
+- 剩余门槛：macOS 原生性能、签名生产应用交互授权生命周期、适用的同设备挂载别名、macOS/Windows 原生窗口与辅助技术端到端及最终平台视觉验收（Windows 目录树暂不可用）。Linux Debug 大树内存、极端路径剪贴板及静态同设备目录/文件 bind mount 已测，不代表其他平台和并发挂载替换安全。2026-12-07 项目所有者再次明确先完成 P1-S4 验收，再进行下一步；P1-S4 保持唯一当前阶段，P4-B 暂停；不得以合并或 CI 定义替代实际验收。
 
 ## 容量刷新和任务计时说明（P1）
 

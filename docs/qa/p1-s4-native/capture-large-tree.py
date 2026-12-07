@@ -1,6 +1,8 @@
 """Measure actual GPUI process memory and X11-observed hover response on a generated real scan."""
 import argparse, ctypes as C, ctypes.util, hashlib, importlib.util, json, math, os, pathlib, statistics, subprocess, tempfile, time
 
+from performance_gate import evaluate_p95, validate_limits
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--binary", required=True, type=pathlib.Path)
 parser.add_argument("--output", required=True, type=pathlib.Path)
@@ -10,12 +12,19 @@ parser.add_argument("--profile", choices=["debug","release"], default="debug")
 parser.add_argument("--expand-samples", type=int, default=0,
                     help="optional actual chart-click / Escape transitions")
 parser.add_argument("--require-p95-ms", type=float,
-                    help="fail after writing evidence if any measured P95 exceeds this value")
+                    help="default hard P95 limit in milliseconds")
+parser.add_argument("--require-expand-p95-ms", type=float,
+                    help="override only the aggregate expansion hard P95 limit")
+parser.add_argument("--target-expand-p95-ms", type=float,
+                    help="warning-only aggregate expansion P95 target")
 args = parser.parse_args()
 assert 20 <= args.samples <= 200
 assert args.expand_samples == 0 or 20 <= args.expand_samples <= 200
-if args.require_p95_ms is not None:
-    assert math.isfinite(args.require_p95_ms) and args.require_p95_ms > 0
+try:
+    validate_limits(args.require_p95_ms, args.require_expand_p95_ms,
+                    args.target_expand_p95_ms, args.expand_samples)
+except ValueError as exc:
+    parser.error(str(exc))
 root = args.output.resolve()
 root.mkdir(parents=True, exist_ok=True)
 binary = args.binary.resolve()
@@ -307,13 +316,21 @@ try:
             if expand_samples:
                 for action in ("expand","collapse"):
                     result[action]=distribution([r["elapsed_ns"]/1e6 for r in expand_samples if r["action"]==action])
+            expected_counts={"hover":args.samples}
+            if args.expand_samples:
+                expected_counts.update(expand=args.expand_samples, collapse=args.expand_samples)
+            result["performance_gate"]=evaluate_p95(
+                result, expected_counts, default_hard=args.require_p95_ms,
+                expand_hard=args.require_expand_p95_ms,
+                expand_target=args.target_expand_p95_ms)
             (root/"metrics.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
             print(json.dumps({k:v for k,v in result.items() if k not in ("samples","captures","expand_samples","expand_signatures")},ensure_ascii=False,indent=2))
-            if args.require_p95_ms is not None:
-                failed=[name for name in ("hover","expand","collapse")
-                        if name in result and result[name]["p95_ms"]>args.require_p95_ms]
-                if failed:
-                    raise RuntimeError("P95 limit not met: "+", ".join(failed))
+            gate=result["performance_gate"]
+            for warning in gate["warnings"]:
+                prefix="::warning::" if os.environ.get("GITHUB_ACTIONS")=="true" else "WARNING: "
+                print(prefix+warning, flush=True)
+            if gate["failures"]:
+                raise RuntimeError("P95 gate failed: "+", ".join(gate["failures"]))
         finally:stop(proc)
 finally:
     for p in reversed(children): stop(p)

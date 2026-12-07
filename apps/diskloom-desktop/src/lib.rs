@@ -21,6 +21,7 @@ mod pages;
 mod path_text;
 mod render;
 mod scan_state;
+mod semantic_button;
 pub mod sunburst;
 mod sunburst_chart;
 mod timing;

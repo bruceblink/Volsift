@@ -38,6 +38,14 @@ pub(super) struct ViewToken {
     focus: UsageNodeId,
 }
 
+impl ViewToken {
+    /// Scope internal GPUI element identity to the exact view generation.
+    /// Position-based public accessibility identifiers remain stable.
+    pub(super) fn element_scope(self) -> String {
+        format!("usage-browser-{}-{}", self.version, self.generation)
+    }
+}
+
 pub(super) struct UsageBrowser {
     version: Option<u64>,
     generation: Option<u64>,
@@ -658,6 +666,50 @@ mod tests {
         assert_eq!(browser.member_groups.capacity(), 0);
         assert_eq!(browser.row_indices.capacity(), 0);
         assert_eq!(browser.rows.capacity(), 0);
+    }
+
+    #[test]
+    fn element_scope_changes_on_navigation_but_not_hover_or_same_view_sync() {
+        let (tree, dir, file, _) = fixture();
+        let root = tree.root_id();
+        let mut browser = UsageBrowser::default();
+        browser.sync(1, &tree, 300.0);
+        let root_token = browser.token().unwrap();
+        let root_scope = root_token.element_scope();
+        assert!(browser.hover(&tree, HoverSource::Chart, Some(Target::Node(dir))));
+        browser.sync(1, &tree, 300.0);
+        assert_eq!(browser.token().unwrap().element_scope(), root_scope);
+
+        assert!(browser.activate(&tree, Target::Node(dir)));
+        let child_token = browser.token().unwrap();
+        assert_ne!(child_token.element_scope(), root_scope);
+        assert!(!browser.matches(root_token));
+        assert!(browser.activate(&tree, Target::Node(file)));
+        assert_eq!(
+            browser.token().unwrap().element_scope(),
+            child_token.element_scope()
+        );
+
+        assert!(browser.back(&tree));
+        assert_eq!(browser.focus(), Some(root));
+        let returned = browser.token().unwrap();
+        assert_ne!(returned.element_scope(), root_scope);
+        assert_ne!(returned.element_scope(), child_token.element_scope());
+        assert!(browser.activate(&tree, Target::Other(root)));
+        let expanded = browser.token().unwrap();
+        assert_ne!(expanded.element_scope(), returned.element_scope());
+        assert!(browser.set_page(1));
+        let paged = browser.token().unwrap();
+        assert_ne!(paged.element_scope(), expanded.element_scope());
+        browser.sync(1, &tree, 280.0);
+        let resized = browser.token().unwrap();
+        assert_ne!(resized.element_scope(), paged.element_scope());
+        browser.clear();
+        browser.sync(2, &tree, 280.0);
+        assert_ne!(
+            browser.token().unwrap().element_scope(),
+            resized.element_scope()
+        );
     }
 
     #[test]

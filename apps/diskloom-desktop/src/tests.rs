@@ -384,6 +384,37 @@ fn overview_detail_uses_the_original_report_index_and_rejects_stale_indices() {
     assert!(app.selected_finding.is_none());
 }
 
+#[test]
+fn deferred_detail_revalidates_report_page_selection_and_original_finding() {
+    let mut app = DiskloomApp::new();
+    let original = finding(100, ScanCompleteness::Complete);
+    app.active_page = "findings".to_owned();
+    app.apply_event(ScanEvent::Finding(original.clone()));
+    app.select_finding_for_detail(0).unwrap();
+    let revision = app.usage_snapshot.token().unwrap();
+    assert!(app.finding_detail_request_is_current(revision, "findings", 0, &original));
+
+    app.active_page = "overview".to_owned();
+    assert!(!app.finding_detail_request_is_current(revision, "findings", 0, &original));
+    app.active_page = "findings".to_owned();
+    app.selected_finding = None;
+    assert!(!app.finding_detail_request_is_current(revision, "findings", 0, &original));
+    app.select_finding_for_detail(0).unwrap();
+    app.findings[0].bytes += 1;
+    assert!(!app.finding_detail_request_is_current(revision, "findings", 0, &original));
+
+    app.reset_report();
+    app.apply_event(ScanEvent::Finding(original.clone()));
+    app.select_finding_for_detail(0).unwrap();
+    assert!(!app.finding_detail_request_is_current(revision, "findings", 0, &original));
+    assert!(app.finding_detail_request_is_current(
+        app.usage_snapshot.token().unwrap(),
+        "findings",
+        0,
+        &original,
+    ));
+}
+
 #[cfg(unix)]
 #[test]
 fn overview_root_label_preserves_non_unicode_path_bytes() {

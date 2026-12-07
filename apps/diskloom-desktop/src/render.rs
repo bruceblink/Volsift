@@ -13,6 +13,8 @@ use gpui_kit::{
     linear_gradient, point, px, rgb,
 };
 
+use super::semantic_button::SemanticClick;
+
 use super::visual::text_primary;
 use super::{DiskloomApp, border, brand_cyan, canvas, muted, success, surface, warning};
 
@@ -212,11 +214,18 @@ fn nav_button(
                 .child(Icon::new(icon).size(px(20.0)))
                 .child(div().text_size(px(14.0)).child(label)),
         )
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.active_page = key.to_owned();
-            app.clear_activity_confirm = false;
-            cx.notify();
-        }))
+        .semantic_click(
+            true,
+            cx.listener(move |app, _, _, cx| {
+                #[cfg(feature = "ui-acceptance")]
+                if app.acceptance_real_scan {
+                    eprintln!("P1_S4_NAV from={} to={key}", app.active_page);
+                }
+                app.active_page = key.to_owned();
+                app.clear_activity_confirm = false;
+                cx.notify();
+            }),
+        )
 }
 
 /// 概览与其他页面共用安全状态，执行清理期间显示写入状态。
