@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Portable tests of fixture integrity and accessibility node identity; no native UI claim."""
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,6 +11,12 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 class HarnessTests(unittest.TestCase):
+    def test_console_receipt_preserves_unicode_on_cp1252(self):
+        receipt = {"status": "passed", "label": "扫描完成；复制完整路径"}
+        serialized = module.console_receipt(receipt)
+        encoded = serialized.encode("cp1252")
+        self.assertEqual(json.loads(encoded.decode("cp1252")), receipt)
+
     def test_unique_node_identity(self):
         node = {"id": "scan-phase", "labels": ["complete"]}
         self.assertEqual(module.identified([node], "scan-phase"), node)

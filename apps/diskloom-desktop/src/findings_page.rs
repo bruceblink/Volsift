@@ -8,7 +8,10 @@ use gpui_kit::component::{
     input::Input,
     v_flex,
 };
-use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui_kit::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
 
 use super::semantic_button::SemanticClick;
 
@@ -309,52 +312,111 @@ impl DiskloomApp {
         Some(finding)
     }
 
+    // A deferred detail request is only valid for the report, page and
+    // original finding which were selected when the action was dispatched.
+    pub(super) fn finding_detail_request_is_current(
+        &self,
+        revision: u64,
+        page: &str,
+        index: usize,
+        finding: &diskloom_core::Finding,
+    ) -> bool {
+        self.usage_snapshot.token() == Some(revision)
+            && self.active_page == page
+            && self.selected_finding == Some(index)
+            && self.findings.get(index) == Some(finding)
+    }
+
     pub(super) fn open_finding_detail(
         &mut self,
         index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(revision) = self.usage_snapshot.token() else {
+            return;
+        };
         let Some(finding) = self.select_finding_for_detail(index) else {
             return;
         };
+        let page = self.active_page.clone();
         let timing = self.scan_timing_labels();
         let report_status = self.scan_phase().label();
-        window.open_sheet(cx, move |sheet, _, _| {
-            sheet
-                .title("发现项详情")
-                .size(px(480.0))
-                .on_close(|_, window, _| window.refresh())
-                .child(
-                    finding_card(&finding, "sheet", index, false)
-                        .child(copy_path_button("sheet-copy-path".to_owned(), &finding))
-                        .child(
-                            div()
-                                .text_color(muted())
-                                .whitespace_normal()
-                                .child(SIZE_LIMITATION),
-                        )
-                        .child(
-                            div()
-                                .text_color(muted())
-                                .whitespace_normal()
-                                .child(format!("打开详情时的任务状态：{report_status}")),
-                        )
-                        .children(
-                            timing.iter().cloned().map(|line| {
-                                div().text_color(muted()).whitespace_normal().child(line)
-                            }),
-                        )
-                        .child(
-                            div()
-                                .text_color(muted())
-                                .whitespace_normal()
-                                .child("此处为报告快照，不是实时文件状态。"),
-                        ),
-                )
-        });
+        let app = cx.weak_entity();
+        #[cfg(feature = "ui-acceptance")]
+        let trace = self.acceptance_real_scan;
+        #[cfg(feature = "ui-acceptance")]
+        if trace {
+            eprintln!("P1_S4_DETAIL_REQUEST index={index}");
+        }
         cx.notify();
-        window.refresh();
+
+        // Modal focus and the component root layer are changed only after
+        // the current pointer/keyboard/native accessibility dispatch has
+        // returned. Revalidate the immutable report before opening the sheet.
+        window.defer(cx, move |window, cx| {
+            let Some(app) = app.upgrade() else {
+                return;
+            };
+            if !app
+                .read(cx)
+                .finding_detail_request_is_current(revision, &page, index, &finding)
+            {
+                return;
+            }
+            window.open_sheet(cx, move |sheet, _, _| {
+                sheet
+                    .title("发现项详情")
+                    .size(px(480.0))
+                    .on_close(|_, window, _| window.refresh())
+                    .child(
+                        finding_card(&finding, "sheet", index, false)
+                            .id("finding-detail-sheet")
+                            .role(Role::Group)
+                            .accessibility_id("finding-detail-sheet")
+                            .aria_label("发现项详情")
+                            .child(copy_path_button("sheet-copy-path".to_owned(), &finding))
+                            .child(
+                                div()
+                                    .text_color(muted())
+                                    .whitespace_normal()
+                                    .child(SIZE_LIMITATION),
+                            )
+                            .child(
+                                div()
+                                    .text_color(muted())
+                                    .whitespace_normal()
+                                    .child(format!("打开详情时的任务状态：{report_status}")),
+                            )
+                            .children(timing.iter().cloned().map(|line| {
+                                div().text_color(muted()).whitespace_normal().child(line)
+                            }))
+                            .child(
+                                div()
+                                    .text_color(muted())
+                                    .whitespace_normal()
+                                    .child("此处为报告快照，不是实时文件状态。"),
+                            ),
+                    )
+            });
+            window.refresh();
+            // Diagnostics are restricted to the explicit real-scan QA
+            // fixture and contain no paths, file contents or bookmark bytes.
+            #[cfg(feature = "ui-acceptance")]
+            if trace {
+                eprintln!("P1_S4_DETAIL_OPEN active={}", window.has_active_sheet(cx));
+                window.on_next_frame(|window, cx| {
+                    let tree = window.debug_a11y_tree_json();
+                    eprintln!(
+                        "P1_S4_DETAIL_FRAME active={} group={} copy={}",
+                        window.has_active_sheet(cx),
+                        tree.as_ref()
+                            .is_some_and(|s| s.contains("finding-detail-sheet")),
+                        tree.as_ref().is_some_and(|s| s.contains("sheet-copy-path")),
+                    );
+                });
+            }
+        });
     }
 
     fn finding_detail(&self) -> AnyElement {

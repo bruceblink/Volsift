@@ -13,6 +13,7 @@ env:
   CARGO_INCREMENTAL: '0'
   RUST_TOOLCHAIN: '1.99.1'
   PYTHONDONTWRITEBYTECODE: '1'
+  PYTHONUTF8: '1'
 
 jobs:
   linux-release:

@@ -32,6 +32,11 @@ def identified(nodes, identifier):
     require(len(found) <= 1, f"Duplicate identifier {identifier}")
     return found[0] if found else None
 
+def console_receipt(receipt):
+    # Windows redirected consoles may use CP1252 even when the receipt is UTF-8.
+    # ASCII JSON escapes preserve every Unicode label on any such console.
+    return json.dumps(receipt, ensure_ascii=True)
+
 def run_test(binary, helper, output):
     system = platform.system()
     require(system in ("Darwin", "Windows"), "Native macOS or Windows is required")
@@ -42,6 +47,24 @@ def run_test(binary, helper, output):
     def save():
         (output / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
     save()
+    if system == "Darwin":
+        # Observe the runner's existing trust only. Never grant TCC permission
+        # or skip the gate. Preserve a failed preflight in the actual receipt.
+        try:
+            trust = subprocess.run([str(helper), "trust-check"], capture_output=True,
+                                   encoding="utf-8", timeout=15)
+            receipt["accessibility_preflight"] = {
+                "returncode": trust.returncode,
+                "stdout": trust.stdout.strip(),
+                "stderr": trust.stderr.strip(),
+            }
+            require(trust.returncode == 0 and trust.stdout.strip() == "trusted",
+                    "Existing native Accessibility trust required; no permission changed")
+        except Exception as exc:
+            receipt["error"] = str(exc)
+            save()
+            raise
+        save()
     with tempfile.TemporaryDirectory(prefix="diskloom-native-a11y-") as tmp:
         root = pathlib.Path(tmp).resolve()
         (root / "project" / "target").mkdir(parents=True)
@@ -135,6 +158,7 @@ def run_test(binary, helper, output):
                 invoke("nav-findings")
                 wait("finding-detail-0", "target", enabled=True)
                 invoke("finding-detail-0")
+                wait("finding-detail-sheet", "发现项详情")
                 wait("sheet-copy-path", enabled=True)
                 require(manifest(root) == before, "Scan fixture mutated")
                 receipt["fixture_unchanged"] = True
@@ -155,7 +179,7 @@ def run_test(binary, helper, output):
                     receipt["status"] = "failed"
                 save()
     require(receipt["status"] == "passed", "Native accessibility acceptance failed")
-    print(json.dumps(receipt, ensure_ascii=False))
+    print(console_receipt(receipt))
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

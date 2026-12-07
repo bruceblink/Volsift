@@ -19,6 +19,11 @@ func text(_ element: AXUIElement, _ name: String) -> String {
 }
 
 let args = CommandLine.arguments
+if args.count == 2 && args[1] == "trust-check" {
+    guard AXIsProcessTrusted() else { fail("Accessibility trust unavailable; no permission requested or modified") }
+    print("trusted")
+    exit(0)
+}
 guard args.count == 3 || args.count == 4,
       let pid = Int32(args[2]), pid > 0,
       args[1] == "list" || args[1] == "invoke" else { fail("usage: list PID | invoke PID ID") }
