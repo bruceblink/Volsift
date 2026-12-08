@@ -192,13 +192,26 @@ Reviewed -> SelectingSource -> SelectingDestination -> AwaitingConfirmation -> A
 
 ### 最小增量与文件边界
 
-实施调度以 [唯一线性执行计划](prototype-feature-roadmap.md) 为准。2026-12-06 项目所有者确认 P1-S 优先于 P4-B；P1-S4 验收完成前暂停本节所有新增实现。本 ADR 的授权契约、安全门槛和原生可行性要求不变。
+实施调度以 [唯一线性执行计划](prototype-feature-roadmap.md) 为准。2026-12-08 依据 PR #27 的单次复验豁免及项目所有者继续后续开发的指示，开始 P4-B1 可移植增量；未完成的 P1-S4 原生验收不登记为通过。本 ADR 的授权契约、安全门槛和原生可行性要求不变。
 
 - P4-B1：完善 diskloom-cleanup 的应用层确认/双授权契约、范围和身份检查、原子禁止覆盖、恢复及不确定收据语义。涉及 crates/diskloom-cleanup/src/lib.rs、receipt.rs、tests.rs，拟新增 access.rs。使用确定性假后端，不修改扫描器、规则和 CLI。
 - P4-B2：验证并实现独立清理进程与 macOS 原生选择、临时租约、可信 IPC 和私有收据目录。拟新增 crates/diskloom-cleanup-access-macos/、独立清理进程入口及 packaging/macos/entitlements/cleanup.plist；调整 workspace 和 check-entitlements.py，保留 mas.plist 原样。进程包装与 IPC 具体技术选择须以真机可行性证据确定。禁止在可行性未验证时接通真实沙箱清理。
 - P4-B3：接入 apps/diskloom-desktop/src/cleanup_execution.rs、cleanup_page.rs、cleanup_review.rs、mas_access.rs；保留现有扫描 Broker、计划和分页，添加独立清理请求、授权进度、最终确认、取消、收据、恢复和重新扫描。先验收同卷隔离区，系统回收站单独增量。同步本 ADR 与 prototype-feature-roadmap.md，不建立平行授权规范。
 
-### 验收方案（全部待执行）
+### B1-a：可移植授权预检（2026-12-08）
+
+新增 `diskloom-cleanup::access`。此模块仅实现独立授权域的流程约束和假后端测试，不实现原生选择器、写权限获取、可信 IPC 或文件移动。现有 WriteGrant::confirm 及 CleanupExecutor 不接入本模块；预检通过后的 AuthorizationProbe 不持有任何租约，也不能兑换执行授权。
+
+- CleanupRequest 绑定完整冻结 CleanupPlan（含报告版本、候选身份）、只读 GrantRef 世代及 RequestKey。请求对象只描述意图；当前仅接受 Quarantine，不接受 SystemTrash 或恢复。
+- CleanupSession 由未来可信 IPC 层使用本地产生的会话 ID 初始化；同一连接一次同步处理一个请求，尝试前永久消费请求 ID，取消、失败、panic 后不可重放。每连接最多 4096 个请求 ID，达到上限拒绝新请求、不淘汰旧 ID；每计划最多 4096 项。这两个数值是首版工程预算，非 OS 权限限制；B2 仍需有界 IPC DTO 及路径/字节限制。
+- WriteScopeBackend 是未来独立清理域内受信任适配器的契约。分别取得源、目标的原生选择对象后核对请求/角色、绝对路径、同卷及不同对象身份，拒绝词法重叠范围；再通过适配器执行独立最终确认。ScopeEvidence 仅是身份观测，不能作为写能力。公开 Rust trait 不等于受信任的 OS 后端。
+- 在每个阶段重读当前完整计划、扫描授权世代、扫描已退出且释放 scope、已复核状态和连接状态；检查取消。消费选择对象取得 RAII 租约，两份租约同时持有时再次观察实际身份，逆序释放后才返回预检回执。第二次获取失败、拒绝、取消或 panic 依赖租约 Drop 清理；真实适配器必须保证成功获取与释放一一对应，并负责自身部分获取失败的清理。
+- 观察到连接断开或已接纳请求的会话身份失配时永久封闭会话。即使后端随后报告连接恢复，也拒绝原会话的新请求；重新连接需新会话，不能自动续跑。独立进程真实通信和取消期间阻塞 I/O 尚未验证。
+- 现阶段只有便携身份及词法预检，无法证明真实祖先目录身份、大小写/挂载别名或竞争期间路径安全。B1-b 必须实现句柄相对的无链接路径遍历、实时根/父目录/候选身份核对、原子禁止覆盖；B1-c 必须实现重新授权恢复和结果不确定收据。B2 必须完成独立签名进程、实际选择、租约与可信 IPC。全部安全门槛未满足前，禁止任何原生沙箱清理执行路径。
+
+实际本地工程证据（Linux / Rust 1.99.1）：`cargo test --locked --offline -p diskloom-cleanup --lib` 共 20 项通过（13 项新契约、7 项既有临时目录执行器测试），严格 `cargo clippy --locked --offline -p diskloom-cleanup --all-targets --no-deps -- -D warnings` 通过；相关 core、scanner、CLI、access、cleanup 回归共 75 项通过，另以 UID 1001、CapEff 全零进程补跑 3 项权限测试全部通过（合计 78 项）。aarch64-apple-darwin 和 x86_64-pc-windows-gnu 测试目标交叉类型检查通过，Windows 既有执行器 3 项未使用警告未改动。没有真实用户文件操作、系统授权、签名或真机写权限测试。B1-a CI 候选单独运行本阶段所需测试，保留原 P1-S4 工作流不变；实际 CI 结果仍需核对。
+
+### 验收方案（整体安全验收仍待执行）
 
 可移植测试使用确定性假授权后端和独占临时目录，覆盖双 scope 获取/释放、拒绝、取消、第二次获取失败、stale、移动、重复请求、世代变化、panic、迟到回调、IPC 断开和收据错误。原生测试只允许合成夹具，禁止使用真实工程、缓存、回收站或用户数据。为避免公共临时目录的固有访问权限干扰负向测试，在用户主目录下创建随机、独占且不位于应用容器的夹具；不要授予其祖先目录。示例仅创建数据，不执行清理：
 
