@@ -17,7 +17,7 @@ fn main() {
             let mut titlebar = WindowOptions::default().titlebar.unwrap_or_default();
             titlebar.title = Some("Diskloom".into());
             titlebar.appears_transparent = cfg!(target_os = "macos");
-            gpui_kit::open_window(
+            let (_window, _) = gpui_kit::open_window(
                 WindowOptions {
                     app_id: Some("com.diskloom.app".to_owned()),
                     titlebar: Some(titlebar),
@@ -29,5 +29,22 @@ fn main() {
                 |_, cx| cx.new(|_| DiskloomApp::new()),
             )
             .expect("Diskloom 窗口启动失败");
+
+            // The native AX fixture is launched as a raw executable, not
+            // through Finder. Explicitly activate only this test instance.
+            // Ordinary product/MAS launches retain their original behavior.
+            #[cfg(all(
+                target_os = "macos",
+                feature = "ui-acceptance",
+                not(feature = "mas-sandbox")
+            ))]
+            if std::env::var("DISKLOOM_UI_ACTIVATE_WINDOW").is_ok_and(|v| v == "1")
+                && std::env::var("DISKLOOM_UI_SCENARIO").is_ok_and(|v| v == "real-tree")
+            {
+                cx.activate(true);
+                _window
+                    .update(cx, |_, window, _| window.activate_window())
+                    .expect("native AX fixture window activation");
+            }
         });
 }

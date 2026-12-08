@@ -24,6 +24,26 @@ class HarnessTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             module.identified([node, node], "scan-phase")
 
+    def test_foreground_requires_exact_pid_active_app_and_focused_window(self):
+        pid = 42
+        valid = {"pid": pid, "frontmost_pid": pid,
+                 "application_active": True, "window_focused": True}
+        module.require_foreground(valid, pid)
+        for change in ({"pid": 43}, {"frontmost_pid": 43},
+                       {"application_active": False}, {"window_focused": False},
+                       {"application_active": 1}, {"window_focused": None}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                module.require_foreground(dict(valid, **change), pid)
+        with self.assertRaises(RuntimeError):
+            module.require_foreground(None, pid)
+
+    def test_activation_request_success_does_not_substitute_for_os_focus(self):
+        activation = {"frontmost_result": 0, "raise_result": 0,
+                      "after": {"pid": 42, "frontmost_pid": 99,
+                                "application_active": False, "window_focused": False}}
+        with self.assertRaises(RuntimeError):
+            module.require_foreground(activation["after"], 42)
+
     def test_manifest_detects_modified_file_and_created_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -32,6 +32,15 @@ def identified(nodes, identifier):
     require(len(found) <= 1, f"Duplicate identifier {identifier}")
     return found[0] if found else None
 
+def require_foreground(state, pid):
+    """Accept actual OS evidence only, not an activation request's return code."""
+    require(isinstance(state, dict) and state.get("pid") == pid,
+            "Missing or wrong native window focus identity")
+    require(state.get("frontmost_pid") == pid and
+            state.get("application_active") is True and
+            state.get("window_focused") is True,
+            f"Native test window is not the focused foreground window: {state}")
+
 def console_receipt(receipt):
     # Windows redirected consoles may use CP1252 even when the receipt is UTF-8.
     # ASCII JSON escapes preserve every Unicode label on any such console.
@@ -76,6 +85,8 @@ def run_test(binary, helper, output):
         env = dict(os.environ, GPUI_A11Y_ACTIVE="1", DISKLOOM_UI_TRACE_A11Y="1",
                    DISKLOOM_UI_SCENARIO="real-tree",
                    DISKLOOM_UI_REAL_SCAN_ROOT=str(root), DISKLOOM_UI_PAGE="overview")
+        if system == "Darwin":
+            env["DISKLOOM_UI_ACTIVATE_WINDOW"] = "1"
         with (output / "desktop.log").open("wb") as log:
             proc = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=subprocess.STDOUT)
             try:
@@ -95,12 +106,21 @@ def run_test(binary, helper, output):
                         return None
                     require(r.returncode == 0, f"Native helper failed ({r.returncode}): {r.stderr.strip()}")
                     return r.stdout.strip()
+                foreground_verified = False
                 def snapshot():
                     raw = command("list")
                     if raw is None:
                         return None
                     data = json.loads(raw)
                     require(data["pid"] == proc.pid, "Wrong process")
+                    if system == "Darwin" and foreground_verified:
+                        receipt["last_window_state"] = data.get("window_state")
+                        try:
+                            require_foreground(data.get("window_state"), proc.pid)
+                        except RuntimeError:
+                            (output / "last-tree.json").write_text(
+                                json.dumps(data["nodes"], ensure_ascii=False, indent=2), encoding="utf-8")
+                            raise
                     return data["nodes"]
                 def wait(identifier, label=None, absent=False, enabled=None):
                     deadline = time.monotonic() + 45
@@ -127,7 +147,17 @@ def run_test(binary, helper, output):
                     require(command("invoke", identifier) == "invoked", f"Missing native action receipt: {identifier}")
                     receipt["events"].append({"invoked": identifier})
                     save()
+                # Wait for the real fixture window before requesting its
+                # activation. Never re-activate or retry a product action
+                # to make a failed assertion pass.
                 wait("overview-start-scan", "开始只读扫描", enabled=True)
+                if system == "Darwin":
+                    activation = json.loads(command("activate-window"))
+                    receipt["window_activation"] = activation
+                    save()
+                    require_foreground(activation.get("after"), proc.pid)
+                    foreground_verified = True
+                    wait("overview-start-scan", "开始只读扫描", enabled=True)
                 wait("usage-chart-unavailable", "选择目录并扫描后")
                 invoke("overview-start-scan")
                 wait("overview-start-scan", "重新只读扫描", enabled=True)
@@ -164,6 +194,7 @@ def run_test(binary, helper, output):
                     wait("usage-chart-unavailable", "本次没有可用的目录树快照")
                     wait("usage-row-0-0", absent=True)
                 invoke("nav-findings")
+                wait("overview-start-scan", absent=True)
                 wait("finding-detail-0", "target", enabled=True)
                 invoke("finding-detail-0")
                 wait("finding-detail-sheet", "发现项详情")
