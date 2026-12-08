@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 diskloom-core.workspace = true
+diskloom-access = { path = "../diskloom-access" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
