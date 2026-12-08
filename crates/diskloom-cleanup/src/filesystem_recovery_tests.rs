@@ -655,3 +655,6 @@ fn historical_moved_result_conflicts_with_object_observed_at_original_source() {
     );
     f.unchanged();
 }
+
+#[path = "filesystem_restore_tests.rs"]
+mod restore_tests;

@@ -565,3 +565,10 @@ fn probe<B: RecoveryAccessBackend>(
     request.verify_report(&locked.read_report(request.operation_id)?)?;
     Ok(observed.review)
 }
+
+#[path = "filesystem_restore.rs"]
+mod restore;
+pub use restore::{
+    DurableRestoreReport, RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreInFlight,
+    RestoreOutcome, RestorePreview, RestoreRequest, RestoreState,
+};

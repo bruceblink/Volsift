@@ -428,7 +428,7 @@ fn digest(payload: &[u8]) -> String {
     format!("{:x}", Sha256::digest(payload))
 }
 
-fn frame(record: &Record) -> Result<(Vec<u8>, String), JournalError> {
+fn frame<T: Serialize>(record: &T) -> Result<(Vec<u8>, String), JournalError> {
     let payload = serde_json::to_vec(record).map_err(|_| JournalError::InvalidLog)?;
     let checksum = digest(&payload);
     let mut bytes = Vec::with_capacity(66 + payload.len());
@@ -749,29 +749,7 @@ impl DurableCleanupJournal {
         if cancellation.is_cancelled() {
             return Err(PlanPreflightError::Cancelled.into());
         }
-        let name = filename(operation_id);
-        let fd = fs::openat(
-            &store.root().file,
-            name.as_str(),
-            OFlags::RDWR
-                | OFlags::APPEND
-                | OFlags::CREATE
-                | OFlags::EXCL
-                | OFlags::NOFOLLOW
-                | OFlags::CLOEXEC
-                | OFlags::NONBLOCK,
-            Mode::RUSR | Mode::WUSR,
-        )
-        .map_err(|_| JournalError::Unavailable)?;
-        let file = File::from(fd);
-        valid_file(&file)?;
-        file.try_lock().map_err(|_| JournalError::Unavailable)?;
-        let sink = FileSink {
-            store,
-            file,
-            name,
-            expected_len: 0,
-        };
+        let sink = create_file_sink(store, filename(operation_id))?;
         Ok(Self(Recorder::start(sink, manifest)?))
     }
 
@@ -818,6 +796,33 @@ impl DurableCleanupJournal {
     }
 }
 
+// Shared private, create-new journal storage; never overwrite a receipt.
+fn create_file_sink(store: AbsoluteChain, name: String) -> Result<FileSink, JournalError> {
+    let fd = fs::openat(
+        &store.root().file,
+        name.as_str(),
+        OFlags::RDWR
+            | OFlags::APPEND
+            | OFlags::CREATE
+            | OFlags::EXCL
+            | OFlags::NOFOLLOW
+            | OFlags::CLOEXEC
+            | OFlags::NONBLOCK,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(|_| JournalError::Unavailable)?;
+    let file = File::from(fd);
+    valid_file(&file)?;
+    file.try_lock().map_err(|_| JournalError::Unavailable)?;
+    let sink = FileSink {
+        store,
+        file,
+        name,
+        expected_len: 0,
+    };
+    Ok(sink)
+}
+
 // Retain the original exclusive lock across a recovery review. Never open
 // a historical operation for append or truncate it.
 fn open_historical(operation_id: Uuid, store: &Path) -> Result<FileSink, JournalError> {
@@ -825,7 +830,10 @@ fn open_historical(operation_id: Uuid, store: &Path) -> Result<FileSink, Journal
         return Err(JournalError::InvalidManifest);
     }
     let store = private_store(store)?;
-    let name = filename(operation_id);
+    open_file_sink(store, filename(operation_id))
+}
+
+fn open_file_sink(store: AbsoluteChain, name: String) -> Result<FileSink, JournalError> {
     let fd = fs::openat(
         &store.root().file,
         name.as_str(),
@@ -846,7 +854,7 @@ fn open_historical(operation_id: Uuid, store: &Path) -> Result<FileSink, Journal
 }
 
 impl FileSink {
-    fn read_report(&self, operation_id: Uuid) -> Result<JournalReport, JournalError> {
+    fn read_bytes(&self) -> Result<Vec<u8>, JournalError> {
         self.check_live()?;
         let before = self
             .file
@@ -871,15 +879,21 @@ impl FileSink {
         {
             return Err(JournalError::InvalidLog);
         }
-        replay(&bytes, operation_id)
+        Ok(bytes)
+    }
+
+    fn read_report(&self, operation_id: Uuid) -> Result<JournalReport, JournalError> {
+        replay(&self.read_bytes()?, operation_id)
     }
 }
 
 #[path = "filesystem_recovery.rs"]
 mod recovery;
 pub use recovery::{
-    RecoveryAccessBackend, RecoveryContext, RecoveryDisposition, RecoveryEntryReview,
-    RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
+    DurableRestoreReport, RecoveryAccessBackend, RecoveryContext, RecoveryDisposition,
+    RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
+    RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreInFlight, RestoreOutcome,
+    RestorePreview, RestoreRequest, RestoreState,
 };
 
 #[cfg(test)]
