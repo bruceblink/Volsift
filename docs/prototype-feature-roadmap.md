@@ -12,7 +12,7 @@
 | 02 | P1-S2 | 旭日图布局、绘制和独立卷容量 | 已实现，工程门槛及 Linux 合成原生窗口验收通过 |
 | 03 | P1-S3 | 目录下钻、面包屑、聚合、键盘和候选联动 | 已实现，工程门槛及 Linux 合成原生交互验收通过 |
 | 04 | P1-S4 | 性能测量、跨平台及原生窗口验收 | PR #27 已合并，工程主线交付完成；未通过的 macOS AX 与未执行的原生验收单独保留，不登记为通过 |
-| 05 | P4-B1 | 清理执行器安全门槛与独立双授权契约 | 当前阶段：B1-a 可移植双授权预检，已实现且本地工程验证通过，待 PR 验收 |
+| 05 | P4-B1 | 清理执行器安全门槛与独立双授权契约 | B1-a 已合并并通过三平台专项 CI；当前 B1-b1 单目录只读句柄预检及原子禁止覆盖夹具验证，待 PR 验收 |
 | 06 | P4-B2 | 独立原生写授权进程、一次性租约及可信 IPC | 暂缓 |
 | 07 | P4-B3 | 桌面清理页接入、同卷隔离与恢复、真机验收 | 暂缓 |
 | 08 | P4 系统回收站增量 | 在独立写授权边界内验证系统回收站；不使用普通路径回退 | 待实施 |
@@ -139,6 +139,8 @@ P1-S 首版目录树采用按路径统计普通文件逻辑字节数（metadata.
 - [PR #27 第四轮 CI 47831906562](https://github.com/bruceblink/diskloom/actions/runs/47831906562)：Linux 严格 Clippy、81 项桌面测试、13 项共享布局测试与九组 Release P95 通过；Windows UIA 通过；macOS AX 返回概览动作后仍停留扫描页，尚未进入下钻。本轮补充语义动作后的显式重绘、夹具专用动作回调诊断及页面转换断言，未确认故障根因，等待原生复验。
 - 2026-12-07 项目所有者确认调整共享 CI 性能门禁：聚合展开 P95 ≤ 50 ms 保留为优化目标，50 < P95 ≤ 100 ms 记录警告但不阻止合并，P95 > 100 ms 阻止合并；悬停及 Escape 返回仍要求 P95 ≤ 50 ms。所有原始采样、样本数、功能断言及安全门槛保持不变。第五轮 CI 47837547032 的 20 万项展开实测 50.939470 ms 按新规则为目标警告，历史运行仍为原门禁下的失败；Windows 通过，macOS 任务取消，不能据此登记完整原生验收通过。
 - [PR #27](https://github.com/bruceblink/diskloom/pull/27) 按项目所有者单次复验豁免合并，主线 [20e987eb33dc9c76027e3da00c5ec48fb67f8623](https://github.com/bruceblink/diskloom/commit/20e987eb33dc9c76027e3da00c5ec48fb67f8623)，实际合并树与 PR 头一致；2026-12-08 回读确认只保留 main、无开放 PR。[第六轮 CI 47841592922](https://github.com/bruceblink/diskloom/actions/runs/47841592922) Linux、Windows 成功，macOS 取消，整体失败。Linux 20 万项展开 P95 49.407274 ms；新版性能门禁通过。[原始证据](https://github.com/bruceblink/diskloom/actions/runs/47841592922/artifacts/16069852254)。[单次豁免记录](https://github.com/bruceblink/diskloom/pull/27#issuecomment-7485154091)不等于全平台验收。
+- [PR #29 原生 CI 47963686461](https://github.com/bruceblink/diskloom/actions/runs/47963686461)：Linux、Windows 通过；macOS 原生构建、38 项桌面测试、挂载及签名拒绝通过。AX 下钻、返回及聚合通过，但发现项导航回调已执行后系统仍暴露概览树，所有记录动作均为非活动窗口。补充仅验收夹具的启动激活、真实前台 PID/焦点检查及发现项页面转换断言，保留原有全部验收要求；未证明根因或实际复验通过。
+- [PR #29 前台复验 CI 47968827302](https://github.com/bruceblink/diskloom/actions/runs/47968827302)：Linux、Windows 通过，macOS 原生构建及签名拒绝通过；[实际回执](https://github.com/bruceblink/diskloom/actions/runs/47968827302/artifacts/16128131081)确认窗口真实前台，扫描完成并进入扫描页，返回概览回调已执行但系统仍暴露扫描页 AX 树。前台激活有效但未解决问题。补充 macOS 语义动作完成后的实际视图重建及内部 AX 树诊断，保留真实系统树断言，待新原生 CI。
 - 尚未通过或未执行：macOS AX 完整交互、原生性能、签名生产应用交互授权及书签生命周期、适用的同设备挂载别名、最终平台视觉和辅助技术验收（Windows 目录树仍不可用）。Linux Debug 大树内存、极端路径剪贴板及静态同设备目录/文件 bind mount 已测，不代表其他平台和并发挂载替换安全。后续依调度条款保留这些待办，不再重复阻塞不涉及原生窗口的 B1-a；清理域启用之前的真实安全与授权验收不豁免。
 
 ## 容量刷新和任务计时说明（P1）
@@ -184,6 +186,8 @@ P1-S 首版目录树采用按路径统计普通文件逻辑字节数（metadata.
 2026-12-06 设计增量。唯一授权契约见 [macOS 文件访问 ADR](macos-file-access.md#p4独立清理写授权2026-12-06待实现与验收)，本路线图仅记录实施顺序与验收状态。按唯一线性执行计划，2026-12-08 开始 P4-B1 的可移植安全契约增量。B1-a 不接入清理执行器，不改变主进程或独立清理进程的 Entitlement。
 
 - P4-B1（当前）：先实施 B1-a 双授权预检契约，再推进 B1-b 目录句柄相对操作、原子禁止覆盖、实时身份与范围验证，以及 B1-c 重新授权恢复和结果不确定收据。B1-a 新增 diskloom-cleanup::access，绑定完整 CleanupPlan、GrantRef 世代、会话/请求 ID；两次独立选择、独立最终确认、取得双租约、实时验证并释放，结果不携带写权限。单会话最多 4096 次请求、不淘汰重放历史；单次最多 4096 项，后续 IPC 必须另设字节预算。假后端新增 13 项回归（含 100 次获取/释放循环、断线封闭、错误、取消、重放及 panic），原执行器 7 项临时夹具测试通过；相关回归共 75 项并补跑 3 项无特权权限测试，合计 78 项通过。Linux 严格 Clippy 及 macOS ARM64/Windows GNU 交叉类型检查通过；Windows 既有执行器三项未使用警告仍在。此增量不执行真实清理，不将假后端或跨编译等同 OS 写授权。详细契约及剩余安全门槛见 ADR。
+- B1-a 实际交付：[PR #28](https://github.com/bruceblink/diskloom/pull/28) 已合并，主线 [48aec5ad70a9ed3fd1a562842350db8631a9ad58](https://github.com/bruceblink/diskloom/commit/48aec5ad70a9ed3fd1a562842350db8631a9ad58)，合并树与本地验证树一致。[专项 CI 47959178932](https://github.com/bruceblink/diskloom/actions/runs/47959178932) 三平台各 13 项通过，Linux 相关 75 项通过；此前本地补跑 3 项权限测试已通过。[原生 CI 47959178767](https://github.com/bruceblink/diskloom/actions/runs/47959178767) Linux 和 Windows 成功，macOS 构建、原生权限、挂载及签名拒绝成功，AX 聚合展开交互未通过；保留 [实际失败附件](https://github.com/bruceblink/diskloom/actions/runs/47959178767/artifacts/16123955441)，不等同于全平台验收。
+- B1-b1：新增 Linux/macOS 单目录只读句柄预检，复用已锁定 rustix 1.1.6，逐级 O_NOFOLLOW、128 路径组件预算、固定父目录及候选身份、根重叠与挂载检查、原生路径保真；只有临时目录测试调用原子禁止覆盖 renameat_with，不增加生产移动入口。测试证明目标在最后检查后出现仍不覆盖，并明确复现源替换竞态只能发现不确定结果、不能保证未移动错误对象。B1-b2 仍须实现全计划身份去重、规则再核对、同设备别名及并发威胁模型下的安全执行契约；B1-c 完成恢复与持久化不确定状态前不得启用生产清理。本地 32 项 cleanup、相关 90 项回归（含 3 项权限测试）、严格 Clippy、macOS ARM64/Windows GNU 交叉类型检查通过；[专项 CI 47963686478](https://github.com/bruceblink/diskloom/actions/runs/47963686478) 三平台授权契约各 13 项、Linux 文件系统 12 项、macOS 原生文件系统 11 项通过；macOS 原生文件系统拒绝非法非 Unicode 名称（EILSEQ），未作有损回退。当前补充独立 AX 前台夹具修正，仍待新 CI；不把本轮交付登记为 B1-b 全部完成。详细边界见 ADR。
 - P4-B2（待实施）：验证并实现独立沙箱清理进程、显式双目录选择、一次性写租约和受限可信 IPC；保持扫描书签、Broker 和主进程只读 Entitlement 不变。XPC 或 GUI 辅助进程的原生可行性未验证时，不启用清理。
 - P4-B3（待实施）：接入 GPUI Kit 清理页，清单复核、双授权与执行确认分离；先支持显式同卷隔离区，恢复重新授权，取消后等待租约释放，完成后重新只读扫描。系统回收站作为独立后续增量，不使用 HOME/.Trash 作为沙箱授权替代。
 

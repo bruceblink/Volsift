@@ -211,6 +211,20 @@ Reviewed -> SelectingSource -> SelectingDestination -> AwaitingConfirmation -> A
 
 实际本地工程证据（Linux / Rust 1.99.1）：`cargo test --locked --offline -p diskloom-cleanup --lib` 共 20 项通过（13 项新契约、7 项既有临时目录执行器测试），严格 `cargo clippy --locked --offline -p diskloom-cleanup --all-targets --no-deps -- -D warnings` 通过；相关 core、scanner、CLI、access、cleanup 回归共 75 项通过，另以 UID 1001、CapEff 全零进程补跑 3 项权限测试全部通过（合计 78 项）。aarch64-apple-darwin 和 x86_64-pc-windows-gnu 测试目标交叉类型检查通过，Windows 既有执行器 3 项未使用警告未改动。没有真实用户文件操作、系统授权、签名或真机写权限测试。B1-a CI 候选单独运行本阶段所需测试，保留原 P1-S4 工作流不变；实际 CI 结果仍需核对。
 
+### B1-b1：句柄相对文件系统预检及原子禁止覆盖夹具验证（2026-12-08）
+
+B1-a 已通过 [专项 CI 47959178932](https://github.com/bruceblink/diskloom/actions/runs/47959178932)（Linux、macOS、Windows 各 13 项），并按 [PR #28](https://github.com/bruceblink/diskloom/pull/28) 合并至主线。现有扫描器、执行器和 Entitlement 不变。
+
+新增 `diskloom-cleanup::filesystem::PreparedDirectoryMove`，仅 Linux/macOS 编译，无 Windows 普通路径回退。此 API 不是执行授权，也不调用原有执行器。复用锁文件中 rustix 1.1.6 的安全接口；workspace 仍禁止 unsafe。实施边界：
+
+- 从系统根逐级只读打开真实目录，使用 O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC。拒绝父级遍历、非绝对路径、非严格后代候选、非法或缺失目标父目录、超过 128 个路径组件的请求。保留打开的祖先、根、父目录和候选句柄，约束单目录准备的句柄数，避免观察到的 inode 被回收复用；资源不足则拒绝。原生名称通过 OsStr/OsString 保留，不用显示文本重建路径。
+- 两个根要求同设备、同挂载标记、不相同且互不包含；词法重叠和观察到的祖先对象身份重叠均拒绝。允许用户明确选择真实挂载目录为根；根内后代禁止跨越挂载。Linux 通过 statx 的 MNT_ID（缺失则失败关闭），macOS 通过 open fd 的 fstatfs 报告挂载点与设备号组合核对。macOS 挂载点证据不能证明所有 APFS/firmlink、同设备别名或并发挂载变化均安全；生产原生沙箱内从系统根逐级打开祖先的可行性仍待 B2 验证，不能扩大权限解决失败。
+- 准备和重新核对时重新打开并比较各层身份、候选目录元数据（长度、模式、mtime/ctime）及目标名缺失。使用 no-follow stat 检查目标，悬空链接也算占用。目录时间戳可能相同，且递归内容修改可能不改变顶层目录元数据，因此本检查不能替代重新核对清理规则、扫描报告和内容一致性。
+- 真实原子 no-replace 重命名目前只在独占临时目录测试内调用 rustix renameat_with(NOREPLACE)，Linux 对应 renameat2，macOS 对应 renameatx_np(RENAME_EXCL)。不提供生产移动方法、不创建目标目录、不使用普通 rename 作为失败回退。测试在最后检查和 syscall 之间插入目标文件、目录或链接，验证不能覆盖，并保留源及哨兵；若已发生移动后无法匹配原对象，测试返回 OutcomeUncertain 而不回滚。
+- 同样在临时目录精确复现源名字在最后检查之后被另一对象替换，原子禁止覆盖并不能绑定源 inode；即使 syscall 成功，错误对象可能已移动，后置检查只能报告不确定。父目录被并发移出已确认范围也无法由单次句柄身份检查完全阻止。未解决这些竞态的可接受威胁模型、计划级实际身份去重、候选规则重新验证、同设备别名及结果持久化安全前，不接入生产执行器；不得声称本增量消除 TOCTOU。B1-b2 和 B1-c 保持必需。
+
+本地实际工程验证：Linux/Rust 1.99.1 的 32 项 cleanup 测试通过（12 项新文件系统夹具、13 项授权契约、7 项既有执行器）；相关依赖回归共 87 项，另在 UID 非 0 且 CapEff 全零的进程补跑 3 项 scanner 权限测试，合计 90 项通过。严格 cleanup Clippy、fmt、macOS ARM64 与 Windows GNU 测试目标交叉类型检查、Entitlement、CI YAML 与 Shell 语法通过；Windows 既有 3 项未使用警告仍在。此处未证明 macOS 原生 syscall 实际执行。候选内部嵌套挂载与全计划资源预算亦尚未验证。本增量的 Linux/macOS 夹具测试纳入现有 P4-B1 专项 CI，Windows 继续验证可移植授权契约且不启用 Unix 文件系统模块。所有测试文件均在专门创建的临时目录中；Linux 挂载边界测试只读取 /proc 的实际挂载标记，不对该挂载写入。真实 native OS 写授权、可信 IPC 与系统回收站均不在本增量实现范围。
+
 ### 验收方案（整体安全验收仍待执行）
 
 可移植测试使用确定性假授权后端和独占临时目录，覆盖双 scope 获取/释放、拒绝、取消、第二次获取失败、stale、移动、重复请求、世代变化、panic、迟到回调、IPC 断开和收据错误。原生测试只允许合成夹具，禁止使用真实工程、缓存、回收站或用户数据。为避免公共临时目录的固有访问权限干扰负向测试，在用户主目录下创建随机、独占且不位于应用容器的夹具；不要授予其祖先目录。示例仅创建数据，不执行清理：

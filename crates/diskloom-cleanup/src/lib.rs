@@ -5,6 +5,8 @@
 //! 操作过程保存可恢复收据，失败或取消会保留逐项结果。
 
 pub mod access;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod filesystem;
 mod receipt;
 
 use std::{

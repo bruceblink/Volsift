@@ -44,6 +44,10 @@ jobs:
       - name: Portable dual-scope preflight with deterministic fake backend
         run: |
           cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib access::tests::
+      - name: Handle-relative filesystem and atomic no-replace fixture tests
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: |
+          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib filesystem::tests:: -- --nocapture
       - name: Existing Linux cleanup and scan-access regressions
         if: runner.os == 'Linux'
         run: |
@@ -52,4 +56,4 @@ jobs:
           cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup -p diskloom-access -p diskloom-core -p diskloom-scanner -p diskloom-cli
           python3 packaging/macos/check-entitlements.py
       - name: Record acceptance boundary
-        run: echo "Portable authorization preflight only; no native write scope, trusted IPC, filesystem execution integration or production permission change."
+        run: echo "Portable authorization preflight and isolated Unix filesystem fixtures only; no native write scope, trusted IPC, production move integration or permission change."

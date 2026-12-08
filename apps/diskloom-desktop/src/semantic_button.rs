@@ -57,6 +57,43 @@ fn trace_click(id: Option<&str>, stage: &str, window: &Window) {
     }
 }
 
+// On macOS, native AX actions arrive asynchronously through AccessKit,
+// outside GPUI's ordinary pointer/key dispatch. A dirty flag alone has
+// repeatedly left the old AX tree published after a real state change.
+// Finish listener dispatch and entity effects before rebuilding the
+// actual frame, using GPUI's public draw/arena-clear API. The normal frame
+// source still owns presentation. Never repeat the semantic action.
+//
+// This is a production macOS AX path, not a fixture-only substitute for
+// rendering. Pointer/keyboard and other platforms retain their existing
+// scheduling. A deactivated AX adapter only needs the normal refresh.
+#[cfg(target_os = "macos")]
+fn publish_native_action_frame(
+    window: &mut Window,
+    cx: &mut App,
+    #[cfg(feature = "ui-acceptance")] trace_id: Option<String>,
+) {
+    window.defer(cx, move |window, cx| {
+        window.refresh();
+        if window.is_a11y_active() {
+            window.draw(cx).clear(cx);
+            #[cfg(feature = "ui-acceptance")]
+            if let Some(id) = trace_id {
+                let tree = window.debug_a11y_tree_json();
+                let contains = |name: &str| tree.as_ref().is_some_and(|tree| tree.contains(name));
+                eprintln!(
+                    "P1_S4_A11Y_FRAME id={id} captured={} overview={} scan={} findings={} detail={}",
+                    tree.is_some(),
+                    contains("overview-start-scan"),
+                    contains("scan-phase"),
+                    contains("finding-detail-0"),
+                    contains("sheet-copy-path"),
+                );
+            }
+        }
+    });
+}
+
 fn bind_semantic_click(
     button: Button,
     enabled: bool,
@@ -98,6 +135,13 @@ fn bind_semantic_click(
                     window.refresh();
                     #[cfg(feature = "ui-acceptance")]
                     trace_click(trace_id.as_deref(), "handled", window);
+                    #[cfg(target_os = "macos")]
+                    publish_native_action_frame(
+                        window,
+                        cx,
+                        #[cfg(feature = "ui-acceptance")]
+                        trace_id,
+                    );
                 });
             } else {
                 handler(&(), window, cx);
@@ -107,6 +151,13 @@ fn bind_semantic_click(
                 window.refresh();
                 #[cfg(feature = "ui-acceptance")]
                 trace_click(trace_id.as_deref(), "handled", window);
+                #[cfg(target_os = "macos")]
+                publish_native_action_frame(
+                    window,
+                    cx,
+                    #[cfg(feature = "ui-acceptance")]
+                    trace_id.clone(),
+                );
             }
         })
         .0
