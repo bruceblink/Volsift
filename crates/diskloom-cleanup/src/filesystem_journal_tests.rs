@@ -167,6 +167,30 @@ fn durable_intents_and_results_survive_read_only_reopen() {
 }
 
 #[test]
+fn journal_owner_drop_releases_lock_even_with_duplicated_descriptor() {
+    let f = Fixture::new();
+    let writer = f.create().unwrap();
+    // A Unix fork temporarily shares the same open file description until
+    // exec closes CLOEXEC descriptors. A duplicate models that lifetime
+    // deterministically, without unsafe fork or scheduler-dependent sleeps.
+    let inherited_writer_fd = writer.0.sink.file.try_clone().unwrap();
+    assert!(matches!(f.read(), Err(JournalError::Unavailable)));
+    drop(writer);
+    assert_eq!(f.read().unwrap().status(), JournalStatus::Interrupted);
+    assert!(inherited_writer_fd.metadata().unwrap().is_file());
+    drop(inherited_writer_fd);
+
+    let reader = open_historical(f.id, &f.store).unwrap();
+    let inherited_reader_fd = reader.file.try_clone().unwrap();
+    assert!(matches!(f.read(), Err(JournalError::Unavailable)));
+    drop(reader);
+    assert_eq!(f.read().unwrap().status(), JournalStatus::Interrupted);
+    assert!(inherited_reader_fd.metadata().unwrap().is_file());
+    drop(inherited_reader_fd);
+    f.unchanged();
+}
+
+#[test]
 fn restart_never_resumes_pending_or_in_flight_records() {
     let f = Fixture::new();
     drop(f.create().unwrap());
@@ -690,3 +714,6 @@ fn interruption_child() {
     // No Rust destructors run. This is process termination, not a power-loss test.
     std::process::exit(73);
 }
+
+#[path = "filesystem_recovery_tests.rs"]
+mod recovery_tests;

@@ -272,6 +272,24 @@ impl CleanupSession {
         self.closed = true;
     }
 
+    // Share one replay namespace across cleanup and recovery admission.
+    pub(crate) fn admit_request(&mut self, key: RequestKey) -> Result<(), CleanupAccessError> {
+        if self.closed {
+            return Err(CleanupAccessError::SessionClosed);
+        }
+        if key.session_id != self.id {
+            return Err(CleanupAccessError::SessionMismatch);
+        }
+        if self.used.contains(&key.request_id) {
+            return Err(CleanupAccessError::Replay);
+        }
+        if self.used.len() >= MAX_SESSION_REQUESTS {
+            return Err(CleanupAccessError::SessionExhausted);
+        }
+        self.used.insert(key.request_id);
+        Ok(())
+    }
+
     /// Run selection, separate confirmation, acquisition and live validation.
     ///
     /// The ID is consumed before selection, even on error or unwind. All
@@ -284,19 +302,7 @@ impl CleanupSession {
         backend: &mut B,
         cancellation: &CancellationToken,
     ) -> Result<AuthorizationProbe, CleanupAccessError> {
-        if self.closed {
-            return Err(CleanupAccessError::SessionClosed);
-        }
-        if request.key.session_id != self.id {
-            return Err(CleanupAccessError::SessionMismatch);
-        }
-        if self.used.contains(&request.key.request_id) {
-            return Err(CleanupAccessError::Replay);
-        }
-        if self.used.len() >= MAX_SESSION_REQUESTS {
-            return Err(CleanupAccessError::SessionExhausted);
-        }
-        self.used.insert(request.key.request_id);
+        self.admit_request(request.key)?;
         let result = probe_once(request, backend, cancellation);
         if matches!(
             result,
