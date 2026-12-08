@@ -634,6 +634,19 @@ struct FileSink {
     expected_len: u64,
 }
 
+impl Drop for FileSink {
+    fn drop(&mut self) {
+        // FileSink is constructed only after its own exclusive lock succeeds.
+        // Unix flock belongs to the open file description, so a concurrent
+        // fork may retain the lock briefly even after our descriptor closes.
+        // End ownership explicitly before closing, including on error/unwind.
+        // No further reads/writes occur through this owner after Drop begins.
+        // If unlock fails, File still closes normally; later admission remains
+        // fail-closed. Never unlock an independently owned lock or retry I/O.
+        let _ = self.file.unlock();
+    }
+}
+
 impl FileSink {
     fn check_live(&self) -> Result<(), JournalError> {
         self.store.revalidate()?;
