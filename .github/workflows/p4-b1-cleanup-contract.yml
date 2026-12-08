@@ -76,6 +76,10 @@ jobs:
           path: ${{ runner.temp }}/diskloom-plan-mounts.json
           if-no-files-found: warn
           retention-days: 14
+      - name: Durable journal, persistence fault and process interruption fixtures
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: |
+          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib filesystem::plan::journal::tests:: -- --nocapture
       - name: Existing Linux cleanup and scan-access regressions
         if: runner.os == 'Linux'
         run: |
@@ -84,4 +88,4 @@ jobs:
           cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup -p diskloom-access -p diskloom-core -p diskloom-scanner -p diskloom-cli -p diskloom-rules
           python3 packaging/macos/check-entitlements.py
       - name: Record acceptance boundary
-        run: echo "Portable authorization preflight and isolated Unix filesystem fixtures only; no native write scope, trusted IPC, production move integration or permission change."
+        run: echo "Portable authorization preflight, isolated Unix filesystem and journal fixtures only; no native write scope, trusted IPC, production move integration or permission change."

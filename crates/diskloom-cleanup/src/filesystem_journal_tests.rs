@@ -1,0 +1,692 @@
+use super::*;
+use crate::access::RequestKey;
+use diskloom_core::{
+    ScanEvent, ScanRequest,
+    cleanup::{CleanupDestination, CleanupPlan, CleanupReportState},
+};
+use diskloom_scanner::{ScanControl, scan};
+use std::{
+    fs as stdfs,
+    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
+};
+
+struct Fixture {
+    _temp: tempfile::TempDir,
+    source: PathBuf,
+    quarantine: PathBuf,
+    store: PathBuf,
+    prepared: PreparedCleanupPlan,
+    request: CleanupRequest,
+    id: Uuid,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self::from_temp(tempfile::tempdir().unwrap())
+    }
+
+    fn from_temp(temp: tempfile::TempDir) -> Self {
+        let base = temp.path().canonicalize().unwrap();
+        let source = base.join("source");
+        let quarantine = base.join("quarantine");
+        let store = base.join("journal");
+        for (name, data) in [("a", b"alpha".as_slice()), ("b", b"beta".as_slice())] {
+            let parent = source.join(name);
+            stdfs::create_dir_all(parent.join("target")).unwrap();
+            stdfs::write(parent.join("Cargo.toml"), b"[package]\nname='fixture'\n").unwrap();
+            stdfs::write(parent.join("target/artifact"), data).unwrap();
+        }
+        stdfs::create_dir(&quarantine).unwrap();
+        stdfs::DirBuilder::new().mode(0o700).create(&store).unwrap();
+        let mut findings = Vec::new();
+        let mut complete = false;
+        scan(
+            &ScanRequest::new(vec![source.clone()]),
+            &ScanControl::new(),
+            |event| match event {
+                ScanEvent::Finding(finding) => findings.push(finding),
+                ScanEvent::Completed { completeness, .. } => complete = completeness.is_complete(),
+                _ => {}
+            },
+        )
+        .unwrap();
+        assert!(complete);
+        assert_eq!(findings.len(), 2);
+        let plan = CleanupPlan::build(
+            Some(&source),
+            15,
+            CleanupReportState::Complete,
+            &findings,
+            &[0, 1],
+            CleanupDestination::Quarantine,
+        )
+        .unwrap();
+        let prepared = PreparedCleanupPlan::inspect(
+            plan.clone(),
+            &quarantine,
+            super::super::PlanLimits::default(),
+            &CancellationToken::new(),
+        )
+        .unwrap();
+        let grant: GrantRef = serde_json::from_value(serde_json::json!({
+            "id": "f47ac10b-58cc-4372-a567-0e02b2c3d479", "generation": 1
+        }))
+        .unwrap();
+        let request = CleanupRequest::new(
+            RequestKey {
+                session_id: Uuid::new_v4(),
+                request_id: Uuid::new_v4(),
+            },
+            grant,
+            plan,
+        )
+        .unwrap();
+        Self {
+            _temp: temp,
+            source,
+            quarantine,
+            store,
+            prepared,
+            request,
+            id: Uuid::new_v4(),
+        }
+    }
+
+    fn create(&self) -> Result<DurableCleanupJournal, JournalError> {
+        DurableCleanupJournal::create(
+            &self.store,
+            self.id,
+            &self.request,
+            &self.prepared,
+            &CancellationToken::new(),
+        )
+    }
+
+    fn manifest(&self) -> Manifest {
+        Manifest::from_prepared(&self.prepared, &self.request, self.id).unwrap()
+    }
+
+    fn read(&self) -> Result<JournalReport, JournalError> {
+        DurableCleanupJournal::inspect_existing(&self.store, self.id)
+    }
+
+    fn path(&self) -> PathBuf {
+        self.store.join(filename(self.id))
+    }
+
+    fn unchanged(&self) {
+        assert_eq!(
+            stdfs::read(self.source.join("a/target/artifact")).unwrap(),
+            b"alpha"
+        );
+        assert_eq!(
+            stdfs::read(self.source.join("b/target/artifact")).unwrap(),
+            b"beta"
+        );
+        assert_eq!(stdfs::read_dir(&self.quarantine).unwrap().count(), 0);
+    }
+}
+
+fn states(report: &JournalReport) -> Vec<JournalItemState> {
+    report.entries().map(|(_, _, _, state)| state).collect()
+}
+
+#[test]
+fn durable_intents_and_results_survive_read_only_reopen() {
+    let f = Fixture::new();
+    let mut writer = f.create().unwrap();
+    assert_eq!(writer.report().unwrap().status(), JournalStatus::Pending);
+    assert!(matches!(f.read(), Err(JournalError::Unavailable)));
+    assert!(matches!(f.create(), Err(JournalError::Unavailable)));
+    for index in 0..2 {
+        writer.begin_move(index).unwrap();
+        assert_eq!(
+            writer.report().unwrap().status(),
+            JournalStatus::NeedsReconciliation
+        );
+        // These are synthetic acknowledgements only, not real moves.
+        writer
+            .record_move_result(index, MoveOutcome::VerifiedMoved)
+            .unwrap();
+    }
+    assert_eq!(writer.report().unwrap().status(), JournalStatus::Completed);
+    assert!(matches!(
+        writer.stop(),
+        Err(JournalError::InvalidTransition)
+    ));
+    let bytes = stdfs::read(f.path()).unwrap();
+    drop(writer);
+    let report = f.read().unwrap();
+    assert_eq!(report.operation_id(), f.id);
+    assert_eq!(report.report_revision(), 15);
+    assert_eq!(report.roots(), (f.source.clone(), f.quarantine.clone()));
+    assert_eq!(states(&report), vec![JournalItemState::Moved; 2]);
+    assert_eq!(report.status(), JournalStatus::Completed);
+    assert_eq!(stdfs::read(f.path()).unwrap(), bytes);
+    f.unchanged();
+}
+
+#[test]
+fn restart_never_resumes_pending_or_in_flight_records() {
+    let f = Fixture::new();
+    drop(f.create().unwrap());
+    assert_eq!(f.read().unwrap().status(), JournalStatus::Interrupted);
+    let f = Fixture::new();
+    let mut writer = f.create().unwrap();
+    writer.begin_move(0).unwrap();
+    drop(writer);
+    let report = f.read().unwrap();
+    assert_eq!(report.status(), JournalStatus::NeedsReconciliation);
+    assert_eq!(
+        states(&report),
+        vec![JournalItemState::Uncertain, JournalItemState::Pending]
+    );
+    assert!(matches!(f.create(), Err(JournalError::Unavailable)));
+    f.unchanged();
+}
+
+#[test]
+fn partial_execution_and_explicit_stop_remain_distinct() {
+    for stop in [false, true] {
+        let f = Fixture::new();
+        let mut writer = f.create().unwrap();
+        writer.begin_move(0).unwrap();
+        writer
+            .record_move_result(0, MoveOutcome::VerifiedMoved)
+            .unwrap();
+        if stop {
+            writer.stop().unwrap();
+        }
+        drop(writer);
+        let report = f.read().unwrap();
+        assert_eq!(
+            report.status(),
+            if stop {
+                JournalStatus::Stopped
+            } else {
+                JournalStatus::Interrupted
+            }
+        );
+        assert_eq!(
+            states(&report),
+            vec![JournalItemState::Moved, JournalItemState::Pending]
+        );
+        f.unchanged();
+    }
+}
+
+#[test]
+fn uncertainty_or_known_failure_stops_every_later_entry() {
+    for (outcome, status, state) in [
+        (
+            MoveOutcome::Unknown,
+            JournalStatus::NeedsReconciliation,
+            JournalItemState::Uncertain,
+        ),
+        (
+            MoveOutcome::VerifiedNotMoved,
+            JournalStatus::Stopped,
+            JournalItemState::NotMoved,
+        ),
+    ] {
+        let f = Fixture::new();
+        let mut writer = f.create().unwrap();
+        writer.begin_move(0).unwrap();
+        writer.record_move_result(0, outcome).unwrap();
+        assert!(matches!(
+            writer.begin_move(1),
+            Err(JournalError::InvalidTransition)
+        ));
+        assert!(matches!(
+            writer.begin_move(0),
+            Err(JournalError::InvalidTransition)
+        ));
+        drop(writer);
+        let report = f.read().unwrap();
+        assert_eq!(report.status(), status);
+        assert_eq!(states(&report), vec![state, JournalItemState::Pending]);
+        f.unchanged();
+    }
+}
+
+#[test]
+fn no_out_of_order_repeated_or_unrecorded_move_result() {
+    let f = Fixture::new();
+    let mut writer = f.create().unwrap();
+    let initial = stdfs::read(f.path()).unwrap();
+    assert!(matches!(
+        writer.begin_move(1),
+        Err(JournalError::InvalidTransition)
+    ));
+    assert!(matches!(
+        writer.record_move_result(0, MoveOutcome::VerifiedMoved),
+        Err(JournalError::InvalidTransition)
+    ));
+    assert_eq!(stdfs::read(f.path()).unwrap(), initial);
+    writer.begin_move(0).unwrap();
+    for index in [0, 1] {
+        assert!(matches!(
+            writer.begin_move(index),
+            Err(JournalError::InvalidTransition)
+        ));
+    }
+    assert!(matches!(
+        writer.record_move_result(1, MoveOutcome::VerifiedMoved),
+        Err(JournalError::InvalidTransition)
+    ));
+    assert!(matches!(
+        writer.stop(),
+        Err(JournalError::InvalidTransition)
+    ));
+    writer
+        .record_move_result(0, MoveOutcome::VerifiedMoved)
+        .unwrap();
+    assert!(matches!(
+        writer.record_move_result(0, MoveOutcome::VerifiedMoved),
+        Err(JournalError::InvalidTransition)
+    ));
+    f.unchanged();
+}
+
+#[derive(Default)]
+struct FaultSink {
+    bytes: Vec<u8>,
+    failure: Option<usize>,
+    writes: usize,
+}
+
+impl Sink for FaultSink {
+    fn append(&mut self, bytes: &[u8]) -> Result<(), JournalError> {
+        self.writes += 1;
+        if let Some(count) = self.failure.take() {
+            self.bytes
+                .extend_from_slice(&bytes[..count.min(bytes.len())]);
+            return Err(JournalError::PersistenceUncertain);
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
+#[test]
+fn persistence_error_during_intent_poisoned_even_if_all_bytes_written() {
+    let f = Fixture::new();
+    for count in [0, 7, usize::MAX] {
+        let mut writer = Recorder::start(FaultSink::default(), f.manifest()).unwrap();
+        writer.sink.failure = Some(count);
+        assert!(matches!(
+            writer.record(Event::MoveIntent { index: 0 }),
+            Err(JournalError::PersistenceUncertain)
+        ));
+        assert!(matches!(
+            writer.report(),
+            Err(JournalError::PersistenceUncertain)
+        ));
+        assert!(matches!(
+            writer.record(Event::MoveIntent { index: 0 }),
+            Err(JournalError::PersistenceUncertain)
+        ));
+        assert!(matches!(
+            writer.record(Event::Stop),
+            Err(JournalError::PersistenceUncertain)
+        ));
+        assert_eq!(writer.sink.writes, 2);
+        match count {
+            0 => assert_eq!(
+                replay(&writer.sink.bytes, f.id).unwrap().status(),
+                JournalStatus::Interrupted
+            ),
+            usize::MAX => assert_eq!(
+                replay(&writer.sink.bytes, f.id).unwrap().status(),
+                JournalStatus::NeedsReconciliation
+            ),
+            _ => assert!(matches!(
+                replay(&writer.sink.bytes, f.id),
+                Err(JournalError::InvalidLog)
+            )),
+        }
+    }
+}
+
+#[test]
+fn persistence_error_after_intent_never_permits_next_move() {
+    let f = Fixture::new();
+    for count in [0, 7, usize::MAX] {
+        let mut writer = Recorder::start(FaultSink::default(), f.manifest()).unwrap();
+        writer.record(Event::MoveIntent { index: 0 }).unwrap();
+        writer.sink.failure = Some(count);
+        assert!(matches!(
+            writer.record(Event::MoveResult {
+                index: 0,
+                outcome: MoveOutcome::VerifiedMoved
+            }),
+            Err(JournalError::PersistenceUncertain)
+        ));
+        assert!(matches!(
+            writer.record(Event::MoveIntent { index: 1 }),
+            Err(JournalError::PersistenceUncertain)
+        ));
+        assert!(matches!(
+            writer.report(),
+            Err(JournalError::PersistenceUncertain)
+        ));
+        assert_eq!(writer.sink.writes, 3);
+        if count == 0 {
+            let report = replay(&writer.sink.bytes, f.id).unwrap();
+            assert_eq!(report.status(), JournalStatus::NeedsReconciliation);
+            assert_eq!(states(&report)[0], JournalItemState::Uncertain);
+        }
+    }
+}
+
+#[test]
+fn truncated_corrupt_or_reordered_records_do_not_replay() {
+    let f = Fixture::new();
+    let mut writer = f.create().unwrap();
+    writer.begin_move(0).unwrap();
+    writer
+        .record_move_result(0, MoveOutcome::VerifiedMoved)
+        .unwrap();
+    drop(writer);
+    let valid = stdfs::read(f.path()).unwrap();
+    let mut corrupt = valid.clone();
+    corrupt[0] = if corrupt[0] == b'a' { b'b' } else { b'a' };
+    let mut repeated = valid.clone();
+    repeated.extend_from_slice(valid.split_inclusive(|&b| b == b'\n').nth(1).unwrap());
+    for bad in [
+        valid[..valid.len() - 1].to_vec(),
+        corrupt,
+        repeated,
+        vec![0; MAX_JOURNAL_BYTES + 1],
+    ] {
+        assert!(matches!(replay(&bad, f.id), Err(JournalError::InvalidLog)));
+    }
+    assert!(matches!(
+        replay(&valid, Uuid::new_v4()),
+        Err(JournalError::InvalidLog)
+    ));
+    stdfs::write(f.path(), &valid[..valid.len() - 1]).unwrap();
+    assert!(f.read().is_err());
+    assert_eq!(stdfs::read(f.path()).unwrap(), valid[..valid.len() - 1]);
+    f.unchanged();
+}
+
+#[test]
+fn checksum_valid_but_invalid_manifest_or_transition_is_rejected() {
+    let f = Fixture::new();
+    let mut manifest = f.manifest();
+    manifest.items[0].destination = NativePath::from_path(&f.source.join("outside"));
+    let (invalid, _) = frame(&Record {
+        version: VERSION,
+        sequence: 0,
+        previous: None,
+        event: Event::Create { manifest },
+    })
+    .unwrap();
+    assert!(matches!(
+        replay(&invalid, f.id),
+        Err(JournalError::InvalidLog)
+    ));
+    let mut writer = Recorder::start(FaultSink::default(), f.manifest()).unwrap();
+    let (invalid, _) = frame(&Record {
+        version: VERSION,
+        sequence: 1,
+        previous: Some(writer.previous.clone()),
+        event: Event::MoveResult {
+            index: 0,
+            outcome: MoveOutcome::VerifiedMoved,
+        },
+    })
+    .unwrap();
+    writer.sink.bytes.extend_from_slice(&invalid);
+    assert!(matches!(
+        replay(&writer.sink.bytes, f.id),
+        Err(JournalError::InvalidLog)
+    ));
+    let (wrong_version, _) = frame(&Record {
+        version: VERSION + 1,
+        sequence: 0,
+        previous: None,
+        event: Event::Create {
+            manifest: f.manifest(),
+        },
+    })
+    .unwrap();
+    assert!(matches!(
+        replay(&wrong_version, f.id),
+        Err(JournalError::InvalidLog)
+    ));
+}
+
+#[test]
+fn private_store_refuses_overlap_symlinks_and_permissive_directories() {
+    let f = Fixture::new();
+    for root in [&f.source, &f.quarantine] {
+        let nested = root.join("private-journal");
+        stdfs::DirBuilder::new()
+            .mode(0o700)
+            .create(&nested)
+            .unwrap();
+        assert!(matches!(
+            DurableCleanupJournal::create(
+                &nested,
+                f.id,
+                &f.request,
+                &f.prepared,
+                &CancellationToken::new()
+            ),
+            Err(JournalError::InvalidStore)
+        ));
+        assert_eq!(stdfs::read_dir(&nested).unwrap().count(), 0);
+        stdfs::remove_dir(&nested).unwrap();
+    }
+    let alias = f.store.with_file_name("alias");
+    symlink(&f.store, &alias).unwrap();
+    assert!(
+        DurableCleanupJournal::create(
+            &alias,
+            f.id,
+            &f.request,
+            &f.prepared,
+            &CancellationToken::new()
+        )
+        .is_err()
+    );
+    stdfs::set_permissions(&f.store, stdfs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(f.create(), Err(JournalError::InvalidStore)));
+    f.unchanged();
+}
+
+#[test]
+fn existing_log_links_and_insecure_modes_fail_closed() {
+    let f = Fixture::new();
+    drop(f.create().unwrap());
+    let path = f.path();
+    stdfs::set_permissions(&path, stdfs::Permissions::from_mode(0o644)).unwrap();
+    assert!(matches!(f.read(), Err(JournalError::InvalidStore)));
+    stdfs::set_permissions(&path, stdfs::Permissions::from_mode(0o600)).unwrap();
+    let alias = f.store.join("hardlink");
+    stdfs::hard_link(&path, &alias).unwrap();
+    assert!(matches!(f.read(), Err(JournalError::InvalidStore)));
+    stdfs::remove_file(alias).unwrap();
+    let saved = f.store.join("saved");
+    stdfs::rename(&path, &saved).unwrap();
+    symlink(&saved, &path).unwrap();
+    assert!(f.read().is_err());
+    assert!(f.create().is_err());
+    f.unchanged();
+}
+
+#[test]
+fn replaced_live_log_never_appends_to_the_new_path() {
+    let f = Fixture::new();
+    let mut writer = f.create().unwrap();
+    let old = f.store.join("old");
+    stdfs::rename(f.path(), &old).unwrap();
+    stdfs::write(f.path(), b"protected replacement").unwrap();
+    let initial = stdfs::read(&old).unwrap();
+    assert!(matches!(
+        writer.begin_move(0),
+        Err(JournalError::PersistenceUncertain)
+    ));
+    assert!(matches!(
+        writer.report(),
+        Err(JournalError::PersistenceUncertain)
+    ));
+    assert_eq!(stdfs::read(f.path()).unwrap(), b"protected replacement");
+    assert_eq!(stdfs::read(&old).unwrap(), initial);
+    f.unchanged();
+}
+
+#[test]
+fn cancelled_or_stale_preparation_creates_no_log() {
+    let f = Fixture::new();
+    let cancellation = CancellationToken::new();
+    cancellation.cancel();
+    assert!(
+        DurableCleanupJournal::create(&f.store, f.id, &f.request, &f.prepared, &cancellation)
+            .is_err()
+    );
+    stdfs::write(f.source.join("a/target/artifact"), b"changed length").unwrap();
+    assert!(f.create().is_err());
+    assert!(!f.path().exists());
+}
+
+#[test]
+fn truncated_live_log_poisoned_without_appending_to_it() {
+    let f = Fixture::new();
+    let mut writer = f.create().unwrap();
+    writer.begin_move(0).unwrap();
+    let original = stdfs::read(f.path()).unwrap();
+    let header = original.split_inclusive(|&b| b == b'\n').next().unwrap();
+    stdfs::write(f.path(), header).unwrap();
+    assert!(matches!(
+        writer.record_move_result(0, MoveOutcome::Unknown),
+        Err(JournalError::PersistenceUncertain)
+    ));
+    assert!(matches!(
+        writer.report(),
+        Err(JournalError::PersistenceUncertain)
+    ));
+    assert_eq!(stdfs::read(f.path()).unwrap(), header);
+    f.unchanged();
+}
+
+#[test]
+fn abrupt_subprocess_exit_leaves_durable_uncertain_intent() {
+    for after_move in [false, true] {
+        // Both processes operate only inside a parent-owned disposable fixture.
+        let temp = tempfile::tempdir().unwrap();
+        let output = temp.path().join("child.json");
+        let fixture_parent = temp.path().canonicalize().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "filesystem::plan::journal::tests::interruption_child",
+                "--nocapture",
+            ])
+            .env("DISKLOOM_TEST_JOURNAL_HANDOFF", &output)
+            .env("DISKLOOM_TEST_JOURNAL_FIXTURE_PARENT", &fixture_parent)
+            .env(
+                "DISKLOOM_TEST_JOURNAL_AFTER_MOVE",
+                if after_move { "1" } else { "0" },
+            )
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                child.kill().unwrap();
+                let _ = child.wait();
+                panic!("journal interruption child timed out");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(status.code(), Some(73));
+        let handoff: serde_json::Value =
+            serde_json::from_slice(&stdfs::read(&output).unwrap()).unwrap();
+        let store = PathBuf::from(handoff["store"].as_str().unwrap());
+        let root = PathBuf::from(handoff["root"].as_str().unwrap());
+        let id: Uuid = handoff["id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(root.parent(), Some(fixture_parent.as_path()));
+        assert_eq!(store.parent(), Some(root.as_path()));
+        assert_eq!(store.file_name().unwrap(), "journal");
+        let report = DurableCleanupJournal::inspect_existing(&store, id).unwrap();
+        assert_eq!(report.status(), JournalStatus::NeedsReconciliation);
+        assert_eq!(
+            states(&report),
+            vec![JournalItemState::Uncertain, JournalItemState::Pending]
+        );
+        let entries: Vec<_> = report.entries().collect();
+        for (position, (_, source, destination, _)) in entries.iter().enumerate() {
+            assert!(source.starts_with(root.join("source")));
+            assert!(destination.starts_with(root.join("quarantine")));
+            let expected: &[u8] = match source.parent().unwrap().file_name().unwrap().to_str() {
+                Some("a") => b"alpha",
+                Some("b") => b"beta",
+                _ => panic!("unexpected synthetic candidate"),
+            };
+            if after_move && position == 0 {
+                assert!(!source.exists());
+                assert_eq!(stdfs::read(destination.join("artifact")).unwrap(), expected);
+            } else {
+                assert_eq!(stdfs::read(source.join("artifact")).unwrap(), expected);
+                assert!(!destination.exists());
+            }
+        }
+        if !after_move {
+            assert_eq!(stdfs::read_dir(root.join("quarantine")).unwrap().count(), 0);
+        }
+        // Reading the historical report never moves, retries or restores.
+        // The parent-owned TempDir reclaims exactly the synthetic fixtures.
+        eprintln!(
+            "P4_B1_JOURNAL_INTERRUPTION after_fixture_move={after_move} status=needs_reconciliation"
+        );
+    }
+}
+
+#[test]
+#[ignore = "internal process-interruption helper; executed by parent test"]
+fn interruption_child() {
+    let output =
+        PathBuf::from(std::env::var_os("DISKLOOM_TEST_JOURNAL_HANDOFF").expect("parent handoff"));
+    let parent = PathBuf::from(
+        std::env::var_os("DISKLOOM_TEST_JOURNAL_FIXTURE_PARENT").expect("parent fixture"),
+    );
+    let fixture = Fixture::from_temp(tempfile::tempdir_in(parent).unwrap());
+    let mut writer = fixture.create().unwrap();
+    writer.begin_move(0).unwrap();
+    if std::env::var("DISKLOOM_TEST_JOURNAL_AFTER_MOVE").as_deref() == Ok("1") {
+        let (_, source, destination, _) = writer.report().unwrap().entries().next().unwrap();
+        assert!(source.starts_with(&fixture.source));
+        assert!(destination.starts_with(&fixture.quarantine));
+        // Test only: move one synthetic object without recording a result.
+        // Never connect this sequence to the production executor.
+        stdfs::create_dir_all(destination.parent().unwrap()).unwrap();
+        let from = AbsoluteChain::open(source.parent().unwrap()).unwrap();
+        let to = AbsoluteChain::open(destination.parent().unwrap()).unwrap();
+        fs::renameat_with(
+            &from.root().file,
+            source.file_name().unwrap(),
+            &to.root().file,
+            destination.file_name().unwrap(),
+            fs::RenameFlags::NOREPLACE,
+        )
+        .unwrap();
+    }
+    let root = fixture.store.parent().unwrap().to_path_buf();
+    stdfs::write(
+        &output,
+        serde_json::to_vec(&serde_json::json!({
+            "store":fixture.store, "root":root, "id":fixture.id
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    // No Rust destructors run. This is process termination, not a power-loss test.
+    std::process::exit(73);
+}

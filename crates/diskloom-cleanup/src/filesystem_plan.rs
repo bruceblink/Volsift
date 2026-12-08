@@ -634,6 +634,13 @@ impl PreparedCleanupPlan {
     }
 }
 
+#[path = "filesystem_journal.rs"]
+mod journal;
+pub use journal::{
+    DurableCleanupJournal, JournalError, JournalItemState, JournalReport, JournalStatus,
+    MoveOutcome,
+};
+
 #[cfg(test)]
 #[path = "filesystem_plan_tests.rs"]
 mod tests;

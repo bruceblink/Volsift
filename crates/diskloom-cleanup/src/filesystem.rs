@@ -395,7 +395,10 @@ impl PreparedDirectoryMove {
 
 #[path = "filesystem_plan.rs"]
 mod plan;
-pub use plan::{PlanLimits, PlanObservation, PlanPreflightError, PreparedCleanupPlan};
+pub use plan::{
+    DurableCleanupJournal, JournalError, JournalItemState, JournalReport, JournalStatus,
+    MoveOutcome, PlanLimits, PlanObservation, PlanPreflightError, PreparedCleanupPlan,
+};
 
 #[cfg(test)]
 #[path = "filesystem_tests.rs"]
