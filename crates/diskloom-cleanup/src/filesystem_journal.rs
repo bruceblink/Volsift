@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs::File,
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
 };
@@ -285,6 +285,7 @@ pub struct JournalReport {
     states: Vec<JournalItemState>,
     stopped: bool,
     reopened: bool,
+    historical_sha256: Option<String>,
 }
 
 impl JournalReport {
@@ -295,6 +296,7 @@ impl JournalReport {
             states,
             stopped: false,
             reopened: false,
+            historical_sha256: None,
         }
     }
 
@@ -490,6 +492,7 @@ fn replay(bytes: &[u8], expected: Uuid) -> Result<JournalReport, JournalError> {
     }
     let mut report = report.ok_or(JournalError::InvalidLog)?;
     report.reopened = true;
+    report.historical_sha256 = Some(digest(bytes));
     Ok(report)
 }
 
@@ -798,37 +801,73 @@ impl DurableCleanupJournal {
         store: &Path,
         operation_id: Uuid,
     ) -> Result<JournalReport, JournalError> {
-        if operation_id.is_nil() {
-            return Err(JournalError::InvalidManifest);
-        }
-        let store = private_store(store)?;
-        let name = filename(operation_id);
-        let fd = fs::openat(
-            &store.root().file,
-            name.as_str(),
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
-            Mode::empty(),
-        )
-        .map_err(|_| JournalError::Unavailable)?;
-        let file = File::from(fd);
-        valid_file(&file)?;
-        file.try_lock().map_err(|_| JournalError::Unavailable)?;
-        let sink = FileSink {
-            store,
-            file,
-            name,
-            expected_len: 0,
-        };
-        sink.check_live()?;
+        open_historical(operation_id, store)?.read_report(operation_id)
+    }
+}
+
+// Retain the original exclusive lock across a recovery review. Never open
+// a historical operation for append or truncate it.
+fn open_historical(operation_id: Uuid, store: &Path) -> Result<FileSink, JournalError> {
+    if operation_id.is_nil() {
+        return Err(JournalError::InvalidManifest);
+    }
+    let store = private_store(store)?;
+    let name = filename(operation_id);
+    let fd = fs::openat(
+        &store.root().file,
+        name.as_str(),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    )
+    .map_err(|_| JournalError::Unavailable)?;
+    let file = File::from(fd);
+    valid_file(&file)?;
+    file.try_lock().map_err(|_| JournalError::Unavailable)?;
+    let sink = FileSink {
+        store,
+        file,
+        name,
+        expected_len: 0,
+    };
+    Ok(sink)
+}
+
+impl FileSink {
+    fn read_report(&self, operation_id: Uuid) -> Result<JournalReport, JournalError> {
+        self.check_live()?;
+        let before = self
+            .file
+            .metadata()
+            .map_err(|_| JournalError::InvalidLog)?
+            .len();
+        let mut file = &self.file;
+        file.seek(SeekFrom::Start(0))
+            .map_err(|_| JournalError::InvalidLog)?;
         let mut bytes = Vec::new();
-        (&sink.file)
-            .take(MAX_JOURNAL_BYTES as u64 + 1)
+        file.take(MAX_JOURNAL_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| JournalError::InvalidLog)?;
-        sink.check_live()?;
+        self.check_live()?;
+        if bytes.len() as u64 != before
+            || self
+                .file
+                .metadata()
+                .map_err(|_| JournalError::InvalidLog)?
+                .len()
+                != before
+        {
+            return Err(JournalError::InvalidLog);
+        }
         replay(&bytes, operation_id)
     }
 }
+
+#[path = "filesystem_recovery.rs"]
+mod recovery;
+pub use recovery::{
+    RecoveryAccessBackend, RecoveryContext, RecoveryDisposition, RecoveryEntryReview,
+    RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
+};
 
 #[cfg(test)]
 #[path = "filesystem_journal_tests.rs"]

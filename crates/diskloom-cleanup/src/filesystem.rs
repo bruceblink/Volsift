@@ -398,6 +398,8 @@ mod plan;
 pub use plan::{
     DurableCleanupJournal, JournalError, JournalItemState, JournalReport, JournalStatus,
     MoveOutcome, PlanLimits, PlanObservation, PlanPreflightError, PreparedCleanupPlan,
+    RecoveryAccessBackend, RecoveryContext, RecoveryDisposition, RecoveryEntryReview,
+    RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
 };
 
 #[cfg(test)]

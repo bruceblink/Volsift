@@ -690,3 +690,6 @@ fn interruption_child() {
     // No Rust destructors run. This is process termination, not a power-loss test.
     std::process::exit(73);
 }
+
+#[path = "filesystem_recovery_tests.rs"]
+mod recovery_tests;
