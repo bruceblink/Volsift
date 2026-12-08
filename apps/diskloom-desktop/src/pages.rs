@@ -1,4 +1,4 @@
-//! Diskloom 页面内容和扫描结果组件。
+//! Volsift 页面内容和扫描结果组件。
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement;

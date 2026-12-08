@@ -129,7 +129,7 @@ fn brand(compact: bool) -> Div {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(if compact { 18.0 } else { 22.0 }))
                         .whitespace_nowrap()
-                        .child("Diskloom"),
+                        .child(super::PRODUCT_NAME),
                 )
                 .child(
                     div()

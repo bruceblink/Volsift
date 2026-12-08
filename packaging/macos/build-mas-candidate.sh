@@ -27,7 +27,7 @@ xcrun --sdk macosx --show-sdk-path >/dev/null
 
 build_root="$repo/target/mas-build"
 output="$repo/target/mas-candidate/$target"
-app="$output/Diskloom.app"
+app="$output/Volsift.app"
 mkdir -p "$output"
 if [[ -e "$app" || -L "$app" ]]; then
   echo "Candidate already exists; move or archive it explicitly: $app" >&2
@@ -42,38 +42,17 @@ version="$(cargo metadata --locked --no-deps --format-version 1 | python3 -c \
   'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="diskloom-desktop"))')"
 stage="$(mktemp -d "$output/.diskloom-stage.XXXXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
-mkdir -p "$stage/Diskloom.app/Contents/MacOS"
-install -m 755 "$build_root/$target/release/diskloom-desktop" \
-  "$stage/Diskloom.app/Contents/MacOS/Diskloom"
-python3 - "$stage/Diskloom.app/Contents/Info.plist" "$version" <<'PY'
-import pathlib
-import plistlib
-import sys
-
-path, version = sys.argv[1:]
-with pathlib.Path(path).open("wb") as stream:
-    plistlib.dump({
-        "CFBundleDevelopmentRegion": "zh_CN",
-        "CFBundleDisplayName": "Diskloom",
-        "CFBundleExecutable": "Diskloom",
-        "CFBundleIdentifier": "com.diskloom.app",
-        "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleName": "Diskloom",
-        "CFBundlePackageType": "APPL",
-        "CFBundleShortVersionString": version,
-        "CFBundleVersion": version,
-        "LSApplicationCategoryType": "public.app-category.utilities",
-        "LSMinimumSystemVersion": "14.0",
-        "NSHighResolutionCapable": True,
-    }, stream)
-PY
-plutil -lint "$stage/Diskloom.app/Contents/Info.plist"
+mkdir -p "$stage/Volsift.app/Contents/MacOS"
+install -m 755 "$build_root/$target/release/volsift-desktop" \
+  "$stage/Volsift.app/Contents/MacOS/Volsift"
+python3 packaging/macos/write-info-plist.py "$stage/Volsift.app/Contents/Info.plist" "$version"
+plutil -lint "$stage/Volsift.app/Contents/Info.plist"
 # Refuse collisions rather than delete a pre-existing candidate.
 if [[ -e "$app" || -L "$app" ]]; then
   echo "Candidate appeared during build; no overwrite performed." >&2
   exit 2
 fi
-mv "$stage/Diskloom.app" "$app"
+mv "$stage/Volsift.app" "$app"
 echo "Unsigned MAS candidate: $app"
 echo "Sign and verify with the authorized App ID, provisioning profile and MAS entitlements."
 echo "This does not enable or validate App Sandbox, notarization, or App Store acceptance."

@@ -22,7 +22,7 @@ if ! /usr/bin/lockf -t 15 9; then
   exit 1
 fi
 
-app="$repo/target/debug/Diskloom.app"
+app="$repo/target/debug/Volsift.app"
 if [[ $# -eq 0 && ( -e "$app" || -L "$app" ) ]]; then
   echo "调试应用包已存在。请先移走它：$app" >&2
   exit 2
@@ -33,7 +33,7 @@ cargo build --locked -p diskloom-desktop --target-dir "$repo/target"
 version="$(cargo metadata --locked --no-deps --format-version 1 | python3 -c \
   'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="diskloom-desktop"))')"
 stage="$(mktemp -d "$repo/target/.diskloom-debug-stage.XXXXXXXX")"
-previous_app="$stage/previous-Diskloom.app"
+previous_app="$stage/previous-Volsift.app"
 restore_previous=0
 cleanup() {
   local result=$?
@@ -59,34 +59,10 @@ cleanup() {
   exit "$result"
 }
 trap cleanup EXIT
-mkdir -p "$stage/Diskloom.app/Contents/MacOS"
-install -m 755 target/debug/diskloom-desktop "$stage/Diskloom.app/Contents/MacOS/Diskloom"
-python3 - "$stage/Diskloom.app/Contents/Info.plist" "$version" <<'PY'
-import pathlib
-import plistlib
-import sys
-
-path, version = sys.argv[1:]
-with pathlib.Path(path).open("wb") as stream:
-    plistlib.dump(
-        {
-            "CFBundleDevelopmentRegion": "zh_CN",
-            "CFBundleDisplayName": "Diskloom",
-            "CFBundleExecutable": "Diskloom",
-            "CFBundleIdentifier": "com.diskloom.app",
-            "CFBundleInfoDictionaryVersion": "6.0",
-            "CFBundleName": "Diskloom",
-            "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": version,
-            "CFBundleVersion": version,
-            "LSApplicationCategoryType": "public.app-category.utilities",
-            "LSMinimumSystemVersion": "14.0",
-            "NSHighResolutionCapable": True,
-        },
-        stream,
-    )
-PY
-plutil -lint "$stage/Diskloom.app/Contents/Info.plist"
+mkdir -p "$stage/Volsift.app/Contents/MacOS"
+install -m 755 target/debug/volsift-desktop "$stage/Volsift.app/Contents/MacOS/Volsift"
+python3 packaging/macos/write-info-plist.py "$stage/Volsift.app/Contents/Info.plist" "$version"
+plutil -lint "$stage/Volsift.app/Contents/Info.plist"
 
 # 只检查当前用户在本工作目录里运行的调试包和调试二进制。
 debug_instances() {
@@ -100,8 +76,8 @@ import time
 
 action, target = sys.argv[1:]
 debug = target + "/debug/"
-bundle = "Diskloom.app/Contents/MacOS/Diskloom"
-binary = debug + "diskloom-desktop"
+bundle = "Volsift.app/Contents/MacOS/Volsift"
+binary = debug + "volsift-desktop"
 app = debug + bundle
 acceptance_app = target + "/visual-acceptance/" + bundle
 uid = str(os.geteuid())
@@ -118,7 +94,13 @@ def running():
         pid, owner = row.split()
         if owner == uid and proc_pidpath(int(pid), path, len(path)) > 0:
             executable = os.fsdecode(path.value)
-            if executable in (binary, app, acceptance_app):
+            # Stop old binaries only at this exact checkout's debug paths.
+            legacy = (
+                debug + "diskloom-desktop",
+                debug + "Diskloom.app/Contents/MacOS/Diskloom",
+                target + "/visual-acceptance/Diskloom.app/Contents/MacOS/Diskloom",
+            )
+            if executable in (binary, app, acceptance_app, *legacy):
                 instances[int(pid)] = executable
     return instances
 
@@ -151,12 +133,12 @@ if [[ $# -eq 1 ]]; then
     mv "$app" "$previous_app"
     restore_previous=1
   fi
-  if ! mv "$stage/Diskloom.app" "$app"; then
+  if ! mv "$stage/Volsift.app" "$app"; then
     echo "无法安装新调试包；将恢复旧包。" >&2
     exit 1
   fi
 else
-  mv "$stage/Diskloom.app" "$app"
+  mv "$stage/Volsift.app" "$app"
 fi
 echo "本机调试应用包：$app"
 

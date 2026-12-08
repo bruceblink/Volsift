@@ -37,7 +37,7 @@ jobs:
           cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-desktop --features ui-acceptance --lib
           cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-scanner --example p1_s4_probe
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --features ui-acceptance
-          sha256sum target/release/diskloom-desktop
+          sha256sum target/release/volsift-desktop
       - name: Performance gate regression tests
         run: python3 docs/qa/p1-s4-native/test-performance-gate.py
       - name: Real-scan native window response
@@ -46,7 +46,7 @@ jobs:
           status=0
           for n in 10000 100000 200000; do
             dbus-run-session -- python3 docs/qa/p1-s4-native/capture-large-tree.py \
-              --binary target/release/diskloom-desktop --profile release \
+              --binary target/release/volsift-desktop --profile release \
               --size "$n" --samples 60 --expand-samples 30 --require-p95-ms 50 \
               --require-expand-p95-ms 100 --target-expand-p95-ms 50 \
               --output "$RUNNER_TEMP/diskloom-native-$n" || status=1
@@ -119,14 +119,14 @@ jobs:
           python3 packaging/macos/check-entitlements.py
           cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-desktop --features mas-sandbox --lib
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --no-default-features --features mas-sandbox
-          shasum -a 256 target/release/diskloom-desktop
+          shasum -a 256 target/release/volsift-desktop
       - name: Native accessibility window interaction
         run: |
           python3 docs/qa/p1-s4-native/test-native-window-a11y.py
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --features ui-acceptance
           swiftc -swift-version 5 docs/qa/p1-s4-native/native-a11y-macos.swift -o "$RUNNER_TEMP/diskloom-native-a11y"
           python3 docs/qa/p1-s4-native/check-native-window-a11y.py \
-            --binary target/release/diskloom-desktop \
+            --binary target/release/volsift-desktop \
             --helper "$RUNNER_TEMP/diskloom-native-a11y" \
             --output "$RUNNER_TEMP/diskloom-macos-a11y"
       - name: Preserve native accessibility evidence
@@ -170,7 +170,7 @@ jobs:
           cargo +$env:RUST_TOOLCHAIN build --locked --release -p diskloom-desktop --features ui-acceptance
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python docs/qa/p1-s4-native/check-native-window-a11y.py `
-            --binary target/release/diskloom-desktop.exe `
+            --binary target/release/volsift-desktop.exe `
             --helper docs/qa/p1-s4-native/native-a11y-windows.ps1 `
             --output "$env:RUNNER_TEMP/diskloom-windows-a11y"
       - name: Preserve native accessibility evidence

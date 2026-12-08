@@ -1,10 +1,17 @@
 [package]
 name = "diskloom-cli"
-description = "Command-line read-only scanner for Diskloom."
+description = "Volsift's read-only storage analysis command-line tool."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+autobins = false
+default-run = "volsift"
+
+[[bin]]
+name = "volsift"
+path = "src/main.rs"
 
 [dependencies]
 diskloom-core.workspace = true

@@ -1,14 +1,22 @@
-# Diskloom
+# Volsift
 
-Diskloom 是一个跨平台、本地优先的磁盘分析与安全清理工具。名称目前只是开发名称，公开发布前需要重新检查商标、包名和同名软件。GitHub 上已经存在多个 `Diskloom`/`DiskLoom` 项目，其中包含磁盘分析工具，因此本仓库暂不承诺这个名称可用于发布。
+**Local-first disk space analyzer and safe cleanup planner built with Rust and GPUI.**
 
-首个版本融合两类公开产品理念：识别开发产物与依赖目录的 `npkill` 能力，以及磁盘分析、应用缓存、AI 工具和模型存储目录的功能方向。实现使用独立 Rust 代码，不复制或整合 LightC 的受限源码、资源或品牌。LightC 的源码与资源不属于本项目输入。
+Volsift 是一个本地优先的跨平台磁盘空间分析工具。通过目录容量可视化、开发产物识别和可复核的清理计划，帮助用户了解存储空间的使用情况。名称来自 Volume（存储卷）与 Sift（筛选、辨识）。
+
+项目以 macOS 为优先平台，采用 Rust 和 GPUI Kit 实现原生桌面界面，并提供只读命令行扫描。安全清理执行需要独立写授权及验收，当前不属于 macOS 沙箱扫描版本的可用功能。
+
+- [项目仓库](https://github.com/bruceblink/Volsift)
+- [开发路线图](docs/prototype-feature-roadmap.md)
+- [产品身份与迁移](docs/product-identity.md)
+
+本项目采用独立实现，不复制或整合其他磁盘工具的受限源码、资源或品牌。原开发名为 Diskloom；正式商标及 Apple App ID 注册仍待核验。
 
 ## 当前范围
 
 - CLI 支持只读扫描当前工作目录或用户明确选择的目录；桌面端必须先明确选择扫描目录。
 - 识别带有项目标记的 `node_modules`、Rust `target`、Gradle 缓存和 Xcode `DerivedData`。
-- 默认不读取文件内容、不跟随符号链接、不删除文件、不提权、不上传数据。
+- 扫描器不读取文件内容、不跟随符号链接、不修改文件、不提权、不上传数据。macOS 沙箱扫描构建不提供实际清理执行。
 - 通过目录深度和目录项数量限制扫描资源，并把权限错误作为可见警告。
 - macOS 优先验证；Windows 和 Linux 保留平台适配边界。
 
@@ -18,6 +26,7 @@ Diskloom 是一个跨平台、本地优先的磁盘分析与安全清理工具�
 
 ```text
 crates/diskloom-core       领域类型、扫描事件和安全边界
+crates/diskloom-cleanup    隔离的清理授权、预检和恢复日志契约
 crates/diskloom-access     授权目录记录、扫描租约与撤销协调
 crates/diskloom-access-macos  macOS 原生只读书签和目录选择桥
 crates/diskloom-rules      纯规则匹配，不访问文件内容
@@ -26,7 +35,7 @@ crates/diskloom-cli        文本或 JSON 扫描入口
 apps/diskloom-desktop      GPUI Kit 原生桌面界面
 ```
 
-GUI 只订阅扫描服务产生的事件。GUI 不直接执行文件系统操作，清理执行器尚未加入工作区。扫描事件通过有界通道按批更新界面，并显式让出调度，避免扫描线程阻塞窗口。
+GUI 通过后台扫描服务获取报告。清理与恢复的独立安全契约仍在开发；macOS 沙箱扫描构建未接入写执行器。普通开发构建保留尚未完成安全验收的历史清理入口，不作为只读发布包。扫描事件通过有界通道按批更新界面，并显式让出调度，避免扫描线程阻塞窗口。
 
 ## GPUI Kit 版本
 
@@ -34,15 +43,30 @@ GUI 只订阅扫描服务产生的事件。GUI 不直接执行文件系统操作
 
 ## 本地运行
 
+Rust 内部包名和路径暂保留 diskloom-*，以维持既有工程、CI 和历史证据兼容。当前对外 CLI 可执行文件名为 `volsift`，桌面原生构建文件名为 `volsift-desktop`。
+
+克隆当前仓库：
+
+```bash
+git clone https://github.com/bruceblink/Volsift.git
+cd Volsift
+```
+
+已有旧 checkout 可在确认远端为同一仓库后更新地址：
+
+```bash
+git remote set-url origin https://github.com/bruceblink/Volsift.git
+```
+
 在 macOS 14 或更高版本上，先确认 Xcode Command Line Tools 可用，再运行：
 
 ```text
-cargo run -p diskloom-cli -- scan /path/to/project
-cargo run -p diskloom-cli -- scan --json /path/to/project
-cargo run -p diskloom-desktop
+cargo run -p diskloom-cli --bin volsift -- scan /path/to/project
+cargo run -p diskloom-cli --bin volsift -- scan --json /path/to/project
+cargo run -p diskloom-desktop --bin volsift-desktop
 ```
 
-本机窗口验收使用应用包入口。普通构建生成带 `Info.plist` 的未签名 `Diskloom.app`，如果包已存在，脚本会停止以保护已有产物。使用 `--open` 时，脚本先构建最新调试二进制，再停止本 checkout 的调试包或直接运行的调试进程，等待它们退出后更新调试包并只启动一个实例。构建失败时不会停止旧进程或替换旧包。系统安装包和其他 checkout 不受影响：
+本机窗口验收使用应用包入口。普通构建生成带 `Info.plist` 的未签名 `Volsift.app`（仅本地开发，不作为只读发布包），如果包已存在，脚本会停止以保护已有产物。使用 `--open` 时，脚本先构建最新调试二进制，再停止本 checkout 的调试包或直接运行的调试进程，等待它们退出后更新调试包并只启动一个实例。构建失败时不会停止旧进程或替换旧包。系统安装包和其他 checkout 不受影响：
 
 ```bash
 packaging/macos/build-debug-app.sh --open
@@ -61,13 +85,13 @@ packaging/macos/build-debug-app.sh --open
 
 ## macOS 沙箱支持
 
-默认桌面构建为普通跨平台只读扫描。需要 macOS App Sandbox 时，在原生 macOS 上使用现有独立特性（历史名称 mas-sandbox）：
+默认桌面构建用于普通跨平台开发与扫描，仍保留尚未完成安全验收的历史清理入口。需要 macOS App Sandbox 时，在原生 macOS 上使用现有独立特性（历史名称 mas-sandbox）：
 
 ```text
 cargo build --locked -p diskloom-desktop --features mas-sandbox
 ```
 
-该配置仅接受保存的只读安全书签，支持显式添加目录、手动选择、重新授权、取消和移除本应用授权。不能与 ui-acceptance 合成夹具同时启用，不得给默认普通路径扫描版本使用沙箱 Entitlement。编译特性本身不启用操作系统沙箱；真实 App Sandbox 及授权生命周期仍需在带正确 Entitlement 的原生应用中验收。packaging/macos/build-mas-candidate.sh 是可选的历史测试包入口，不是日常开发门槛。App Store 发行不属于当前功能路线。
+该配置仅接受保存的只读安全书签，支持显式添加目录、手动选择、重新授权、取消和移除本应用授权。不能与 ui-acceptance 合成夹具同时启用，不得给默认普通路径扫描版本使用沙箱 Entitlement。编译特性本身不启用操作系统沙箱；真实 App Sandbox 及授权生命周期仍需在带正确 Entitlement 的原生应用中验收。packaging/macos/build-mas-candidate.sh 生成未签名 Volsift.app 沙箱配置候选，不是已通过发行验收的应用。
 
 详见 [macOS 文件访问授权架构与实现](docs/macos-file-access.md)。
 
@@ -90,6 +114,6 @@ cargo test --workspace
 
 ## 原生界面阶段验收
 
-详见 [2026-12-03 Linux 原生 UI 验收](docs/qa/2026-12-03-ui-acceptance.md)。本阶段仍为只读 MVP，不代表 macOS/Windows 原生验收完成或原设计图 1:1 复现。
+详见 [2026-12-03 Linux 原生 UI 验收](docs/qa/2026-12-03-ui-acceptance.md)。这些历史记录使用原开发名及当时的文件名，保留以供追溯；不代表新身份的真实签名授权、最终视觉或发行验收已经完成。
 
 清理计划与独立复核的本轮证据见 [2026-12-03 P4-A 验收记录](docs/qa/2026-12-03-cleanup-review.md)。该记录区分工程测试、真实 Linux 交互、合成边界场景和未验收平台。

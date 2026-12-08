@@ -1,10 +1,11 @@
 [package]
 name = "diskloom-cleanup"
-description = "Explicitly authorized, recoverable cleanup execution for Diskloom."
+description = "Isolated authorization, cleanup and recovery contracts for Volsift."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 diskloom-core.workspace = true

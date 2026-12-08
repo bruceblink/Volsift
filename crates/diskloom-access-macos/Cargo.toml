@@ -1,10 +1,11 @@
 [package]
 name = "diskloom-access-macos"
-description = "Minimal macOS security-scoped bookmark and directory picker bridge."
+description = "Volsift's macOS read-only security-scoped bookmark and directory picker bridge."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 diskloom-access = { path = "../diskloom-access" }

@@ -1,10 +1,11 @@
 [package]
 name = "diskloom-access"
-description = "Fail-closed directory authorization and scoped scan coordination."
+description = "Fail-closed directory authorization and scoped scan coordination for Volsift."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 diskloom-core.workspace = true

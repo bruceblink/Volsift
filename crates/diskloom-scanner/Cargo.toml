@@ -1,10 +1,11 @@
 [package]
 name = "diskloom-scanner"
-description = "Bounded, read-only filesystem scanner for Diskloom."
+description = "Bounded, read-only filesystem scanner for Volsift."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 diskloom-core.workspace = true

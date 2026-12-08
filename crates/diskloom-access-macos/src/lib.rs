@@ -34,7 +34,8 @@ use objc2_foundation::{
     NSURLBookmarkCreationOptions, NSURLBookmarkResolutionOptions,
 };
 
-const PRIVATE_STORE_DIRECTORY: &str = "com.diskloom.app.mas.authorization-v1";
+// A new app identity requires fresh selection; do not import old app-scoped bookmarks.
+const PRIVATE_STORE_DIRECTORY: &str = "io.github.bruceblink.volsift.mas.authorization-v1";
 
 fn creation_options() -> NSURLBookmarkCreationOptions {
     NSURLBookmarkCreationOptions::WithSecurityScope

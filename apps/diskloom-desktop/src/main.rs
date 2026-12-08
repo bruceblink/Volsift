@@ -1,6 +1,6 @@
-//! Diskloom 的 GPUI Kit 桌面入口。
+//! Volsift 的 GPUI Kit 桌面入口。
 
-use diskloom_desktop::{DiskloomApp, configure_theme};
+use diskloom_desktop::{DiskloomApp, PRODUCT_APP_ID, PRODUCT_NAME, configure_theme};
 use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, application, px, size};
 
 fn main() {
@@ -15,11 +15,11 @@ fn main() {
             let bounds = Bounds::centered(None, size(px(1320.0), px(850.0)), cx);
             // macOS 保留系统窗口按钮，让内容区延伸到原生标题栏下方。
             let mut titlebar = WindowOptions::default().titlebar.unwrap_or_default();
-            titlebar.title = Some("Diskloom".into());
+            titlebar.title = Some(PRODUCT_NAME.into());
             titlebar.appears_transparent = cfg!(target_os = "macos");
             let (_window, _) = gpui_kit::open_window(
                 WindowOptions {
-                    app_id: Some("com.diskloom.app".to_owned()),
+                    app_id: Some(PRODUCT_APP_ID.to_owned()),
                     titlebar: Some(titlebar),
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(980.0), px(640.0))),
@@ -28,7 +28,7 @@ fn main() {
                 cx,
                 |_, cx| cx.new(|_| DiskloomApp::new()),
             )
-            .expect("Diskloom 窗口启动失败");
+            .expect("Volsift 窗口启动失败");
 
             // The native AX fixture is launched as a raw executable, not
             // through Finder. Explicitly activate only this test instance.
