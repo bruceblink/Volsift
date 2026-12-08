@@ -1,0 +1,98 @@
+{
+  "status": "passed",
+  "namespace_isolated": true,
+  "cases": [
+    {
+      "kind": "directory",
+      "baseline": {
+        "fresh": {
+          "status": "accepted"
+        },
+        "revalidate": {
+          "status": "accepted"
+        },
+        "stage": "checked"
+      },
+      "baseline_ready": {
+        "cap_eff": "0000000000000000",
+        "entries": 3,
+        "logical_bytes": 9,
+        "revision": 1,
+        "selected": 1,
+        "stage": "ready"
+      },
+      "held_ready": {
+        "cap_eff": "0000000000000000",
+        "entries": 3,
+        "logical_bytes": 9,
+        "revision": 1,
+        "selected": 1,
+        "stage": "ready"
+      },
+      "original_mount": 160,
+      "mounted_id": 170,
+      "device": 65040,
+      "original_inode": 551120,
+      "mounted_inode": 551126,
+      "alias_inode": 551126,
+      "rejected": {
+        "fresh": {
+          "status": "mount_boundary"
+        },
+        "revalidate": {
+          "status": "mount_boundary"
+        },
+        "stage": "checked"
+      },
+      "unmounted": true,
+      "fixture_unchanged": true
+    },
+    {
+      "kind": "file",
+      "baseline": {
+        "fresh": {
+          "status": "accepted"
+        },
+        "revalidate": {
+          "status": "accepted"
+        },
+        "stage": "checked"
+      },
+      "baseline_ready": {
+        "cap_eff": "0000000000000000",
+        "entries": 3,
+        "logical_bytes": 9,
+        "revision": 1,
+        "selected": 1,
+        "stage": "ready"
+      },
+      "held_ready": {
+        "cap_eff": "0000000000000000",
+        "entries": 3,
+        "logical_bytes": 9,
+        "revision": 1,
+        "selected": 1,
+        "stage": "ready"
+      },
+      "original_mount": 160,
+      "mounted_id": 171,
+      "device": 65040,
+      "original_inode": 551123,
+      "mounted_inode": 551128,
+      "alias_inode": 551128,
+      "rejected": {
+        "fresh": {
+          "status": "mount_boundary"
+        },
+        "revalidate": {
+          "status": "mount_boundary"
+        },
+        "stage": "checked"
+      },
+      "unmounted": true,
+      "fixture_unchanged": true
+    }
+  ],
+  "platform": "Linux-6.12.119-fly-x86_64-with-glibc2.43",
+  "probe_sha256": "5607544cbc7a165a2fafc71b5b76f3b04e4c9819d5da0c187b45b56f4be2070b"
+}
