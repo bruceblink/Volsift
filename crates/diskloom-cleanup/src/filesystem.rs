@@ -393,6 +393,10 @@ impl PreparedDirectoryMove {
     }
 }
 
+#[path = "filesystem_plan.rs"]
+mod plan;
+pub use plan::{PlanLimits, PlanObservation, PlanPreflightError, PreparedCleanupPlan};
+
 #[cfg(test)]
 #[path = "filesystem_tests.rs"]
 mod tests;
