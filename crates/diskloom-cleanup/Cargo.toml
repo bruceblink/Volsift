@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 diskloom-core.workspace = true
+diskloom-rules.workspace = true
 diskloom-access = { path = "../diskloom-access" }
 serde.workspace = true
 serde_json.workspace = true
@@ -21,6 +22,7 @@ libc = "0.2"
 rustix = { version = "=1.1.6", features = ["fs"] }
 
 [dev-dependencies]
+diskloom-scanner.workspace = true
 tempfile = "3"
 
 [lints]

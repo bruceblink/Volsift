@@ -1285,6 +1285,8 @@ version = "0.1.0"
 dependencies = [
  "diskloom-access",
  "diskloom-core",
+ "diskloom-rules",
+ "diskloom-scanner",
  "libc",
  "rustix",
  "serde",
