@@ -1286,6 +1286,7 @@ dependencies = [
  "diskloom-access",
  "diskloom-core",
  "libc",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
