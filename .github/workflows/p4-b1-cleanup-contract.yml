@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'crates/diskloom-cleanup/**'
+      - 'docs/qa/p4-b1/**'
       - 'crates/diskloom-access/**'
       - 'crates/diskloom-core/**'
       - 'crates/diskloom-scanner/**'
@@ -52,6 +53,29 @@ jobs:
         if: runner.os == 'Linux' || runner.os == 'macOS'
         run: |
           cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib filesystem::plan::tests:: -- --nocapture
+      - name: Real plan mount-boundary fixture
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: |
+          python3 -B docs/qa/p4-b1/test-plan-mounts.py
+          cargo +"$RUST_TOOLCHAIN" build --locked -p diskloom-cleanup --example p4_b1_mount_probe
+          receipt="$RUNNER_TEMP/diskloom-plan-mounts.json"
+          if [ "$(uname -s)" = Linux ] && ! unshare --user --map-root-user --mount --propagation private true 2>"$RUNNER_TEMP/plan-namespace-error.txt"; then
+            # The actual same-device cases are separately recorded from an
+            # unprivileged native Linux environment. No privileged fallback.
+            # This is an environment non-run, not a successful mount probe.
+            python3 -c 'import json, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(json.dumps({"status":"not_run_environment","reason":pathlib.Path(sys.argv[2]).read_text()}, indent=2)+"\n")' "$receipt" "$RUNNER_TEMP/plan-namespace-error.txt"
+            echo "::warning::Runner denied private user/mount namespace; actual mount probe not run"
+          else
+            python3 -B docs/qa/p4-b1/check-plan-mounts.py --probe target/debug/examples/p4_b1_mount_probe --output "$receipt"
+          fi
+      - name: Preserve actual plan mount-boundary evidence
+        if: always() && (runner.os == 'Linux' || runner.os == 'macOS')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p4-b1-plan-mounts-${{ runner.os }}
+          path: ${{ runner.temp }}/diskloom-plan-mounts.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Existing Linux cleanup and scan-access regressions
         if: runner.os == 'Linux'
         run: |

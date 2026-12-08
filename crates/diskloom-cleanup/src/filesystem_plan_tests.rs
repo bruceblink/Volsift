@@ -436,3 +436,42 @@ fn protected_root_ancestry_cannot_be_reused_as_a_candidate_object() {
     }
     f.unchanged();
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn actual_case_alias_of_a_candidate_is_rejected_when_supported() {
+    use std::os::unix::fs::MetadataExt;
+    let f = Fixture::new();
+    let alias = f.root.join("FIRST").join("target");
+    let alias_meta = match stdfs::metadata(&alias) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("P4_B1_CASE_ALIAS status=not_applicable case_sensitive_fixture");
+            f.unchanged();
+            return;
+        }
+        Err(error) => panic!("case alias observation failed: {error}"),
+    };
+    let original_meta = stdfs::metadata(&f.first).unwrap();
+    assert_eq!(
+        (alias_meta.dev(), alias_meta.ino()),
+        (original_meta.dev(), original_meta.ino())
+    );
+    // The scanner produces only the original finding. Deliberately construct
+    // a lexically different but physically identical selected path to test
+    // a malformed/replayed plan, not a second real scan finding.
+    let mut findings = f.findings();
+    let mut duplicate = findings
+        .iter()
+        .find(|item| item.path == f.first)
+        .unwrap()
+        .clone();
+    duplicate.path = alias;
+    findings.push(duplicate);
+    assert!(matches!(
+        f.inspect(f.plan_from(&findings)),
+        Err(PlanPreflightError::OverlappingIdentity)
+    ));
+    eprintln!("P4_B1_CASE_ALIAS status=rejected same_device_and_inode");
+    f.unchanged();
+}
