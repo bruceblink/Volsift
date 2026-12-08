@@ -76,10 +76,10 @@ jobs:
           path: ${{ runner.temp }}/diskloom-plan-mounts.json
           if-no-files-found: warn
           retention-days: 14
-      - name: Durable journal, process interruption and recovery review fixtures
+      - name: Durable move and restore journals, recovery review and process interruption fixtures
         if: runner.os == 'Linux' || runner.os == 'macOS'
         run: |
-          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib filesystem::plan::journal::tests:: -- --nocapture
+          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib filesystem::plan::journal:: -- --nocapture
       - name: Existing Linux cleanup and scan-access regressions
         if: runner.os == 'Linux'
         run: |

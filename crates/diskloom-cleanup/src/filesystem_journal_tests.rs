@@ -10,7 +10,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
 };
 
-struct Fixture {
+pub(super) struct Fixture {
     _temp: tempfile::TempDir,
     source: PathBuf,
     quarantine: PathBuf,
@@ -21,7 +21,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::from_temp(tempfile::tempdir().unwrap())
     }
 
@@ -92,7 +92,7 @@ impl Fixture {
         }
     }
 
-    fn create(&self) -> Result<DurableCleanupJournal, JournalError> {
+    pub(super) fn create(&self) -> Result<DurableCleanupJournal, JournalError> {
         DurableCleanupJournal::create(
             &self.store,
             self.id,
@@ -106,7 +106,7 @@ impl Fixture {
         Manifest::from_prepared(&self.prepared, &self.request, self.id).unwrap()
     }
 
-    fn read(&self) -> Result<JournalReport, JournalError> {
+    pub(super) fn read(&self) -> Result<JournalReport, JournalError> {
         DurableCleanupJournal::inspect_existing(&self.store, self.id)
     }
 
