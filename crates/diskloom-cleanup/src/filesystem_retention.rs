@@ -428,4 +428,4 @@ impl CleanupSession {
 
 #[path = "filesystem_archive.rs"]
 mod archive;
-pub use archive::DurableJournalArchive;
+pub use archive::{DurableArchiveIndex, DurableJournalArchive};

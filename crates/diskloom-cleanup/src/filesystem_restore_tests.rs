@@ -2864,3 +2864,313 @@ fn archive_quota_counts_incomplete_bundles_and_does_not_release_active_slots() {
         .is_ok()
     );
 }
+
+use crate::filesystem::DurableArchiveIndex;
+
+fn index_directory(f: &Fixture) -> PathBuf {
+    let path = f.store.with_file_name("archive-index");
+    stdfs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    path
+}
+
+fn index_path(f: &Fixture, index: &Path) -> PathBuf {
+    index.join(format!("{}.archive-index-v1", f.id))
+}
+
+fn register_index(
+    f: &Fixture,
+    archive: &Path,
+    index: &Path,
+    bundle: &DurableJournalArchive,
+) -> Result<DurableArchiveIndex, RecoveryError> {
+    DurableArchiveIndex::register(&f.store, archive, index, bundle, &CancellationToken::new())
+}
+
+fn create_indexed(
+    f: &Fixture,
+    index: &Path,
+    id: Uuid,
+) -> Result<DurableCleanupJournal, JournalError> {
+    DurableCleanupJournal::create_indexed(
+        &f.store,
+        index,
+        id,
+        &f.request,
+        &f.prepared,
+        &CancellationToken::new(),
+    )
+}
+
+#[test]
+fn archive_index_binds_complete_archive_and_survives_active_history_loss() {
+    for restored in [false, true] {
+        let f = Fixture::with_count(3);
+        let seal = sealed_fixture(&f, restored);
+        let archive = archive_directory(&f);
+        let index = index_directory(&f);
+        let bundle = archive_create(&f, &archive, &seal).unwrap();
+        let before = store_inventory(&f).unwrap();
+        let archive_bytes = stdfs::read(archive_path(&f, &archive)).unwrap();
+        let entry = register_index(&f, &archive, &index, &bundle).unwrap();
+        let path = index_path(&f, &index);
+        let index_bytes = stdfs::read(&path).unwrap();
+        assert_eq!(entry.operation_id(), f.id);
+        assert_eq!(entry.archive_sha256(), bundle.sha256());
+        assert_eq!(entry.archive_bytes(), bundle.logical_bytes());
+        assert_eq!(entry.move_sha256(), seal.move_sha256());
+        assert_eq!(
+            entry.seal_sha256(),
+            digest(&stdfs::read(seal_path(&f)).unwrap())
+        );
+        assert!(index_bytes.len() <= DurableArchiveIndex::MAX_RECORD_BYTES);
+        assert_eq!(
+            DurableArchiveIndex::inspect_existing(&index, f.id, &CancellationToken::new()).unwrap(),
+            entry
+        );
+        assert_eq!(
+            DurableArchiveIndex::verify_archive(&index, &archive, f.id, &CancellationToken::new())
+                .unwrap(),
+            bundle
+        );
+        assert!(register_index(&f, &archive, &index, &bundle).is_err());
+        assert_eq!(stdfs::read(&path).unwrap(), index_bytes);
+        assert_eq!(
+            stdfs::read(archive_path(&f, &archive)).unwrap(),
+            archive_bytes
+        );
+        assert_eq!(store_inventory(&f).unwrap(), before);
+        // Isolated fixture: active files become unavailable, not a real
+        // reclamation operation. Keep the index and archive intact.
+        stdfs::rename(&f.store, f.store.with_file_name("offline-active")).unwrap();
+        stdfs::DirBuilder::new()
+            .mode(0o700)
+            .create(&f.store)
+            .unwrap();
+        assert_eq!(
+            DurableArchiveIndex::verify_archive(&index, &archive, f.id, &CancellationToken::new())
+                .unwrap(),
+            bundle
+        );
+        assert!(matches!(
+            create_indexed(&f, &index, f.id),
+            Err(JournalError::Unavailable)
+        ));
+        assert!(!f.path().exists());
+    }
+}
+
+#[test]
+fn archive_index_identity_blocks_reuse_even_when_archive_is_missing_or_record_damaged() {
+    let f = Fixture::new();
+    let seal = sealed_fixture(&f, false);
+    let archive = archive_directory(&f);
+    let index = index_directory(&f);
+    let bundle = archive_create(&f, &archive, &seal).unwrap();
+    let entry = register_index(&f, &archive, &index, &bundle).unwrap();
+    let path = index_path(&f, &index);
+    let bytes = stdfs::read(&path).unwrap();
+    stdfs::rename(&f.store, f.store.with_file_name("offline-active")).unwrap();
+    stdfs::DirBuilder::new()
+        .mode(0o700)
+        .create(&f.store)
+        .unwrap();
+    stdfs::rename(&archive, archive.with_file_name("offline-archive")).unwrap();
+    assert_eq!(
+        DurableArchiveIndex::inspect_existing(&index, f.id, &CancellationToken::new()).unwrap(),
+        entry
+    );
+    assert!(
+        DurableArchiveIndex::verify_archive(&index, &archive, f.id, &CancellationToken::new())
+            .is_err()
+    );
+    for invalid in [
+        vec![],
+        bytes[..bytes.len() - 1].to_vec(),
+        vec![0; DurableArchiveIndex::MAX_RECORD_BYTES + 1],
+    ] {
+        stdfs::write(&path, &invalid).unwrap();
+        assert!(
+            DurableArchiveIndex::inspect_existing(&index, f.id, &CancellationToken::new()).is_err()
+        );
+        assert!(matches!(
+            create_indexed(&f, &index, f.id),
+            Err(JournalError::Unavailable)
+        ));
+        assert_eq!(stdfs::read(&path).unwrap(), invalid);
+        assert!(!f.path().exists());
+    }
+    stdfs::write(&path, &bytes).unwrap();
+    let alias = path.with_extension("alias");
+    stdfs::rename(&path, &alias).unwrap();
+    symlink(&alias, &path).unwrap();
+    assert!(matches!(
+        create_indexed(&f, &index, f.id),
+        Err(JournalError::Unavailable)
+    ));
+    assert!(
+        DurableArchiveIndex::inspect_existing(&index, f.id, &CancellationToken::new()).is_err()
+    );
+    assert!(!f.path().exists());
+    stdfs::remove_file(&path).unwrap();
+    stdfs::rename(&alias, &path).unwrap();
+    assert_eq!(
+        DurableArchiveIndex::inspect_existing(&index, f.id, &CancellationToken::new()).unwrap(),
+        entry
+    );
+}
+
+#[test]
+fn archive_index_rejects_valid_frame_with_wrong_binding_or_wrong_archive() {
+    let f = Fixture::with_count(3);
+    let seal = sealed_fixture(&f, true);
+    let archive = archive_directory(&f);
+    let index = index_directory(&f);
+    let bundle = archive_create(&f, &archive, &seal).unwrap();
+    register_index(&f, &archive, &index, &bundle).unwrap();
+    let path = index_path(&f, &index);
+    let bytes = stdfs::read(&path).unwrap();
+    let payload = std::str::from_utf8(&bytes[65..bytes.len() - 1]).unwrap();
+    for altered in [
+        payload.replace(bundle.sha256(), &"0".repeat(64)),
+        payload.replace(seal.move_sha256(), &"0".repeat(64)),
+        payload.replace(
+            &digest(&stdfs::read(seal_path(&f)).unwrap()),
+            &"0".repeat(64),
+        ),
+        payload.replace(
+            &format!("\"archive_bytes\":{}", bundle.logical_bytes()),
+            "\"archive_bytes\":1",
+        ),
+        payload.replace(
+            &seal.request_key().request_id.to_string(),
+            &Uuid::new_v4().to_string(),
+        ),
+    ] {
+        assert_ne!(altered, payload);
+        let frame = format!("{} {}\n", digest(altered.as_bytes()), altered);
+        stdfs::write(&path, &frame).unwrap();
+        // A canonical local index is not by itself an authenticated archive.
+        assert!(
+            DurableArchiveIndex::verify_archive(&index, &archive, f.id, &CancellationToken::new())
+                .is_err()
+        );
+    }
+    stdfs::write(&path, &bytes).unwrap();
+    let archive_path = archive_path(&f, &archive);
+    let archive_bytes = stdfs::read(&archive_path).unwrap();
+    let mut corrupted = archive_bytes.clone();
+    corrupted[0] ^= 1;
+    stdfs::write(&archive_path, &corrupted).unwrap();
+    assert!(
+        DurableArchiveIndex::verify_archive(&index, &archive, f.id, &CancellationToken::new())
+            .is_err()
+    );
+    stdfs::write(archive_path, archive_bytes).unwrap();
+    assert_eq!(
+        DurableArchiveIndex::verify_archive(&index, &archive, f.id, &CancellationToken::new())
+            .unwrap(),
+        bundle
+    );
+}
+
+#[test]
+fn archive_index_registration_rejects_missing_active_history_stale_archive_and_unsafe_targets() {
+    let f = Fixture::new();
+    let seal = sealed_fixture(&f, false);
+    let archive = archive_directory(&f);
+    let index = index_directory(&f);
+    let bundle = archive_create(&f, &archive, &seal).unwrap();
+    for wrong in [&f.store, &archive, &f.source, &f.quarantine] {
+        assert!(register_index(&f, &archive, wrong, &bundle).is_err());
+    }
+    let nested = f.source.join("private-index");
+    stdfs::DirBuilder::new()
+        .mode(0o700)
+        .create(&nested)
+        .unwrap();
+    assert!(register_index(&f, &archive, &nested, &bundle).is_err());
+    assert_eq!(stdfs::read_dir(&nested).unwrap().count(), 0);
+    let alias = index.with_file_name("index-alias");
+    symlink(&index, &alias).unwrap();
+    assert!(register_index(&f, &archive, &alias, &bundle).is_err());
+    stdfs::set_permissions(&index, stdfs::Permissions::from_mode(0o755)).unwrap();
+    assert!(register_index(&f, &archive, &index, &bundle).is_err());
+    stdfs::set_permissions(&index, stdfs::Permissions::from_mode(0o700)).unwrap();
+    let path = archive_path(&f, &archive);
+    let bytes = stdfs::read(&path).unwrap();
+    stdfs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(register_index(&f, &archive, &index, &bundle).is_err());
+    stdfs::write(&path, bytes).unwrap();
+    let original = stdfs::read(f.path()).unwrap();
+    stdfs::write(f.path(), b"").unwrap();
+    assert!(register_index(&f, &archive, &index, &bundle).is_err());
+    assert_eq!(stdfs::read_dir(&index).unwrap().count(), 0);
+    stdfs::write(f.path(), original).unwrap();
+    assert!(register_index(&f, &archive, &index, &bundle).is_ok());
+}
+
+#[test]
+fn indexed_creation_and_registration_respect_independent_index_lock_and_partial_name() {
+    let f = Fixture::new();
+    let index = index_directory(&f);
+    let pinned = private_store(&index).unwrap();
+    let lock = inventory::StoreAdmission::lock(&pinned).unwrap();
+    assert!(matches!(
+        create_indexed(&f, &index, f.id),
+        Err(JournalError::Unavailable)
+    ));
+    assert!(!f.path().exists());
+    drop(lock);
+    let mut writer = create_indexed(&f, &index, f.id).unwrap();
+    writer.stop().unwrap();
+    drop(writer);
+    let req = retention_request(&reviewed(&f));
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    let seal = seal(&f, &mut session, &req, &mut backend).unwrap();
+    let archive = archive_directory(&f);
+    let bundle = archive_create(&f, &archive, &seal).unwrap();
+    let lock = inventory::StoreAdmission::lock(&pinned).unwrap();
+    assert!(register_index(&f, &archive, &index, &bundle).is_err());
+    drop(lock);
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    assert!(DurableArchiveIndex::register(&f.store, &archive, &index, &bundle, &cancel).is_err());
+    assert!(!index_path(&f, &index).exists());
+    let path = index_path(&f, &index);
+    make_private_file(&path, b"partial");
+    assert!(register_index(&f, &archive, &index, &bundle).is_err());
+    assert_eq!(stdfs::read(&path).unwrap(), b"partial");
+    stdfs::remove_file(&path).unwrap();
+    assert!(register_index(&f, &archive, &index, &bundle).is_ok());
+}
+
+#[test]
+fn archive_index_namespace_and_size_budget_are_fail_closed() {
+    let f = Fixture::new();
+    let seal = sealed_fixture(&f, false);
+    let archive = archive_directory(&f);
+    let index = index_directory(&f);
+    let bundle = archive_create(&f, &archive, &seal).unwrap();
+    let unknown = index.join("not-an-index-record");
+    make_private_file(&unknown, b"");
+    assert!(register_index(&f, &archive, &index, &bundle).is_err());
+    stdfs::remove_file(unknown).unwrap();
+    let large = index.join(format!("{}.archive-index-v1", Uuid::new_v4()));
+    make_private_file(&large, &vec![0; DurableArchiveIndex::MAX_RECORD_BYTES + 1]);
+    assert!(register_index(&f, &archive, &index, &bundle).is_err());
+    assert!(!index_path(&f, &index).exists());
+    stdfs::remove_file(large).unwrap();
+    let entry = register_index(&f, &archive, &index, &bundle).unwrap();
+    let path = index_path(&f, &index);
+    let alias = index.join(format!("{}.archive-index-v1", Uuid::new_v4()));
+    stdfs::hard_link(&path, &alias).unwrap();
+    assert!(
+        DurableArchiveIndex::inspect_existing(&index, f.id, &CancellationToken::new()).is_err()
+    );
+    stdfs::remove_file(alias).unwrap();
+    assert_eq!(
+        DurableArchiveIndex::inspect_existing(&index, f.id, &CancellationToken::new()).unwrap(),
+        entry
+    );
+}
