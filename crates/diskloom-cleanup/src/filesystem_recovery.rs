@@ -850,6 +850,24 @@ impl LockedRestoreHistory {
         {
             return Err(RecoveryError::RestoreJournalChanged);
         }
+        // A V2 observation can only refer to the final uncertain attempt
+        // of this contiguous history. Orphaned, earlier, incompatible or
+        // in-flight observation names block admission instead of permitting
+        // reuse of a missing attempt slot. No receipt is a success outcome.
+        for sequence in 1..=MAX_CONTINUATION_ATTEMPTS {
+            if sidecar_present(
+                locked,
+                &reconciliation::continuation_filename(historical.operation_id(), sequence),
+            )? && (live.is_some()
+                || usize::from(sequence) != self.continuations.len()
+                || self
+                    .continuations
+                    .last()
+                    .is_none_or(|h| h.state != RestoreState::Uncertain))
+            {
+                return Err(RecoveryError::RestoreJournalChanged);
+            }
+        }
         Ok(())
     }
 
