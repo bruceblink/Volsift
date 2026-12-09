@@ -637,11 +637,13 @@ impl PreparedCleanupPlan {
 #[path = "filesystem_journal.rs"]
 mod journal;
 pub use journal::{
-    DurableCleanupJournal, DurableRestoreReport, JournalError, JournalItemState, JournalReport,
-    JournalStatus, MoveOutcome, RecoveryAccessBackend, RecoveryContext, RecoveryCoordination,
+    DurableCleanupJournal, DurableReconciliationReceipt, DurableRestoreReport, JournalError,
+    JournalItemState, JournalReport, JournalStatus, MoveOutcome, ReconciliationAccessBackend,
+    ReconciliationRequest, RecoveryAccessBackend, RecoveryContext, RecoveryCoordination,
     RecoveryDisposition, RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest,
     RecoveryReview, RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreHistory,
     RestoreInFlight, RestoreOutcome, RestorePreview, RestoreRequest, RestoreState,
+    UncertainRestoreObservation,
 };
 
 #[cfg(test)]
