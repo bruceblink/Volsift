@@ -1,7 +1,8 @@
 //! Plan-wide read-only preflight. Nothing in this module authorizes mutation.
 //!
 //! Observations are metadata, not a content snapshot or an atomic source
-//! identity check. Keep the production executor disconnected from this API.
+//! identity check. The direct executor must repeat the prepared item checks
+//! under independent final confirmation and a durable journal intent.
 
 use super::{
     AbsoluteChain, CandidateStamp, FilesystemError, Identity, PinnedDir, RelativeChain, components,
@@ -637,15 +638,15 @@ impl PreparedCleanupPlan {
 #[path = "filesystem_journal.rs"]
 mod journal;
 pub use journal::{
-    ConfiguredJournalStore, DurableArchiveIndex, DurableCleanupJournal, DurableJournalArchive,
-    DurableReconciliationReceipt, DurableRestoreReport, DurableRetentionSeal, JournalError,
-    JournalItemState, JournalReport, JournalStatus, JournalStoreEntry, JournalStoreInventory,
-    JournalStoreReceiptKind, MoveOutcome, ReconciliationAccessBackend, ReconciliationRequest,
-    RecoveryAccessBackend, RecoveryContext, RecoveryCoordination, RecoveryDisposition,
-    RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
-    RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreHistory, RestoreInFlight,
-    RestoreOutcome, RestorePreview, RestoreRequest, RestoreState, RetentionAccessBackend,
-    RetentionRequest, UncertainRestoreObservation,
+    ConfiguredJournalStore, DirectExecutionError, DurableArchiveIndex, DurableCleanupJournal,
+    DurableJournalArchive, DurableReconciliationReceipt, DurableRestoreReport,
+    DurableRetentionSeal, JournalError, JournalItemState, JournalReport, JournalStatus,
+    JournalStoreEntry, JournalStoreInventory, JournalStoreReceiptKind, MAX_DIRECT_CLEANUP_ITEMS,
+    MoveOutcome, ReconciliationAccessBackend, ReconciliationRequest, RecoveryAccessBackend,
+    RecoveryContext, RecoveryCoordination, RecoveryDisposition, RecoveryEntryReview, RecoveryError,
+    RecoveryLocation, RecoveryRequest, RecoveryReview, RestoreAccessBackend, RestoreAttempt,
+    RestoreError, RestoreHistory, RestoreInFlight, RestoreOutcome, RestorePreview, RestoreRequest,
+    RestoreState, RetentionAccessBackend, RetentionRequest, UncertainRestoreObservation,
 };
 
 #[cfg(test)]

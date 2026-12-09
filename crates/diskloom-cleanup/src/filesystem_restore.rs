@@ -1,6 +1,6 @@
 //! Single-entry, separately confirmed durable restore-attempt contract.
-//! This module never moves a file or grants OS authority. It is not a
-//! production executor. A historical inode is not proof against reuse.
+//! The direct-distribution executor consumes a separately confirmed attempt.
+//! The native rename never grants OS authority. A historical inode is not proof against reuse.
 
 use super::super::super::super::{
     AbsoluteChain, CandidateStamp, FilesystemError, PinnedDir, RelativeChain, relative_names,
@@ -11,9 +11,9 @@ use super::super::super::{
     PlanPreflightError, Walker, object_key, observe_entry,
 };
 use super::super::{
-    FileSink, ItemRecord, JournalError, JournalItemState, JournalReport, MAX_JOURNAL_BYTES, Sink,
-    chain_overlaps, create_file_sink, digest, frame, open_file_sink, open_historical,
-    private_store,
+    ConfiguredJournalStore, FileSink, ItemRecord, JournalError, JournalItemState, JournalReport,
+    MAX_JOURNAL_BYTES, Sink, chain_overlaps, create_file_sink, digest, frame, open_file_sink,
+    open_historical, private_store,
 };
 use super::{
     LockedRestoreHistory, MAX_CONTINUATION_ATTEMPTS, MAX_RESTORE_HISTORY_BYTES,
@@ -1056,6 +1056,86 @@ impl CleanupSession {
     }
 }
 
+impl CleanupSession {
+    /// Restore exactly one separately re-selected and confirmed item using
+    /// the direct-distribution path. The configured roots are fixed; no
+    /// destination path, overwrite, retry or rollback option is exposed.
+    /// A later V2 attempt requires a fresh review and separate confirmation.
+    pub fn execute_restore<B: RestoreAccessBackend>(
+        &mut self,
+        config: &ConfiguredJournalStore,
+        request: &RestoreRequest,
+        backend: &mut B,
+        cancellation: &CancellationToken,
+    ) -> Result<RestoreOutcome, RestoreError> {
+        config.check_unindexed(request.authorization.operation_id)?;
+        let attempt = self.prepare_restore(&config.active.path, request, backend, cancellation)?;
+        config.check_roots(&attempt.snapshot.source, &attempt.snapshot.quarantine)?;
+        if config.active.root().identity != attempt.locked.store.root().identity {
+            return Err(JournalError::InvalidStore.into());
+        }
+        let mut pending = attempt.begin()?;
+        let attempt = &mut pending.0;
+        // Intent is durable. No syscall is admitted if the final checks fail.
+        let before = (|| -> Result<(), RestoreError> {
+            config.check_unindexed(request.authorization.operation_id)?;
+            config.check_roots(&attempt.snapshot.source, &attempt.snapshot.quarantine)?;
+            attempt.live()?;
+            attempt.snapshot.verify_position(
+                &attempt.recorder.report.manifest.item,
+                &attempt.historical,
+                false,
+                cancellation,
+            )?;
+            attempt.verify_live_receipt()?;
+            check_cancel(cancellation)?;
+            Ok(())
+        })();
+        if let Err(error) = before {
+            close_on_disconnect(attempt.session, &error);
+            attempt.append_checked(RestoreEvent::Result {
+                outcome: RestoreOutcome::Unknown,
+            })?;
+            return Err(error);
+        }
+        let item = &attempt.recorder.report.manifest.item;
+        let source = item.source.to_path();
+        let quarantine = item.destination.to_path();
+        let src = attempt
+            .snapshot
+            .source_parent
+            .last(attempt.snapshot.source.root());
+        let dst = attempt
+            .snapshot
+            .quarantine_parent
+            .last(attempt.snapshot.quarantine.root());
+        let result = fs::renameat_with(
+            &dst.file,
+            quarantine.file_name().ok_or(FilesystemError::InvalidPath)?,
+            &src.file,
+            source.file_name().ok_or(FilesystemError::InvalidPath)?,
+            fs::RenameFlags::NOREPLACE,
+        );
+        // Reconcile the actual location, not the syscall return code alone.
+        // Never roll back if the move or receipt is uncertain.
+        if let Err(error) = config.check_unindexed(request.authorization.operation_id) {
+            attempt.append_checked(RestoreEvent::Result {
+                outcome: RestoreOutcome::Unknown,
+            })?;
+            return Err(error.into());
+        }
+        // The rename has returned; cancellation cannot erase its outcome.
+        // Only the bounded observation runs with this fresh token.
+        attempt.cancellation = CancellationToken::new();
+        let expected = if result.is_ok() {
+            RestoreOutcome::ObservedRestored
+        } else {
+            RestoreOutcome::ObservedNotRestored
+        };
+        pending.finish_expected(Some(expected))
+    }
+}
+
 impl<'a, B: RestoreAccessBackend> RestoreAttempt<'a, B> {
     /// Read the new durable confirmation, not an execution permission.
     pub fn report(&self) -> &DurableRestoreReport {
@@ -1182,8 +1262,22 @@ impl<B: RestoreAccessBackend> RestoreInFlight<'_, B> {
     /// record Unknown when the private log is available, then return the error.
     /// No result alone authorizes another attempt. A separate V2 request
     /// requires a fresh, consistent review of the complete successful prefix.
-    pub fn finish(mut self) -> Result<RestoreOutcome, RestoreError> {
-        match self.observe_result() {
+    pub fn finish(self) -> Result<RestoreOutcome, RestoreError> {
+        self.finish_expected(None)
+    }
+
+    fn finish_expected(
+        mut self,
+        expected: Option<RestoreOutcome>,
+    ) -> Result<RestoreOutcome, RestoreError> {
+        let observed = self.observe_result().and_then(|outcome| {
+            if expected.is_some_and(|expected| expected != outcome) {
+                Err(RestoreError::ObservationChanged)
+            } else {
+                Ok(outcome)
+            }
+        });
+        match observed {
             Ok(outcome) => {
                 self.0.append_checked(RestoreEvent::Result { outcome })?;
                 Ok(outcome)

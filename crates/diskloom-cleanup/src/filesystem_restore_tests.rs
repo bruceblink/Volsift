@@ -3295,3 +3295,81 @@ fn bound_configuration_controls_archive_and_index_and_preserves_replay_barrier()
     assert!(!f.path().exists());
     assert_eq!(stdfs::read(&path).unwrap(), bytes);
 }
+
+#[test]
+fn actual_direct_restore_executes_v1_and_v2_without_test_only_move() {
+    let f = Fixture::with_count(3);
+    let anchor = binding_anchor(&f);
+    let trusted = enroll_binding(&f, &anchor).unwrap();
+    let config = open_bound(&f, &anchor, &trusted).unwrap();
+    let moved = super::super::direct_execution_tests::execute_fixture(&f, &config);
+    assert_eq!(moved.status(), JournalStatus::Completed);
+    let entries: Vec<_> = moved.entries().collect();
+    for (index, source, quarantine, _) in &entries {
+        let prior = reviewed(&f);
+        let req = if prior.restore_history().is_none() {
+            RestoreRequest::new(
+                RequestKey {
+                    session_id: Uuid::new_v4(),
+                    request_id: Uuid::new_v4(),
+                },
+                &prior,
+                *index,
+            )
+            .unwrap()
+        } else {
+            next_request(&prior, *index)
+        };
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        backend.expected_restore_index = *index;
+        let original = stdfs::read(quarantine.join("artifact")).unwrap();
+        assert_eq!(
+            session
+                .execute_restore(&config, &req, &mut backend, &CancellationToken::new())
+                .unwrap(),
+            RestoreOutcome::ObservedRestored
+        );
+        assert_eq!(stdfs::read(source.join("artifact")).unwrap(), original);
+        assert!(!quarantine.exists());
+        assert_eq!(backend.audit.active.get(), 0);
+    }
+    assert!(reviewed(&f).continuation_indices().next().is_none());
+}
+
+#[test]
+fn actual_direct_restore_rejects_final_decline_and_conflicting_original() {
+    for fault in [false, true] {
+        let f = Fixture::new();
+        let (source, quarantine) = attempted_fixture(&f, true);
+        let prior = reviewed(&f);
+        let req = restore_request(&prior);
+        let anchor = binding_anchor(&f);
+        let trusted = enroll_binding(&f, &anchor).unwrap();
+        let config = open_bound(&f, &anchor, &trusted).unwrap();
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        if fault {
+            let path = source.clone();
+            backend.after_review = Some(Box::new(move || {
+                stdfs::create_dir(&path).unwrap();
+                stdfs::write(path.join("protected"), b"protected").unwrap();
+            }));
+        } else {
+            backend.fault = Fault::Decline;
+        }
+        assert!(
+            session
+                .execute_restore(&config, &req, &mut backend, &CancellationToken::new())
+                .is_err()
+        );
+        assert!(quarantine.exists());
+        assert_eq!(backend.audit.active.get(), 0);
+        assert!(!side(&f).exists());
+        if fault {
+            assert_eq!(stdfs::read(source.join("protected")).unwrap(), b"protected");
+        } else {
+            assert!(!source.exists());
+        }
+    }
+}
