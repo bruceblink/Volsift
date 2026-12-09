@@ -46,3 +46,7 @@ PR #37 的 [P1-S4 原生验收](https://github.com/bruceblink/Volsift/actions/ru
 三个独立暖缓存复跑日志：[Linux](https://github.com/bruceblink/Volsift/actions/runs/48229730107/job/148057230264)、[macOS](https://github.com/bruceblink/Volsift/actions/runs/48229730107/job/148056424539)、[Windows](https://github.com/bruceblink/Volsift/actions/runs/48229730107/job/148058846481)，均精确缓存命中且实际测试、原生安全和性能门禁通过。原始最长作业 731 秒、分平台暖缓存实测最长 210 秒，对应关键路径估算缩短 71.3%，不是同一次并发工作流总耗时。Linux 暖缓存 20 万项展开 P95 41.011728 ms；未改变生产编译配置或门禁。原始/冷缓存单次 runner 性能有波动。
 
 main [自动预热运行 48232594949](https://github.com/bruceblink/Volsift/actions/runs/48232594949) 三个平台全部通过；三个 job 均报告冷缓存并完成上传，Linux 873897821、macOS 682563023、Windows 650118047 字节。后续新 PR 仍需以真实日志确认是否读取了 main 缓存，不能仅凭 main 上传成功登记跨分支命中。
+
+### 首个后续功能 PR 的实际跨分支缓存验证（2026-12-09）
+
+[PR #40](https://github.com/bruceblink/Volsift/pull/40) 的 [原生 CI 48235067869](https://github.com/bruceblink/Volsift/actions/runs/48235067869) 与专项 CI 48235067891 六项均成功。三个原生 job 均报告精确键 full match=true，恢复字节数与 main 48232594949 新上传的缓存一致（Linux 873897821、macOS 682563023、Windows 650118047），实际验证了 main→新 PR 缓存复用。首末日志差：Linux 200 秒、macOS 92 秒、Windows 132 秒；三者均实际执行原生构建、测试和安全/性能门禁。最长作业 200 秒，较 PR #38 同源基线最长作业 731 秒缩短约 72.6%，不含队列；并非未来每次 CI 耗时保证。PR #40 已合并至 95cb2a040846fa8b9f9bc1616f868ca310b88386。

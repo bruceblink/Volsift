@@ -27,6 +27,9 @@ use uuid::Uuid;
 
 const VERSION: u32 = 1;
 const MAX_JOURNAL_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CONTINUATION_ATTEMPTS: u8 = 16;
+const MAX_RESTORE_HISTORY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_OBSERVATION_BYTES: usize = 2048;
 const MAX_JOURNAL_ITEMS: usize = 512;
 const MAX_EVENT_FRAME_BYTES: usize = 512;
 const MAX_NATIVE_PATH: usize = 32_768;
@@ -749,7 +752,7 @@ impl DurableCleanupJournal {
         if cancellation.is_cancelled() {
             return Err(PlanPreflightError::Cancelled.into());
         }
-        let sink = create_file_sink(store, filename(operation_id))?;
+        let sink = create_file_sink(store, filename(operation_id), cancellation)?;
         Ok(Self(Recorder::start(sink, manifest)?))
     }
 
@@ -797,30 +800,40 @@ impl DurableCleanupJournal {
 }
 
 // Shared private, create-new journal storage; never overwrite a receipt.
-fn create_file_sink(store: AbsoluteChain, name: String) -> Result<FileSink, JournalError> {
-    let fd = fs::openat(
-        &store.root().file,
-        name.as_str(),
-        OFlags::RDWR
-            | OFlags::APPEND
-            | OFlags::CREATE
-            | OFlags::EXCL
-            | OFlags::NOFOLLOW
-            | OFlags::CLOEXEC
-            | OFlags::NONBLOCK,
-        Mode::RUSR | Mode::WUSR,
-    )
-    .map_err(|_| JournalError::Unavailable)?;
-    let file = File::from(fd);
-    valid_file(&file)?;
-    file.try_lock().map_err(|_| JournalError::Unavailable)?;
-    let sink = FileSink {
+fn create_file_sink(
+    store: AbsoluteChain,
+    name: String,
+    cancellation: &CancellationToken,
+) -> Result<FileSink, JournalError> {
+    // Serialize cooperating creators across operations. Never wait for an
+    // existing receipt lock while holding the directory lock.
+    let file = {
+        let admission = inventory::StoreAdmission::lock(&store)?;
+        admission.check_create(&name, cancellation)?;
+        let fd = fs::openat(
+            &store.root().file,
+            name.as_str(),
+            OFlags::RDWR
+                | OFlags::APPEND
+                | OFlags::CREATE
+                | OFlags::EXCL
+                | OFlags::NOFOLLOW
+                | OFlags::CLOEXEC
+                | OFlags::NONBLOCK,
+            Mode::RUSR | Mode::WUSR,
+        )
+        .map_err(|_| JournalError::Unavailable)?;
+        let file = File::from(fd);
+        valid_file(&file)?;
+        file.try_lock().map_err(|_| JournalError::Unavailable)?;
+        file
+    };
+    Ok(FileSink {
         store,
         file,
         name,
         expected_len: 0,
-    };
-    Ok(sink)
+    })
 }
 
 // Retain the original exclusive lock across a recovery review. Never open
@@ -886,6 +899,10 @@ impl FileSink {
         replay(&self.read_bytes()?, operation_id)
     }
 }
+
+#[path = "filesystem_store_inventory.rs"]
+mod inventory;
+pub use inventory::{JournalStoreEntry, JournalStoreInventory, JournalStoreReceiptKind};
 
 #[path = "filesystem_recovery.rs"]
 mod recovery;

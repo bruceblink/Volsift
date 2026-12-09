@@ -9,8 +9,9 @@ use super::super::super::{
 };
 use super::super::{EntryObservation, PlanPreflightError, observe_entry};
 use super::{
-    FileSink, JournalError, JournalItemState, JournalReport, Manifest, RootRecord, chain_overlaps,
-    digest, object_key, open_file_sink, open_historical, private_store,
+    FileSink, JournalError, JournalItemState, JournalReport, MAX_CONTINUATION_ATTEMPTS,
+    MAX_RESTORE_HISTORY_BYTES, Manifest, RootRecord, chain_overlaps, digest, object_key,
+    open_file_sink, open_historical, private_store,
 };
 use crate::{
     CancellationToken,
@@ -27,10 +28,6 @@ use uuid::Uuid;
 
 // Bound the total path-component observations per pass, not total RSS.
 const MAX_RECOVERY_COMPONENTS: usize = 16_384;
-// The first attempt remains the existing V1 file. A small, fixed V2
-// namespace bounds discovery and concurrent locked descriptors.
-const MAX_CONTINUATION_ATTEMPTS: u8 = 16;
-const MAX_RESTORE_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 // Includes each retained private-store ancestor chain and its log handle.
 // Separate from filesystem inventory/lease budgets.
 const MAX_RESTORE_HISTORY_HANDLES: usize = 512;

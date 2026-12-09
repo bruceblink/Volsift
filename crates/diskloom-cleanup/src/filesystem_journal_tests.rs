@@ -731,3 +731,323 @@ fn interruption_child() {
 
 #[path = "filesystem_recovery_tests.rs"]
 mod recovery_tests;
+
+fn store_inventory(f: &Fixture) -> Result<JournalStoreInventory, JournalError> {
+    JournalStoreInventory::inspect_existing(&f.store, &CancellationToken::new())
+}
+
+fn make_private_file(path: &Path, bytes: &[u8]) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = stdfs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .unwrap();
+    file.write_all(bytes).unwrap();
+}
+
+fn reservation_slots() -> usize {
+    (JournalStoreInventory::RESERVED_BYTES_LIMIT
+        / JournalStoreInventory::OPERATION_RESERVATION_BYTES) as usize
+}
+
+fn fill_store_to_slots(f: &Fixture, slots: usize) {
+    let existing = store_inventory(f).unwrap().operation_count();
+    for _ in existing..slots {
+        let path = f.store.join(filename(Uuid::new_v4()));
+        // Incomplete but canonical move journal names consume full capacity.
+        make_private_file(&path, b"");
+    }
+}
+
+#[test]
+fn store_discovery_is_sorted_bounded_metadata_only_and_counts_live_writers() {
+    use JournalStoreReceiptKind::{Move, ObservationV2, RestoreV1, RestoreV2};
+    let f = Fixture::new();
+    let empty = store_inventory(&f).unwrap();
+    assert_eq!(empty.operation_count(), 0);
+    assert!(empty.entries().is_empty());
+    assert_eq!(empty.logical_bytes(), 0);
+    assert!(empty.namespace_consistent() && empty.within_quota());
+    let mut writer = f.create().unwrap();
+    let original = stdfs::read(f.path()).unwrap();
+    let another = Uuid::new_v4();
+    make_private_file(&f.store.join(filename(another)), b"not a validated journal");
+    make_private_file(&f.store.join(format!("{another}.restore-v1")), b"");
+    make_private_file(
+        &f.store.join(format!("{another}.restore-next-v2-01")),
+        b"abc",
+    );
+    make_private_file(
+        &f.store.join(format!("{another}.reconcile-next-v2-01")),
+        b"xy",
+    );
+    let snapshot = store_inventory(&f).unwrap();
+    assert_eq!(snapshot.operation_count(), 2);
+    assert_eq!(snapshot.entries().len(), 5);
+    assert_eq!(
+        snapshot.reserved_bytes(),
+        2 * JournalStoreInventory::OPERATION_RESERVATION_BYTES
+    );
+    assert_eq!(
+        snapshot.logical_bytes(),
+        original.len() as u64 + b"not a validated journal".len() as u64 + 3 + 2
+    );
+    assert!(snapshot.namespace_consistent() && snapshot.within_quota());
+    assert!(
+        snapshot
+            .entries()
+            .windows(2)
+            .all(|w| (w[0].operation_id(), w[0].kind()) < (w[1].operation_id(), w[1].kind()))
+    );
+    let entries: Vec<_> = snapshot
+        .entries()
+        .iter()
+        .filter(|entry| entry.operation_id() == another)
+        .map(|entry| (entry.kind(), entry.logical_bytes()))
+        .collect();
+    assert_eq!(
+        entries,
+        vec![
+            (Move, b"not a validated journal".len() as u64),
+            (RestoreV1, 0),
+            (RestoreV2(1), 3),
+            (ObservationV2(1), 2)
+        ]
+    );
+    assert!(matches!(f.read(), Err(JournalError::Unavailable)));
+    assert!(matches!(
+        DurableCleanupJournal::inspect_existing(&f.store, another),
+        Err(JournalError::InvalidLog)
+    ));
+    writer.begin_move(0).unwrap();
+    writer
+        .record_move_result(0, MoveOutcome::VerifiedNotMoved)
+        .unwrap();
+    drop(writer);
+    let after = store_inventory(&f).unwrap();
+    assert_eq!(after.reserved_bytes(), snapshot.reserved_bytes());
+    assert!(after.logical_bytes() > snapshot.logical_bytes());
+    f.unchanged();
+}
+
+#[test]
+fn store_discovery_reports_orphans_gaps_and_aggregate_restore_overflow() {
+    let f = Fixture::new();
+    let orphan = f.store.join(format!("{}.restore-next-v2-02", f.id));
+    make_private_file(&orphan, b"");
+    let report = store_inventory(&f).unwrap();
+    assert_eq!(report.operation_count(), 1);
+    assert!(!report.namespace_consistent());
+    assert!(matches!(f.create(), Err(JournalError::InvalidLog)));
+    assert!(!f.path().exists());
+    stdfs::remove_file(orphan).unwrap();
+    drop(f.create().unwrap());
+    let first = f.store.join(format!("{}.restore-v1", f.id));
+    make_private_file(&first, b"");
+    let second = f.store.join(format!("{}.restore-next-v2-02", f.id));
+    make_private_file(&second, b"");
+    assert!(!store_inventory(&f).unwrap().namespace_consistent());
+    let middle = f.store.join(format!("{}.restore-next-v2-01", f.id));
+    make_private_file(&middle, b"");
+    assert!(store_inventory(&f).unwrap().namespace_consistent());
+    let wrong_observation = f.store.join(format!("{}.reconcile-next-v2-01", f.id));
+    make_private_file(&wrong_observation, b"");
+    assert!(!store_inventory(&f).unwrap().namespace_consistent());
+    stdfs::remove_file(wrong_observation).unwrap();
+    // Sparse test-only files exercise the logical-byte budget without
+    // allocating large physical files.
+    for path in [&first, &middle, &second] {
+        stdfs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_len(MAX_JOURNAL_BYTES as u64)
+            .unwrap();
+    }
+    let report = store_inventory(&f).unwrap();
+    assert!(!report.namespace_consistent());
+    assert!(report.logical_bytes() > MAX_RESTORE_HISTORY_BYTES as u64);
+    assert!(matches!(
+        create_file_sink(
+            private_store(&f.store).unwrap(),
+            filename(Uuid::new_v4()),
+            &CancellationToken::new()
+        ),
+        Err(JournalError::InvalidLog)
+    ));
+    // Per-operation historical reads do not depend on global admission.
+    assert!(f.read().is_ok());
+}
+
+#[test]
+fn store_discovery_rejects_unknown_noncanonical_and_insecure_objects_without_following() {
+    let f = Fixture::new();
+    for name in [
+        "unknown".to_owned(),
+        format!("{}.restore-next-v2-00", f.id),
+        format!("{}.restore-next-v2-17", f.id),
+        format!("{}.restore-next-v2-1", f.id),
+        format!("{}.journal-v1", f.id.to_string().to_uppercase()),
+        format!("{}.journal-v1", Uuid::nil()),
+    ] {
+        let path = f.store.join(name);
+        make_private_file(&path, b"protected");
+        assert!(store_inventory(&f).is_err());
+        assert!(f.create().is_err());
+        assert_eq!(stdfs::read(&path).unwrap(), b"protected");
+        stdfs::remove_file(path).unwrap();
+    }
+    let external = f.source.join("a/target/artifact");
+    symlink(&external, f.path()).unwrap();
+    assert!(store_inventory(&f).is_err());
+    assert!(f.create().is_err());
+    assert_eq!(stdfs::read(&external).unwrap(), b"alpha");
+    stdfs::remove_file(f.path()).unwrap();
+    stdfs::create_dir(f.path()).unwrap();
+    assert!(store_inventory(&f).is_err());
+    stdfs::remove_dir(f.path()).unwrap();
+    make_private_file(&f.path(), b"protected");
+    stdfs::set_permissions(f.path(), stdfs::Permissions::from_mode(0o644)).unwrap();
+    assert!(store_inventory(&f).is_err());
+    stdfs::set_permissions(f.path(), stdfs::Permissions::from_mode(0o600)).unwrap();
+    let alias = f.store.join(filename(Uuid::new_v4()));
+    stdfs::hard_link(f.path(), &alias).unwrap();
+    assert!(store_inventory(&f).is_err());
+    stdfs::remove_file(alias).unwrap();
+    stdfs::OpenOptions::new()
+        .write(true)
+        .open(f.path())
+        .unwrap()
+        .set_len(MAX_JOURNAL_BYTES as u64 + 1)
+        .unwrap();
+    assert!(store_inventory(&f).is_err());
+    f.unchanged();
+}
+
+#[test]
+fn store_admission_reserves_full_operation_and_refuses_new_operations_at_capacity() {
+    let f = Fixture::new();
+    let slots = reservation_slots();
+    assert_eq!(slots, 42);
+    fill_store_to_slots(&f, slots - 1);
+    let before = store_inventory(&f).unwrap();
+    assert!(before.within_quota() && before.namespace_consistent());
+    assert_eq!(before.logical_bytes(), 0);
+    let mut writer = f.create().unwrap();
+    let full = store_inventory(&f).unwrap();
+    assert_eq!(full.operation_count(), slots);
+    assert!(full.within_quota());
+    let other = Uuid::new_v4();
+    assert!(matches!(
+        create_file_sink(
+            private_store(&f.store).unwrap(),
+            filename(other),
+            &CancellationToken::new()
+        ),
+        Err(JournalError::Budget)
+    ));
+    assert!(!f.store.join(filename(other)).exists());
+    // The last accepted operation can finish its durable log even after
+    // the global reservation budget is full.
+    writer.begin_move(0).unwrap();
+    writer
+        .record_move_result(0, MoveOutcome::VerifiedNotMoved)
+        .unwrap();
+    drop(writer);
+    assert!(f.read().is_ok());
+    assert_eq!(
+        store_inventory(&f).unwrap().reserved_bytes(),
+        full.reserved_bytes()
+    );
+    // Legacy over-budget stores remain discoverable and existing logs
+    // inspectable; no new file creation is admitted.
+    make_private_file(&f.store.join(filename(other)), b"");
+    assert!(!store_inventory(&f).unwrap().within_quota());
+    assert!(matches!(
+        create_file_sink(
+            private_store(&f.store).unwrap(),
+            filename(Uuid::new_v4()),
+            &CancellationToken::new()
+        ),
+        Err(JournalError::Budget)
+    ));
+    assert!(f.read().is_ok());
+    f.unchanged();
+}
+
+#[test]
+fn concurrent_store_admissions_never_overbook_the_last_operation_slot() {
+    use std::sync::{Arc, Barrier};
+    let f = Fixture::new();
+    let slots = reservation_slots();
+    fill_store_to_slots(&f, slots - 1);
+    let barrier = Arc::new(Barrier::new(2));
+    let results = std::thread::scope(|scope| {
+        let mut tasks = Vec::new();
+        for _ in 0..2 {
+            let barrier = Arc::clone(&barrier);
+            let store = &f.store;
+            tasks.push(scope.spawn(move || {
+                let chain = private_store(store).unwrap();
+                let name = filename(Uuid::new_v4());
+                barrier.wait();
+                let result = create_file_sink(chain, name, &CancellationToken::new());
+                match result {
+                    Ok(sink) => {
+                        drop(sink);
+                        true
+                    }
+                    Err(JournalError::Budget | JournalError::Unavailable) => false,
+                    Err(other) => panic!("unexpected admission result: {other}"),
+                }
+            }));
+        }
+        tasks
+            .into_iter()
+            .map(|task| task.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(results.iter().filter(|&&ok| ok).count(), 1);
+    assert_eq!(store_inventory(&f).unwrap().operation_count(), slots);
+    assert!(store_inventory(&f).unwrap().within_quota());
+    assert_eq!(stdfs::read_dir(&f.store).unwrap().count(), slots);
+}
+
+#[test]
+fn store_discovery_and_admission_cancel_and_respect_independent_directory_lock() {
+    let f = Fixture::new();
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    assert!(matches!(
+        JournalStoreInventory::inspect_existing(&f.store, &cancel),
+        Err(JournalError::Preflight(PlanPreflightError::Cancelled))
+    ));
+    let store = private_store(&f.store).unwrap();
+    let guard = inventory::StoreAdmission::lock(&store).unwrap();
+    assert!(matches!(
+        store_inventory(&f),
+        Err(JournalError::Unavailable)
+    ));
+    assert!(matches!(f.create(), Err(JournalError::Unavailable)));
+    assert_eq!(stdfs::read_dir(&f.store).unwrap().count(), 0);
+    drop(guard);
+    assert!(store_inventory(&f).is_ok());
+    drop(f.create().unwrap());
+}
+
+#[test]
+fn store_discovery_entry_budget_is_bounded_and_never_creates_a_file() {
+    let f = Fixture::new();
+    for _ in 0..=JournalStoreInventory::DISCOVERY_ENTRY_LIMIT {
+        make_private_file(&f.store.join(filename(Uuid::new_v4())), b"");
+    }
+    assert!(matches!(store_inventory(&f), Err(JournalError::Budget)));
+    assert!(matches!(f.create(), Err(JournalError::Budget)));
+    assert!(!f.path().exists());
+    assert_eq!(
+        stdfs::read_dir(&f.store).unwrap().count(),
+        JournalStoreInventory::DISCOVERY_ENTRY_LIMIT + 1
+    );
+}
