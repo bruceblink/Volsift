@@ -731,12 +731,41 @@ fn probe<B: RecoveryAccessBackend>(
     backend: &mut B,
     cancellation: &CancellationToken,
 ) -> Result<RecoveryReview, RecoveryError> {
+    probe_with(
+        store,
+        request,
+        backend,
+        cancellation,
+        |_, _, _| Ok(()),
+        |backend, review| Ok(backend.final_review(review)?),
+        |_, _, _, review| Ok(review),
+    )
+}
+
+// Keep the existing lock, lease and re-observation protocol in one place.
+// Callers may add a distinct confirmation and a private-store-only receipt
+// after both leases are released; neither hook is an execution capability.
+fn probe_with<B: RecoveryAccessBackend, T>(
+    store: &Path,
+    request: &RecoveryRequest,
+    backend: &mut B,
+    cancellation: &CancellationToken,
+    prepare: impl FnOnce(&FileSink, &JournalReport, &LockedRestoreHistory) -> Result<(), RecoveryError>,
+    review: impl FnOnce(&mut B, &RecoveryReview) -> Result<FinalDecision, RecoveryError>,
+    finish: impl FnOnce(
+        &FileSink,
+        &JournalReport,
+        &LockedRestoreHistory,
+        RecoveryReview,
+    ) -> Result<T, RecoveryError>,
+) -> Result<T, RecoveryError> {
     context(request, backend, cancellation)?;
     let locked = open_historical(request.operation_id, store)?;
     let historical = locked.read_report(request.operation_id)?;
     request.verify_report(&historical)?;
     component_budget(&historical.manifest)?;
     let restore_history = LockedRestoreHistory::open(&locked, &historical)?;
+    prepare(&locked, &historical, &restore_history)?;
     let left = backend.select(request, ScopeRole::Source)?;
     if backend.inspect_selection(&left)? != request.scope(ScopeRole::Source) {
         return Err(RecoveryError::RootChanged);
@@ -779,7 +808,7 @@ fn probe<B: RecoveryAccessBackend>(
     check_active(request, backend, &left_lease, &right_lease)?;
     request.verify_report(&locked.read_report(request.operation_id)?)?;
     restore_history.revalidate(&locked, &historical)?;
-    if backend.final_review(&observed.review)? != FinalDecision::Approve {
+    if review(backend, &observed.review)? != FinalDecision::Approve {
         return Err(CleanupAccessError::Cancelled.into());
     }
     context(request, backend, cancellation)?;
@@ -805,7 +834,7 @@ fn probe<B: RecoveryAccessBackend>(
     context(request, backend, cancellation)?;
     request.verify_report(&locked.read_report(request.operation_id)?)?;
     restore_history.revalidate(&locked, &historical)?;
-    Ok(observed.review)
+    finish(&locked, &historical, &restore_history, observed.review)
 }
 
 #[path = "filesystem_restore.rs"]
@@ -813,4 +842,11 @@ mod restore;
 pub use restore::{
     DurableRestoreReport, RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreInFlight,
     RestoreOutcome, RestorePreview, RestoreRequest, RestoreState,
+};
+
+#[path = "filesystem_reconciliation.rs"]
+mod reconciliation;
+pub use reconciliation::{
+    DurableReconciliationReceipt, ReconciliationAccessBackend, ReconciliationRequest,
+    UncertainRestoreObservation,
 };

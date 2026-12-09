@@ -396,12 +396,13 @@ impl PreparedDirectoryMove {
 #[path = "filesystem_plan.rs"]
 mod plan;
 pub use plan::{
-    DurableCleanupJournal, DurableRestoreReport, JournalError, JournalItemState, JournalReport,
-    JournalStatus, MoveOutcome, PlanLimits, PlanObservation, PlanPreflightError,
-    PreparedCleanupPlan, RecoveryAccessBackend, RecoveryContext, RecoveryCoordination,
-    RecoveryDisposition, RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest,
-    RecoveryReview, RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreHistory,
-    RestoreInFlight, RestoreOutcome, RestorePreview, RestoreRequest, RestoreState,
+    DurableCleanupJournal, DurableReconciliationReceipt, DurableRestoreReport, JournalError,
+    JournalItemState, JournalReport, JournalStatus, MoveOutcome, PlanLimits, PlanObservation,
+    PlanPreflightError, PreparedCleanupPlan, ReconciliationAccessBackend, ReconciliationRequest,
+    RecoveryAccessBackend, RecoveryContext, RecoveryCoordination, RecoveryDisposition,
+    RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
+    RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreHistory, RestoreInFlight,
+    RestoreOutcome, RestorePreview, RestoreRequest, RestoreState, UncertainRestoreObservation,
 };
 
 #[cfg(test)]

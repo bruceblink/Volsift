@@ -798,3 +798,281 @@ fn sidecar_alias_or_same_bytes_replacement_never_passes_review() {
         assert_eq!(stdfs::read(&other).unwrap(), bytes);
     }
 }
+
+use crate::filesystem::{
+    DurableReconciliationReceipt, ReconciliationAccessBackend, ReconciliationRequest,
+    UncertainRestoreObservation,
+};
+
+impl ReconciliationAccessBackend for Backend {
+    fn confirm_reconciliation(
+        &mut self,
+        request: &ReconciliationRequest,
+        current: &RecoveryReview,
+    ) -> Result<FinalDecision, CleanupAccessError> {
+        assert_eq!(current.request(), request.authorization());
+        assert_eq!(current.request(), &self.request);
+        assert_eq!(current.entries(), request.prior().entries());
+        assert_eq!(self.audit.active.get(), 2);
+        assert!(matches!(
+            DurableRestoreReport::inspect_existing(&self.store, self.request.operation_id()),
+            Err(RestoreError::Journal(JournalError::Unavailable))
+        ));
+        self.audit
+            .events
+            .borrow_mut()
+            .push(Action::ReconciliationReview);
+        if let Some(action) = self.after_review.take() {
+            action();
+        }
+        match self.fault {
+            Fault::Decline => Ok(FinalDecision::Cancel),
+            Fault::Cancel => {
+                self.cancel.cancel();
+                Ok(FinalDecision::Approve)
+            }
+            Fault::ContextChanged => {
+                self.changed = true;
+                Ok(FinalDecision::Approve)
+            }
+            Fault::Panic => panic!("injected reconciliation confirmation panic"),
+            _ => Ok(FinalDecision::Approve),
+        }
+    }
+}
+
+fn uncertain_fixture(f: &Fixture, after_move: bool) -> (RecoveryReview, PathBuf, PathBuf) {
+    let (source, destination) = attempted_fixture(f, true);
+    let prior = reviewed(f);
+    let req = restore_request(&prior);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(f, req.authorization());
+    let pending = session
+        .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+        .unwrap()
+        .begin()
+        .unwrap();
+    if after_move {
+        move_back(&source, &destination);
+    }
+    drop(pending);
+    (reviewed(f), source, destination)
+}
+
+fn new_reconciliation(prior: &RecoveryReview) -> ReconciliationRequest {
+    ReconciliationRequest::new(
+        RequestKey {
+            session_id: Uuid::new_v4(),
+            request_id: Uuid::new_v4(),
+        },
+        prior,
+    )
+    .unwrap()
+}
+
+fn reconciliation_path(f: &Fixture) -> PathBuf {
+    f.store.join(format!("{}.reconcile-v1", f.id))
+}
+
+fn reconcile(
+    f: &Fixture,
+    session: &mut CleanupSession,
+    request: &ReconciliationRequest,
+    backend: &mut Backend,
+) -> Result<DurableReconciliationReceipt, RecoveryError> {
+    let cancel = backend.cancel.clone();
+    session.reconcile_uncertain_restore(&f.store, request, backend, &cancel)
+}
+
+#[test]
+fn uncertain_receipt_is_independent_one_shot_and_never_resolves_restore() {
+    for after_move in [false, true] {
+        let f = Fixture::new();
+        let (prior, source, destination) = uncertain_fixture(&f, after_move);
+        let move_bytes = stdfs::read(f.path()).unwrap();
+        let restore_bytes = stdfs::read(side(&f)).unwrap();
+        let req = new_reconciliation(&prior);
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        let receipt = reconcile(&f, &mut session, &req, &mut backend).unwrap();
+        let expected = if after_move {
+            UncertainRestoreObservation::AtSource
+        } else {
+            UncertainRestoreObservation::InQuarantine
+        };
+        assert_eq!(receipt.observation(), expected);
+        assert_eq!(receipt.source_index(), 0);
+        assert_eq!(receipt.request_key(), req.authorization().key());
+        assert_eq!(receipt.operation_id(), f.id);
+        assert_eq!(receipt.journal_sha256(), digest(&move_bytes));
+        assert_eq!(receipt.restore_sha256(), digest(&restore_bytes));
+        assert_eq!(
+            backend.released(),
+            vec![ScopeRole::Destination, ScopeRole::Source]
+        );
+        assert!(backend.events().contains(&Action::ReconciliationReview));
+        assert!(!backend.events().contains(&Action::Review));
+        let persisted = stdfs::read(reconciliation_path(&f)).unwrap();
+        assert!(persisted.len() <= 2048);
+        assert_eq!(
+            DurableReconciliationReceipt::inspect_existing(&f.store, f.id).unwrap(),
+            receipt
+        );
+        assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+        let second = new_reconciliation(&prior);
+        let mut session = CleanupSession::new(second.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, second.authorization());
+        assert!(reconcile(&f, &mut session, &second, &mut backend).is_err());
+        assert!(backend.events().is_empty());
+        assert_eq!(stdfs::read(reconciliation_path(&f)).unwrap(), persisted);
+        assert_eq!(stdfs::read(f.path()).unwrap(), move_bytes);
+        assert_eq!(stdfs::read(side(&f)).unwrap(), restore_bytes);
+        assert_eq!(inspect(&f).state(), RestoreState::Uncertain);
+        let later = reviewed(&f);
+        assert_eq!(
+            later.coordination(),
+            crate::filesystem::RecoveryCoordination::NeedsReconciliation
+        );
+        assert!(
+            RestoreRequest::new(
+                RequestKey {
+                    session_id: Uuid::new_v4(),
+                    request_id: Uuid::new_v4(),
+                },
+                &later,
+                0
+            )
+            .is_err()
+        );
+        assert_eq!(source.exists(), after_move);
+        assert_eq!(destination.exists(), !after_move);
+    }
+}
+
+#[test]
+fn reconciliation_denial_cancellation_or_context_loss_does_not_create_receipt() {
+    for fault in [
+        Fault::Decline,
+        Fault::Cancel,
+        Fault::ContextChanged,
+        Fault::Disconnect,
+        Fault::DestinationDenied,
+    ] {
+        let f = Fixture::new();
+        let (prior, _, _) = uncertain_fixture(&f, false);
+        let req = new_reconciliation(&prior);
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        backend.fault = fault;
+        assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+        assert_eq!(backend.audit.active.get(), 0);
+        assert!(!reconciliation_path(&f).exists());
+        assert_eq!(inspect(&f).state(), RestoreState::Uncertain);
+        assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+    }
+}
+
+#[test]
+fn changed_endpoints_before_or_during_new_confirmation_fail_closed() {
+    for during in [false, true] {
+        let f = Fixture::new();
+        let (prior, source, destination) = uncertain_fixture(&f, false);
+        let req = new_reconciliation(&prior);
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        if during {
+            backend.after_review = Some(Box::new(move || move_back(&source, &destination)));
+        } else {
+            move_back(&source, &destination);
+        }
+        assert!(matches!(
+            reconcile(&f, &mut session, &req, &mut backend),
+            Err(RecoveryError::ObservationChanged)
+        ));
+        assert_eq!(backend.audit.active.get(), 0);
+        assert!(!reconciliation_path(&f).exists());
+    }
+}
+
+#[test]
+fn reconciliation_receipt_corruption_and_aliases_are_never_overwritten() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    let (prior, _, _) = uncertain_fixture(&f, false);
+    let path = reconciliation_path(&f);
+    let req = new_reconciliation(&prior);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    symlink(side(&f), &path).unwrap();
+    assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+    assert!(backend.events().is_empty());
+    assert!(DurableReconciliationReceipt::inspect_existing(&f.store, f.id).is_err());
+    stdfs::remove_file(&path).unwrap();
+    let req = new_reconciliation(&prior);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    let receipt = reconcile(&f, &mut session, &req, &mut backend).unwrap();
+    let bytes = stdfs::read(&path).unwrap();
+    stdfs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(DurableReconciliationReceipt::inspect_existing(&f.store, f.id).is_err());
+    let next = new_reconciliation(&prior);
+    let mut session = CleanupSession::new(next.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, next.authorization());
+    assert!(reconcile(&f, &mut session, &next, &mut backend).is_err());
+    assert_eq!(stdfs::read(&path).unwrap(), bytes[..bytes.len() - 1]);
+    stdfs::write(&path, &bytes).unwrap();
+    assert_eq!(
+        DurableReconciliationReceipt::inspect_existing(&f.store, f.id).unwrap(),
+        receipt
+    );
+    let alias = path.with_extension("alias");
+    stdfs::hard_link(&path, &alias).unwrap();
+    assert!(DurableReconciliationReceipt::inspect_existing(&f.store, f.id).is_err());
+    stdfs::remove_file(&alias).unwrap();
+    let mut restore_bytes = stdfs::read(side(&f)).unwrap();
+    restore_bytes.pop();
+    stdfs::write(side(&f), restore_bytes).unwrap();
+    assert!(DurableReconciliationReceipt::inspect_existing(&f.store, f.id).is_err());
+}
+
+#[test]
+fn receipt_name_inserted_during_confirmation_remains_untouched() {
+    let f = Fixture::new();
+    let (prior, _, _) = uncertain_fixture(&f, false);
+    let req = new_reconciliation(&prior);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    let path = reconciliation_path(&f);
+    let inserted = path.clone();
+    backend.after_review = Some(Box::new(move || {
+        stdfs::write(inserted, b"invalid existing receipt").unwrap()
+    }));
+    assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+    assert_eq!(backend.audit.active.get(), 0);
+    assert_eq!(stdfs::read(&path).unwrap(), b"invalid existing receipt");
+    assert!(DurableReconciliationReceipt::inspect_existing(&f.store, f.id).is_err());
+}
+
+#[test]
+fn reconciliation_rejects_reused_restore_request_and_non_uncertain_review() {
+    let f = Fixture::new();
+    let _ = attempted_fixture(&f, true);
+    let prior = reviewed(&f);
+    let key = RequestKey {
+        session_id: Uuid::new_v4(),
+        request_id: Uuid::new_v4(),
+    };
+    assert!(ReconciliationRequest::new(key, &prior).is_err());
+    let f = Fixture::new();
+    let (prior, _, _) = uncertain_fixture(&f, false);
+    let reused = RequestKey {
+        session_id: Uuid::new_v4(),
+        request_id: inspect(&f).request_key().request_id,
+    };
+    let req = ReconciliationRequest::new(reused, &prior).unwrap();
+    let mut session = CleanupSession::new(reused.session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+    assert!(backend.events().is_empty());
+    assert!(!reconciliation_path(&f).exists());
+}

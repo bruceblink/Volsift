@@ -286,6 +286,9 @@ impl DurableRestoreReport {
             request_id: self.manifest.request_id,
         }
     }
+    pub(super) fn review_request_id(&self) -> Uuid {
+        self.manifest.review_request_id
+    }
     /// Exact historical journal digest.
     pub fn journal_sha256(&self) -> &str {
         &self.manifest.journal_sha256
