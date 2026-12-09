@@ -2,7 +2,7 @@
 //! Historical move/restore logs remain immutable. A receipt never resolves
 //! the historical result, grants authority, or makes another attempt eligible.
 
-use super::super::{Sink, create_file_sink, frame};
+use super::super::{MAX_OBSERVATION_BYTES, Sink, create_file_sink, frame};
 use super::{
     CancellationToken, CleanupAccessError, CleanupSession, FileSink, FinalDecision, JournalError,
     JournalReport, LockedRestoreHistory, MAX_CONTINUATION_ATTEMPTS, RecoveryAccessBackend,
@@ -14,8 +14,6 @@ use rustix::fs::{self, AtFlags};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use uuid::Uuid;
-
-const MAX_RECEIPT_BYTES: usize = 2048;
 
 pub(super) fn filename(operation_id: Uuid) -> String {
     format!("{operation_id}.reconcile-v1")
@@ -267,7 +265,7 @@ fn decode(
     history: &LockedRestoreHistory,
 ) -> Result<ReceiptRecord, RecoveryError> {
     if bytes.len() <= 66
-        || bytes.len() > MAX_RECEIPT_BYTES
+        || bytes.len() > MAX_OBSERVATION_BYTES
         || bytes[64] != b' '
         || !bytes.ends_with(b"\n")
         || bytes[..bytes.len() - 1].contains(&b'\n')
@@ -380,7 +378,7 @@ impl DurableReconciliationReceipt {
             .metadata()
             .map_err(|_| JournalError::InvalidLog)?
             .len()
-            > MAX_RECEIPT_BYTES as u64
+            > MAX_OBSERVATION_BYTES as u64
         {
             return Err(JournalError::InvalidLog.into());
         }
@@ -440,11 +438,11 @@ impl CleanupSession {
                 history.revalidate(locked, historical)?;
                 absent(locked, &name)?;
                 let (bytes, _) = frame(&record)?;
-                if bytes.len() > MAX_RECEIPT_BYTES {
+                if bytes.len() > MAX_OBSERVATION_BYTES {
                     return Err(JournalError::Budget.into());
                 }
                 super::check_cancel(cancellation)?;
-                let mut sink = create_file_sink(same_store(locked)?, name.clone())?;
+                let mut sink = create_file_sink(same_store(locked)?, name.clone(), cancellation)?;
                 sink.append(&bytes)?;
                 let verify = || -> Result<(), RecoveryError> {
                     if locked.read_report(record.operation_id)?.historical_sha256

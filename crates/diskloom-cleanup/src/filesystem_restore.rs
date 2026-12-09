@@ -1007,7 +1007,7 @@ fn prepare<B: RestoreAccessBackend>(
     {
         return Err(JournalError::InvalidLog.into());
     }
-    let sink = create_file_sink(new_store, name)?;
+    let sink = create_file_sink(new_store, name, cancellation)?;
     let recorder = RestoreRecorder::create(sink, manifest, &historical)?;
     Ok(Prepared {
         recorder,

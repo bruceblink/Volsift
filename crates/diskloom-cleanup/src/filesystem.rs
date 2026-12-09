@@ -397,12 +397,13 @@ impl PreparedDirectoryMove {
 mod plan;
 pub use plan::{
     DurableCleanupJournal, DurableReconciliationReceipt, DurableRestoreReport, JournalError,
-    JournalItemState, JournalReport, JournalStatus, MoveOutcome, PlanLimits, PlanObservation,
-    PlanPreflightError, PreparedCleanupPlan, ReconciliationAccessBackend, ReconciliationRequest,
-    RecoveryAccessBackend, RecoveryContext, RecoveryCoordination, RecoveryDisposition,
-    RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
-    RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreHistory, RestoreInFlight,
-    RestoreOutcome, RestorePreview, RestoreRequest, RestoreState, UncertainRestoreObservation,
+    JournalItemState, JournalReport, JournalStatus, JournalStoreEntry, JournalStoreInventory,
+    JournalStoreReceiptKind, MoveOutcome, PlanLimits, PlanObservation, PlanPreflightError,
+    PreparedCleanupPlan, ReconciliationAccessBackend, ReconciliationRequest, RecoveryAccessBackend,
+    RecoveryContext, RecoveryCoordination, RecoveryDisposition, RecoveryEntryReview, RecoveryError,
+    RecoveryLocation, RecoveryRequest, RecoveryReview, RestoreAccessBackend, RestoreAttempt,
+    RestoreError, RestoreHistory, RestoreInFlight, RestoreOutcome, RestorePreview, RestoreRequest,
+    RestoreState, UncertainRestoreObservation,
 };
 
 #[cfg(test)]

@@ -2075,3 +2075,53 @@ fn v2_observation_appearing_during_confirmation_or_restore_blocks_without_overwr
     assert_eq!(stdfs::read(path).unwrap(), b"unexpected observation");
     assert!(entries[1].2.exists() && !entries[1].1.exists());
 }
+
+#[test]
+fn full_global_reservation_preserves_admitted_v1_v2_and_observation_capacity() {
+    let f = Fixture::with_count(4);
+    let entries = move_all(&f);
+    // Fill all remaining operation reservations with incomplete fixture logs.
+    fill_store_to_slots(&f, reservation_slots());
+    let reserved = store_inventory(&f).unwrap().reserved_bytes();
+    complete_first(&f, &entries);
+    let prior = reviewed(&f);
+    let next = next_request(&prior, 1);
+    let mut session = CleanupSession::new(next.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, next.authorization());
+    backend.expected_restore_index = 1;
+    let pending = session
+        .prepare_restore(&f.store, &next, &mut backend, &CancellationToken::new())
+        .unwrap()
+        .begin()
+        .unwrap();
+    move_back(&entries[1].1, &entries[1].2);
+    pending.finish().unwrap();
+    let prior = reviewed(&f);
+    let next = next_request(&prior, 2);
+    let mut session = CleanupSession::new(next.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, next.authorization());
+    backend.expected_restore_index = 2;
+    let pending = session
+        .prepare_restore(&f.store, &next, &mut backend, &CancellationToken::new())
+        .unwrap()
+        .begin()
+        .unwrap();
+    drop(pending);
+    let prior = reviewed(&f);
+    let receipt = v2_receipt(&f, &prior);
+    assert_eq!(receipt.continuation_sequence(), Some(2));
+    let after = store_inventory(&f).unwrap();
+    assert_eq!(after.operation_count(), reservation_slots());
+    assert_eq!(after.reserved_bytes(), reserved);
+    assert!(after.within_quota() && after.namespace_consistent());
+    assert!(matches!(
+        create_file_sink(
+            private_store(&f.store).unwrap(),
+            filename(Uuid::new_v4()),
+            &CancellationToken::new()
+        ),
+        Err(JournalError::Budget)
+    ));
+    assert!(reviewed(&f).continuation_indices().next().is_none());
+    assert!(entries[2].2.exists() && !entries[2].1.exists());
+}
