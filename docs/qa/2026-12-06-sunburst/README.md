@@ -20,7 +20,7 @@
 ```bash
 cargo build --locked -p diskloom-desktop --features ui-acceptance
 dbus-run-session -- python3 docs/qa/2026-12-06-sunburst/capture-fixtures.py \
-  --binary target/debug/diskloom-desktop --output /tmp/diskloom-sunburst-qa
+  --binary target/debug/volsift-desktop --output /tmp/diskloom-sunburst-qa
 ```
 
 [截图清单及 SHA-256](captures.json)

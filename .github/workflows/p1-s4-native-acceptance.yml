@@ -27,7 +27,7 @@ jobs:
       - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang lld pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-cursor-dev libx11-dev libx11-xcb-dev libxi-dev libxrandr-dev libxtst-dev libdbus-1-dev libssl-dev libasound2-dev libudev-dev libvulkan-dev mesa-vulkan-drivers libegl1-mesa-dev xvfb openbox xdotool xclip imagemagick dbus-x11 xdg-desktop-portal xdg-desktop-portal-gtk fonts-noto-cjk
+          sudo apt-get install -y build-essential clang lld pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-cursor-dev libx11-dev libx11-xcb-dev libxi-dev libxrandr-dev libxtst-dev libdbus-1-dev libssl-dev libasound2-dev libudev-dev libvulkan-dev mesa-vulkan-drivers libegl1-mesa-dev xvfb xauth openbox xdotool xclip imagemagick dbus-x11 xdg-desktop-portal xdg-desktop-portal-gtk fonts-noto-cjk
       - name: Build pinned Release acceptance binary
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
@@ -40,6 +40,8 @@ jobs:
           sha256sum target/release/volsift-desktop
       - name: Performance gate regression tests
         run: python3 docs/qa/p1-s4-native/test-performance-gate.py
+      - name: Native X11 window identity regression
+        run: xvfb-run -a python3 docs/qa/test-x11-window.py
       - name: Real-scan native window response
         # Continue every size even if an earlier measured P95 misses the gate.
         run: |
