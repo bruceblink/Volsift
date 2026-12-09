@@ -670,6 +670,14 @@ impl LockedRestoreHistory {
     }
 
     fn open(locked: &FileSink, historical: &JournalReport) -> Result<Self, RecoveryError> {
+        Self::open_inner(locked, historical, false)
+    }
+
+    fn open_inner(
+        locked: &FileSink,
+        historical: &JournalReport,
+        sealed: bool,
+    ) -> Result<Self, RecoveryError> {
         let id = historical.operation_id();
         let name = restore::restore_filename(id);
         let mut result = Self {
@@ -740,7 +748,7 @@ impl LockedRestoreHistory {
             result.continuations.push(evidence);
             result.continuation_files.push(file);
         }
-        result.revalidate(locked, historical)?;
+        result.revalidate_inner(locked, historical, None, sealed)?;
         Ok(result)
     }
 
@@ -782,7 +790,7 @@ impl LockedRestoreHistory {
         locked: &FileSink,
         historical: &JournalReport,
     ) -> Result<(), RecoveryError> {
-        self.revalidate_inner(locked, historical, None)
+        self.revalidate_inner(locked, historical, None, false)
     }
 
     // The live writer owns its new slot exclusively. Do not treat that
@@ -793,7 +801,7 @@ impl LockedRestoreHistory {
         historical: &JournalReport,
         sequence: Option<u8>,
     ) -> Result<(), RecoveryError> {
-        self.revalidate_inner(locked, historical, Some(sequence))
+        self.revalidate_inner(locked, historical, Some(sequence), false)
     }
 
     fn revalidate_inner(
@@ -801,8 +809,12 @@ impl LockedRestoreHistory {
         locked: &FileSink,
         historical: &JournalReport,
         live: Option<Option<u8>>,
+        sealed: bool,
     ) -> Result<(), RecoveryError> {
         locked.check_live()?;
+        if !sealed {
+            ensure_unsealed(locked)?;
+        }
         match (&self.file, &self.history) {
             (Some(file), Some(history)) => {
                 if digest(&file.read_bytes()?) != history.sha256 {
@@ -1115,3 +1127,8 @@ pub use reconciliation::{
     DurableReconciliationReceipt, ReconciliationAccessBackend, ReconciliationRequest,
     UncertainRestoreObservation,
 };
+
+#[path = "filesystem_retention.rs"]
+mod retention;
+pub(super) use retention::ensure_unsealed;
+pub use retention::{DurableRetentionSeal, RetentionAccessBackend, RetentionRequest};

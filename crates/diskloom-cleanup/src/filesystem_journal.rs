@@ -30,6 +30,7 @@ const MAX_JOURNAL_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CONTINUATION_ATTEMPTS: u8 = 16;
 const MAX_RESTORE_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_OBSERVATION_BYTES: usize = 2048;
+const MAX_RETENTION_BYTES: usize = 4096;
 const MAX_JOURNAL_ITEMS: usize = 512;
 const MAX_EVENT_FRAME_BYTES: usize = 512;
 const MAX_NATIVE_PATH: usize = 32_768;
@@ -685,6 +686,9 @@ impl Sink for FileSink {
     fn append(&mut self, bytes: &[u8]) -> Result<(), JournalError> {
         let mut write = || -> Result<(), JournalError> {
             self.check_live()?;
+            if !self.name.ends_with(".retain-v1") {
+                recovery::ensure_unsealed(self)?;
+            }
             if self
                 .file
                 .metadata()
@@ -706,6 +710,9 @@ impl Sink for FileSink {
                 .sync_all()
                 .map_err(|_| JournalError::PersistenceUncertain)?;
             self.check_live()?;
+            if !self.name.ends_with(".retain-v1") {
+                recovery::ensure_unsealed(self)?;
+            }
             let expected = self.expected_len + bytes.len() as u64;
             if self
                 .file
@@ -843,7 +850,9 @@ fn open_historical(operation_id: Uuid, store: &Path) -> Result<FileSink, Journal
         return Err(JournalError::InvalidManifest);
     }
     let store = private_store(store)?;
-    open_file_sink(store, filename(operation_id))
+    let locked = open_file_sink(store, filename(operation_id))?;
+    recovery::ensure_unsealed(&locked)?;
+    Ok(locked)
 }
 
 fn open_file_sink(store: AbsoluteChain, name: String) -> Result<FileSink, JournalError> {
@@ -896,6 +905,14 @@ impl FileSink {
     }
 
     fn read_report(&self, operation_id: Uuid) -> Result<JournalReport, JournalError> {
+        recovery::ensure_unsealed(self)?;
+        let report = self.read_retained_report(operation_id)?;
+        recovery::ensure_unsealed(self)?;
+        Ok(report)
+    }
+
+    // Only the dedicated retention inspector may read behind a seal.
+    fn read_retained_report(&self, operation_id: Uuid) -> Result<JournalReport, JournalError> {
         replay(&self.read_bytes()?, operation_id)
     }
 }
@@ -907,12 +924,12 @@ pub use inventory::{JournalStoreEntry, JournalStoreInventory, JournalStoreReceip
 #[path = "filesystem_recovery.rs"]
 mod recovery;
 pub use recovery::{
-    DurableReconciliationReceipt, DurableRestoreReport, ReconciliationAccessBackend,
-    ReconciliationRequest, RecoveryAccessBackend, RecoveryContext, RecoveryCoordination,
-    RecoveryDisposition, RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest,
-    RecoveryReview, RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreHistory,
-    RestoreInFlight, RestoreOutcome, RestorePreview, RestoreRequest, RestoreState,
-    UncertainRestoreObservation,
+    DurableReconciliationReceipt, DurableRestoreReport, DurableRetentionSeal,
+    ReconciliationAccessBackend, ReconciliationRequest, RecoveryAccessBackend, RecoveryContext,
+    RecoveryCoordination, RecoveryDisposition, RecoveryEntryReview, RecoveryError,
+    RecoveryLocation, RecoveryRequest, RecoveryReview, RestoreAccessBackend, RestoreAttempt,
+    RestoreError, RestoreHistory, RestoreInFlight, RestoreOutcome, RestorePreview, RestoreRequest,
+    RestoreState, RetentionAccessBackend, RetentionRequest, UncertainRestoreObservation,
 };
 
 #[cfg(test)]

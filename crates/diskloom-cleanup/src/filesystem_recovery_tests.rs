@@ -24,6 +24,7 @@ enum Action {
     Acquire(ScopeRole),
     Review,
     ReconciliationReview,
+    RetentionReview,
     Release(ScopeRole),
 }
 
