@@ -333,7 +333,10 @@ pub(super) fn key() -> RequestKey {
 }
 
 pub(super) enum Job {
-    Move { id: Uuid, request: CleanupRequest },
+    Move {
+        id: Uuid,
+        request: Box<CleanupRequest>,
+    },
     List,
     Inspect(Uuid),
     Review(Uuid),
@@ -626,11 +629,24 @@ mod tests {
     }
 
     #[test]
+    fn background_job_keeps_both_request_variants_indirect() {
+        assert!(std::mem::size_of::<Job>() <= 64);
+    }
+
+    #[test]
     fn desktop_worker_actual_move_history_review_and_v1_v2_restore_round_trip() {
         let f = Fixture::new();
         let id = Uuid::new_v4();
         let request = CleanupRequest::new_local(key(), f.plan()).unwrap();
-        let (out, picks, confirmations) = drive(&f, Job::Move { id, request }, true, true);
+        let (out, picks, confirmations) = drive(
+            &f,
+            Job::Move {
+                id,
+                request: Box::new(request),
+            },
+            true,
+            true,
+        );
         assert_eq!((picks, confirmations), (2, 1));
         let receipt = out.receipt.expect(&out.status);
         assert_eq!(receipt.status(), JournalStatus::Completed);
@@ -670,7 +686,15 @@ mod tests {
         let f = Fixture::new();
         let id = Uuid::new_v4();
         let request = CleanupRequest::new_local(key(), f.plan()).unwrap();
-        let (out, picks, confirmations) = drive(&f, Job::Move { id, request }, true, false);
+        let (out, picks, confirmations) = drive(
+            &f,
+            Job::Move {
+                id,
+                request: Box::new(request),
+            },
+            true,
+            false,
+        );
         assert_eq!((picks, confirmations), (2, 1));
         assert!(out.receipt.is_none());
         f.unchanged();
@@ -685,7 +709,7 @@ mod tests {
                     false,
                     Job::Move {
                         id: Uuid::new_v4(),
-                        request,
+                        request: Box::new(request),
                     },
                     tx,
                     cancel.clone(),
@@ -707,7 +731,7 @@ mod tests {
                     false,
                     Job::Move {
                         id: Uuid::new_v4(),
-                        request,
+                        request: Box::new(request),
                     },
                     tx,
                     cancel.clone(),

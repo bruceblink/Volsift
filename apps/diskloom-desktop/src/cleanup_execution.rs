@@ -163,7 +163,7 @@ impl DiskloomApp {
             self.start_direct_job(
                 Job::Move {
                     id: Uuid::new_v4(),
-                    request,
+                    request: Box::new(request),
                 },
                 _cx,
             );
