@@ -6,8 +6,8 @@
 use super::super::super::{CandidateStamp, mount_marker};
 use super::{
     AbsoluteChain, CancellationToken, JournalError, MAX_CONTINUATION_ATTEMPTS, MAX_JOURNAL_BYTES,
-    MAX_OBSERVATION_BYTES, MAX_RESTORE_HISTORY_BYTES, PlanPreflightError, private_store,
-    valid_file,
+    MAX_OBSERVATION_BYTES, MAX_RESTORE_HISTORY_BYTES, MAX_RETENTION_BYTES, PlanPreflightError,
+    private_store, valid_file,
 };
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::process::geteuid;
@@ -24,7 +24,8 @@ use uuid::Uuid;
 // than charging only bytes already written. Recovery does not compete with
 // new operations for quota. Incomplete logs are charged; no automatic reclaim.
 const OPERATION_RESERVATION: u64 =
-    (MAX_JOURNAL_BYTES + MAX_RESTORE_HISTORY_BYTES + MAX_OBSERVATION_BYTES) as u64;
+    (MAX_JOURNAL_BYTES + MAX_RESTORE_HISTORY_BYTES + MAX_OBSERVATION_BYTES + MAX_RETENTION_BYTES)
+        as u64;
 const MAX_RESERVED_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_DISCOVERY_ENTRIES: usize = 1024;
 
@@ -41,12 +42,15 @@ pub enum JournalStoreReceiptKind {
     ObservationV1,
     /// Observation of the specified V2 uncertain attempt.
     ObservationV2(u8),
+    /// Immutable retention seal; never an authorization or deletion permit.
+    RetentionSeal,
 }
 
 impl JournalStoreReceiptKind {
     fn max_bytes(self) -> u64 {
         match self {
             Self::ObservationV1 | Self::ObservationV2(_) => MAX_OBSERVATION_BYTES as u64,
+            Self::RetentionSeal => MAX_RETENTION_BYTES as u64,
             _ => MAX_JOURNAL_BYTES as u64,
         }
     }
@@ -155,6 +159,7 @@ fn parse_name(name: &[u8]) -> Result<(Uuid, JournalStoreReceiptKind), JournalErr
         "journal-v1" => Move,
         "restore-v1" => RestoreV1,
         "reconcile-v1" => ObservationV1,
+        "retain-v1" => JournalStoreReceiptKind::RetentionSeal,
         _ => {
             if let Some(n) = suffix.strip_prefix("restore-next-v2-") {
                 RestoreV2(sequence(n)?)
@@ -205,6 +210,14 @@ impl OperationNames {
                 }
                 last = sequence;
             }
+        }
+        if self.kinds.contains(&JournalStoreReceiptKind::RetentionSeal)
+            && self
+                .kinds
+                .iter()
+                .any(|kind| matches!(kind, ObservationV1 | ObservationV2(_)))
+        {
+            return false;
         }
         if self.kinds.contains(&ObservationV1) && (!first || last != 0) {
             return false;
@@ -357,11 +370,10 @@ impl<'a> StoreAdmission<'a> {
         if !inventory.namespace_consistent() {
             return Err(JournalError::InvalidLog);
         }
-        if inventory
-            .entries
-            .iter()
-            .any(|entry| entry.operation_id == operation_id && entry.kind == kind)
-        {
+        if inventory.entries.iter().any(|entry| {
+            entry.operation_id == operation_id
+                && (entry.kind == kind || entry.kind == JournalStoreReceiptKind::RetentionSeal)
+        }) {
             return Err(JournalError::Unavailable);
         }
         if inventory.entries.len() == MAX_DISCOVERY_ENTRIES {
