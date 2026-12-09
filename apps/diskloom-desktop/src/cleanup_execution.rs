@@ -188,23 +188,35 @@ impl DiskloomApp {
         }
     }
 
-    pub(super) fn request_cleanup_rescan(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn request_cleanup_rescan(
+        &mut self,
+        window: &gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.cleanup_execution.running || !self.cleanup_execution.rescan_required {
             return;
         }
         self.cleanup_execution.rescan_required = false;
         self.record_activity("清理完成，开始重新扫描".to_owned());
-        self.request_cleanup_rescan_platform(cx);
+        self.request_cleanup_rescan_platform(window, cx);
         cx.notify();
     }
 
     #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    fn request_cleanup_rescan_platform(&mut self, cx: &mut Context<Self>) {
-        self.start_scan(cx);
+    fn request_cleanup_rescan_platform(
+        &mut self,
+        window: &gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_scan(window, cx);
     }
 
     #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
-    fn request_cleanup_rescan_platform(&mut self, _cx: &mut Context<Self>) {
+    fn request_cleanup_rescan_platform(
+        &mut self,
+        _window: &gpui_kit::Window,
+        _cx: &mut Context<Self>,
+    ) {
         self.cleanup_execution.status = Some("请在当前目录授权可用后重新扫描".to_owned());
     }
 

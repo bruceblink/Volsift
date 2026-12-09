@@ -439,7 +439,7 @@ impl DiskloomApp {
         }
     }
 
-    pub(super) fn start_scan(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_scan(&mut self, window: &gpui_kit::Window, cx: &mut Context<Self>) {
         if !self.can_start_scan() {
             return;
         }
@@ -476,6 +476,7 @@ impl DiskloomApp {
         });
         self.record_activity("授权扫描任务已启动".to_owned());
 
+        let window = window.window_handle();
         let consumer_cancel = cancellation.clone();
         let (sender, receiver) = async_channel::bounded(64);
         let worker = cx.background_spawn(async move {
@@ -484,10 +485,9 @@ impl DiskloomApp {
                     cancellation.request_cancel();
                 }
             });
-            drop(sender);
             // This snapshot is read only after the lease and slot are released.
             let views = broker.list();
-            (finished, views)
+            super::scan_state::close_scan_events(sender, (finished, views))
         });
         cx.spawn(async move |this, cx| {
             while let Ok(event) = receiver.recv().await {
@@ -516,10 +516,17 @@ impl DiskloomApp {
                     .await;
             }
             let (finished, views) = worker.await;
-            let _ = this.update(cx, |this, cx| {
-                this.finish_authorized_scan(token, finished, views);
-                cx.notify();
-            });
+            let finalized = this
+                .update(cx, |this, cx| {
+                    let was_scanning = this.scanning;
+                    this.finish_authorized_scan(token, finished, views);
+                    cx.notify();
+                    was_scanning && !this.scanning
+                })
+                .unwrap_or(false);
+            if finalized {
+                super::scan_state::publish_scan_finished_frame(window, cx);
+            }
         })
         .detach();
         cx.notify();

@@ -504,7 +504,7 @@ impl DiskloomApp {
                 .label(self.scan_start_label())
                 .semantic_click(
                     self.can_start_scan(),
-                    cx.listener(|this, _, _, cx| this.start_scan(cx)),
+                    cx.listener(|this, _, window, cx| this.start_scan(window, cx)),
                 )
         }
     }
