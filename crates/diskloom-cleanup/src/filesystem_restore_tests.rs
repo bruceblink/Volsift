@@ -2592,9 +2592,7 @@ fn full_global_reservation_allows_retention_but_does_not_release_a_slot() {
 use crate::filesystem::DurableJournalArchive;
 
 fn archive_directory(f: &Fixture) -> PathBuf {
-    let path = f.store.with_file_name("archive");
-    stdfs::DirBuilder::new().mode(0o700).create(&path).unwrap();
-    path
+    f.store.with_file_name("archive")
 }
 
 fn archive_path(f: &Fixture, archive: &Path) -> PathBuf {
@@ -2618,7 +2616,8 @@ fn archive_create(
     archive: &Path,
     seal: &DurableRetentionSeal,
 ) -> Result<DurableJournalArchive, RecoveryError> {
-    DurableJournalArchive::create(&f.store, archive, seal, &CancellationToken::new())
+    let config = ConfiguredJournalStore::open(&f.store, archive, &index_directory(f))?;
+    DurableJournalArchive::create(&config, seal, &CancellationToken::new())
 }
 
 #[test]
@@ -2768,7 +2767,7 @@ fn archive_rejects_incomplete_alias_and_busy_destination_without_overwrite() {
     let path = archive_path(&f, &archive);
     let cancel = CancellationToken::new();
     cancel.cancel();
-    assert!(DurableJournalArchive::create(&f.store, &archive, &seal, &cancel).is_err());
+    assert!(DurableJournalArchive::create(&f.config().unwrap(), &seal, &cancel).is_err());
     assert!(!path.exists());
     let active = open_file_sink(private_store(&f.store).unwrap(), filename(f.id)).unwrap();
     assert!(archive_create(&f, &archive, &seal).is_err());
@@ -2868,9 +2867,7 @@ fn archive_quota_counts_incomplete_bundles_and_does_not_release_active_slots() {
 use crate::filesystem::DurableArchiveIndex;
 
 fn index_directory(f: &Fixture) -> PathBuf {
-    let path = f.store.with_file_name("archive-index");
-    stdfs::DirBuilder::new().mode(0o700).create(&path).unwrap();
-    path
+    f.store.with_file_name("archive-index")
 }
 
 fn index_path(f: &Fixture, index: &Path) -> PathBuf {
@@ -2883,7 +2880,8 @@ fn register_index(
     index: &Path,
     bundle: &DurableJournalArchive,
 ) -> Result<DurableArchiveIndex, RecoveryError> {
-    DurableArchiveIndex::register(&f.store, archive, index, bundle, &CancellationToken::new())
+    let config = ConfiguredJournalStore::open(&f.store, archive, index)?;
+    DurableArchiveIndex::register(&config, bundle, &CancellationToken::new())
 }
 
 fn create_indexed(
@@ -2891,9 +2889,9 @@ fn create_indexed(
     index: &Path,
     id: Uuid,
 ) -> Result<DurableCleanupJournal, JournalError> {
-    DurableCleanupJournal::create_indexed(
-        &f.store,
-        index,
+    let config = ConfiguredJournalStore::open(&f.store, &archive_directory(f), index)?;
+    DurableCleanupJournal::create(
+        &config,
         id,
         &f.request,
         &f.prepared,
@@ -2975,6 +2973,10 @@ fn archive_index_identity_blocks_reuse_even_when_archive_is_missing_or_record_da
         .create(&f.store)
         .unwrap();
     stdfs::rename(&archive, archive.with_file_name("offline-archive")).unwrap();
+    stdfs::DirBuilder::new()
+        .mode(0o700)
+        .create(&archive)
+        .unwrap();
     assert_eq!(
         DurableArchiveIndex::inspect_existing(&index, f.id, &CancellationToken::new()).unwrap(),
         entry
@@ -3135,7 +3137,7 @@ fn indexed_creation_and_registration_respect_independent_index_lock_and_partial_
     drop(lock);
     let cancel = CancellationToken::new();
     cancel.cancel();
-    assert!(DurableArchiveIndex::register(&f.store, &archive, &index, &bundle, &cancel).is_err());
+    assert!(DurableArchiveIndex::register(&f.config().unwrap(), &bundle, &cancel).is_err());
     assert!(!index_path(&f, &index).exists());
     let path = index_path(&f, &index);
     make_private_file(&path, b"partial");
@@ -3173,4 +3175,82 @@ fn archive_index_namespace_and_size_budget_are_fail_closed() {
         DurableArchiveIndex::inspect_existing(&index, f.id, &CancellationToken::new()).unwrap(),
         entry
     );
+}
+
+#[test]
+fn one_config_binds_creation_archive_registration_and_replay_barrier() {
+    let f = Fixture::new();
+    let config = f.config().unwrap();
+    let cancel = CancellationToken::new();
+    let mut writer =
+        DurableCleanupJournal::create(&config, f.id, &f.request, &f.prepared, &cancel).unwrap();
+    writer.stop().unwrap();
+    drop(writer);
+    let req = retention_request(&reviewed(&f));
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    let seal = seal(&f, &mut session, &req, &mut backend).unwrap();
+    let bundle = DurableJournalArchive::create(&config, &seal, &cancel).unwrap();
+    let record = DurableArchiveIndex::register(&config, &bundle, &cancel).unwrap();
+    let archive = archive_directory(&f);
+    let index = index_directory(&f);
+    assert_eq!(
+        DurableArchiveIndex::verify_archive(&index, &archive, f.id, &cancel).unwrap(),
+        bundle
+    );
+
+    // Simulate loss of the active history while keeping the configured
+    // directory identity. No production reclamation operation is called.
+    let offline = f.store.with_file_name("offline-history");
+    stdfs::create_dir(&offline).unwrap();
+    for entry in stdfs::read_dir(&f.store).unwrap() {
+        let entry = entry.unwrap();
+        stdfs::rename(entry.path(), offline.join(entry.file_name())).unwrap();
+    }
+    assert!(config.revalidate().is_ok());
+    assert!(matches!(
+        DurableCleanupJournal::create(&config, f.id, &f.request, &f.prepared, &cancel),
+        Err(JournalError::Unavailable)
+    ));
+    assert!(!f.path().exists());
+    assert_eq!(
+        DurableArchiveIndex::inspect_existing(&index, f.id, &cancel).unwrap(),
+        record
+    );
+    // Reopening the same trusted configuration after restart also consults
+    // the independently retained UUID. It is not a persistent root anchor.
+    let reopened = f.config().unwrap();
+    assert!(matches!(
+        DurableCleanupJournal::create(&reopened, f.id, &f.request, &f.prepared, &cancel),
+        Err(JournalError::Unavailable)
+    ));
+}
+
+#[test]
+fn configured_archive_and_index_creation_reject_replaced_directory() {
+    let f = Fixture::new();
+    let seal = sealed_fixture(&f, false);
+    let config = f.config().unwrap();
+    let archive = archive_directory(&f);
+    let index = index_directory(&f);
+    let saved = archive.with_file_name("archive-original");
+    stdfs::rename(&archive, &saved).unwrap();
+    stdfs::DirBuilder::new()
+        .mode(0o700)
+        .create(&archive)
+        .unwrap();
+    let cancel = CancellationToken::new();
+    assert!(DurableJournalArchive::create(&config, &seal, &cancel).is_err());
+    assert!(!archive_path(&f, &archive).exists());
+    stdfs::remove_dir(&archive).unwrap();
+    stdfs::rename(&saved, &archive).unwrap();
+    let bundle = DurableJournalArchive::create(&config, &seal, &cancel).unwrap();
+    let saved_index = index.with_file_name("index-original");
+    stdfs::rename(&index, &saved_index).unwrap();
+    stdfs::DirBuilder::new().mode(0o700).create(&index).unwrap();
+    assert!(DurableArchiveIndex::register(&config, &bundle, &cancel).is_err());
+    assert!(!index_path(&f, &index).exists());
+    stdfs::remove_dir(&index).unwrap();
+    stdfs::rename(&saved_index, &index).unwrap();
+    assert!(DurableArchiveIndex::register(&config, &bundle, &cancel).is_ok());
 }

@@ -3,9 +3,9 @@
 //! directory. No source/quarantine access, deletion or quota release.
 
 use super::super::super::{
-    CancellationToken, MAX_CONTINUATION_ATTEMPTS, MAX_JOURNAL_BYTES, MAX_RESTORE_HISTORY_BYTES,
-    MAX_RETENTION_BYTES, chain_overlaps, digest, filename as move_filename,
-    inventory::StoreAdmission, replay,
+    CancellationToken, ConfiguredJournalStore, MAX_CONTINUATION_ATTEMPTS, MAX_JOURNAL_BYTES,
+    MAX_RESTORE_HISTORY_BYTES, MAX_RETENTION_BYTES, chain_overlaps, digest,
+    filename as move_filename, inventory::StoreAdmission, replay,
 };
 use super::super::{
     AbsoluteChain, FileSink, JournalError, LockedRestoreHistory, RecoveryError, RestoreState,
@@ -447,18 +447,21 @@ impl DurableJournalArchive {
     }
 
     /// Explicit copy to an independently provisioned, disjoint 0700 private
-    /// archive directory. Caller is trusted to supply these storage roots;
-    /// this API is not exposed through IPC or a user-file write grant.
+    /// archive directory in the pinned startup configuration.
+    /// This API is not exposed through IPC or a user-file write grant.
     /// Existing names, even incomplete files, are never replaced.
     pub fn create(
-        active: &Path,
-        archive: &Path,
+        config: &ConfiguredJournalStore,
         expected: &DurableRetentionSeal,
         cancellation: &CancellationToken,
     ) -> Result<Self, RecoveryError> {
         super::super::check_cancel(cancellation)?;
         let id = expected.operation_id();
-        let locked = open_file_sink(private_store(active)?, move_filename(id))?;
+        config.revalidate()?;
+        let locked = open_file_sink(
+            ConfiguredJournalStore::reopen(&config.active)?,
+            move_filename(id),
+        )?;
         let historical = locked.read_retained_report(id)?;
         let history = LockedRestoreHistory::open_inner(&locked, &historical, true)?;
         LockedRestoreHistory::check_handle_budget(
@@ -473,8 +476,9 @@ impl DurableJournalArchive {
         if record != expected.0 {
             return Err(invalid());
         }
-        let destination = private_store(archive)?;
+        let destination = ConfiguredJournalStore::reopen(&config.archive)?;
         check_separation(&locked.store, &destination, &historical)?;
+        check_separation(&locked.store, &config.index, &historical)?;
         let bundle = source_bundle(&locked, &history, &seal, expected, cancellation)?;
         history.revalidate_inner(&locked, &historical, None, true)?;
         no_observations(&locked, &historical)?;
@@ -484,6 +488,7 @@ impl DurableJournalArchive {
             return Err(invalid());
         }
         check_separation(&locked.store, &destination, &historical)?;
+        config.revalidate()?;
         let mut file = create_archive(&destination, id, cancellation)?;
         let mut persist = || -> Result<(), RecoveryError> {
             // Check identity before and after write. Do not resume an
@@ -511,6 +516,7 @@ impl DurableJournalArchive {
             {
                 return Err(invalid());
             }
+            config.revalidate()?;
             Ok(())
         };
         persist().map_err(|_| JournalError::PersistenceUncertain)?;

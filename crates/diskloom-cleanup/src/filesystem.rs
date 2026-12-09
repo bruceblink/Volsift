@@ -396,7 +396,7 @@ impl PreparedDirectoryMove {
 #[path = "filesystem_plan.rs"]
 mod plan;
 pub use plan::{
-    DurableArchiveIndex, DurableCleanupJournal, DurableJournalArchive,
+    ConfiguredJournalStore, DurableArchiveIndex, DurableCleanupJournal, DurableJournalArchive,
     DurableReconciliationReceipt, DurableRestoreReport, DurableRetentionSeal, JournalError,
     JournalItemState, JournalReport, JournalStatus, JournalStoreEntry, JournalStoreInventory,
     JournalStoreReceiptKind, MoveOutcome, PlanLimits, PlanObservation, PlanPreflightError,

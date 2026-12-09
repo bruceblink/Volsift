@@ -6,7 +6,9 @@
 //! and restore intents. The caller must provide a trusted private local store;
 //! checksums and advisory locks do not defend against a malicious same-UID writer.
 
-use super::super::{AbsoluteChain, FilesystemError, Identity, components, relative_names};
+use super::super::{
+    AbsoluteChain, FilesystemError, Identity, components, relative_names, same_chain,
+};
 use super::{PlanPreflightError, PreparedCleanupPlan, object_key};
 use crate::{CancellationToken, access::CleanupRequest, receipt::NativePath};
 use diskloom_access::GrantRef;
@@ -730,6 +732,68 @@ impl Sink for FileSink {
     }
 }
 
+/// Fixed, trusted internal storage configuration. Construct at application
+/// startup, not from an individual cleanup/IPC request. All three directory
+/// chains stay pinned until this object is dropped. This is not a persistent
+/// anti-rollback anchor or native file access grant.
+pub struct ConfiguredJournalStore {
+    active: AbsoluteChain,
+    archive: AbsoluteChain,
+    index: AbsoluteChain,
+}
+
+impl ConfiguredJournalStore {
+    /// Bind three already provisioned, distinct private 0700 directories.
+    /// The caller must supply the same trusted configuration after restart.
+    /// No directory is created or silently replaced by this constructor.
+    pub fn open(active: &Path, archive: &Path, index: &Path) -> Result<Self, JournalError> {
+        let config = Self {
+            active: private_store(active)?,
+            archive: private_store(archive)?,
+            index: private_store(index)?,
+        };
+        if chain_overlaps(&config.active, &config.archive)
+            || chain_overlaps(&config.active, &config.index)
+            || chain_overlaps(&config.archive, &config.index)
+        {
+            return Err(JournalError::InvalidStore);
+        }
+        config.revalidate()?;
+        Ok(config)
+    }
+
+    /// Recheck all pinned paths, identities and private directory modes.
+    pub fn revalidate(&self) -> Result<(), JournalError> {
+        for pinned in [&self.active, &self.archive, &self.index] {
+            let current = private_store(&pinned.path)?;
+            if !same_chain(&pinned.dirs, &current.dirs) {
+                return Err(JournalError::InvalidStore);
+            }
+        }
+        Ok(())
+    }
+
+    fn reopen(pinned: &AbsoluteChain) -> Result<AbsoluteChain, JournalError> {
+        let current = private_store(&pinned.path)?;
+        if !same_chain(&pinned.dirs, &current.dirs) {
+            return Err(JournalError::InvalidStore);
+        }
+        Ok(current)
+    }
+
+    fn check_plan(&self, prepared: &PreparedCleanupPlan) -> Result<(), JournalError> {
+        self.revalidate()?;
+        for pinned in [&self.active, &self.archive, &self.index] {
+            if chain_overlaps(pinned, &prepared.source)
+                || chain_overlaps(pinned, &prepared.quarantine)
+            {
+                return Err(JournalError::InvalidStore);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// One live journal in the private storage domain. Never a write grant.
 /// Existing journals can only be inspected through a read-only API.
 /// A trusted future caller must perform native authorization and actual
@@ -738,21 +802,6 @@ impl Sink for FileSink {
 pub struct DurableCleanupJournal(Recorder<FileSink>);
 
 impl DurableCleanupJournal {
-    /// Create a new operation journal in an already-existing private 0700
-    /// directory, outside both selected trees. Never overwrite any journal.
-    /// Persist the initial manifest before returning. A failed create may
-    /// leave a quarantined incomplete log; do not retry with the same ID.
-    pub fn create(
-        store: &Path,
-        operation_id: Uuid,
-        request: &CleanupRequest,
-        prepared: &PreparedCleanupPlan,
-        cancellation: &CancellationToken,
-    ) -> Result<Self, JournalError> {
-        let store = private_store(store)?;
-        Self::create_in_store(store, operation_id, request, prepared, cancellation)
-    }
-
     fn create_in_store(
         store: AbsoluteChain,
         operation_id: Uuid,
