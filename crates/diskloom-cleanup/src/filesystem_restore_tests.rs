@@ -1679,3 +1679,399 @@ fn incompatible_reconciliation_receipt_blocks_successful_prefix_review() {
     );
     assert!(entries[1].2.exists() && !entries[1].1.exists());
 }
+
+// Every mutation in these fixtures is confined to Fixture's private test
+// directories. V2 reconciliation itself never performs a restore.
+fn v2_uncertain_fixture(f: &Fixture, location: u8) -> (RecoveryReview, PathBuf, PathBuf) {
+    let entries = move_all(f);
+    complete_first(f, &entries);
+    for (index, entry) in entries.iter().enumerate().take(3).skip(1) {
+        let prior = reviewed(f);
+        let req = next_request(&prior, index);
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(f, req.authorization());
+        backend.expected_restore_index = index;
+        let pending = session
+            .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+            .unwrap()
+            .begin()
+            .unwrap();
+        if index == 1 {
+            move_back(&entry.1, &entry.2);
+            assert_eq!(pending.finish().unwrap(), RestoreOutcome::ObservedRestored);
+        } else {
+            if location != 0 {
+                move_back(&entry.1, &entry.2);
+            }
+            drop(pending);
+            if location == 2 {
+                stdfs::remove_dir(entry.2.parent().unwrap()).unwrap();
+            }
+        }
+    }
+    let review = reviewed(f);
+    assert_eq!(review.continuation_history().len(), 2);
+    assert_eq!(
+        review.continuation_history()[0].state(),
+        RestoreState::Restored
+    );
+    assert_eq!(
+        review.continuation_history()[1].state(),
+        RestoreState::Uncertain
+    );
+    (review, entries[2].1.clone(), entries[2].2.clone())
+}
+
+fn new_v2_reconciliation(prior: &RecoveryReview) -> ReconciliationRequest {
+    ReconciliationRequest::continuation(
+        RequestKey {
+            session_id: Uuid::new_v4(),
+            request_id: Uuid::new_v4(),
+        },
+        prior,
+        2,
+    )
+    .unwrap()
+}
+
+fn v2_observation_path(f: &Fixture, sequence: u8) -> PathBuf {
+    f.store
+        .join(format!("{}.reconcile-next-v2-{sequence:02}", f.id))
+}
+
+fn v2_receipt(f: &Fixture, prior: &RecoveryReview) -> DurableReconciliationReceipt {
+    let req = new_v2_reconciliation(prior);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(f, req.authorization());
+    reconcile(f, &mut session, &req, &mut backend).unwrap()
+}
+
+#[test]
+fn v2_observation_is_independent_bounded_immutable_and_never_allows_next_attempt() {
+    use crate::filesystem::RecoveryCoordination;
+    for location in 0..3 {
+        let f = Fixture::with_count(4);
+        let (prior, source, quarantine) = v2_uncertain_fixture(&f, location);
+        let immutable_paths = [
+            f.path(),
+            side(&f),
+            continuation_path(&f, 1),
+            continuation_path(&f, 2),
+        ];
+        let original: Vec<_> = immutable_paths
+            .iter()
+            .map(|p| stdfs::read(p).unwrap())
+            .collect();
+        let req = new_v2_reconciliation(&prior);
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        let receipt = reconcile(&f, &mut session, &req, &mut backend).unwrap();
+        let expected = match location {
+            0 => UncertainRestoreObservation::InQuarantine,
+            1 => UncertainRestoreObservation::AtSource,
+            _ => UncertainRestoreObservation::AtSourceWithMissingQuarantineAncestor,
+        };
+        assert_eq!(receipt.observation(), expected);
+        assert_eq!(receipt.continuation_sequence(), Some(2));
+        assert_eq!(req.continuation_sequence(), Some(2));
+        assert_eq!(receipt.source_index(), 2);
+        assert_eq!(receipt.operation_id(), f.id);
+        assert_eq!(receipt.request_key(), req.authorization().key());
+        assert_eq!(receipt.journal_sha256(), digest(&original[0]));
+        assert_eq!(receipt.restore_sha256(), digest(&original[3]));
+        assert!(backend.events().contains(&Action::ReconciliationReview));
+        assert!(!backend.events().contains(&Action::Review));
+        assert_eq!(
+            backend.released(),
+            vec![ScopeRole::Destination, ScopeRole::Source]
+        );
+        let path = v2_observation_path(&f, 2);
+        let bytes = stdfs::read(&path).unwrap();
+        assert!(bytes.len() <= 2048);
+        assert_eq!(
+            DurableReconciliationReceipt::inspect_continuation(&f.store, f.id, 2).unwrap(),
+            receipt
+        );
+        assert!(DurableReconciliationReceipt::inspect_existing(&f.store, f.id).is_err());
+        for seq in [0, 1, 3, 17, 255] {
+            assert!(
+                DurableReconciliationReceipt::inspect_continuation(&f.store, f.id, seq).is_err()
+            );
+        }
+        assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+        let repeated = new_v2_reconciliation(&prior);
+        let mut session = CleanupSession::new(repeated.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, repeated.authorization());
+        assert!(reconcile(&f, &mut session, &repeated, &mut backend).is_err());
+        assert!(backend.events().is_empty());
+        let reopened = reviewed(&f);
+        assert_eq!(
+            reopened.coordination(),
+            RecoveryCoordination::NeedsReconciliation
+        );
+        assert_eq!(
+            reopened.continuation_history()[1].state(),
+            RestoreState::Uncertain
+        );
+        assert!(reopened.continuation_indices().next().is_none());
+        assert!(
+            RestoreRequest::continuation(
+                RequestKey {
+                    session_id: Uuid::new_v4(),
+                    request_id: Uuid::new_v4()
+                },
+                &reopened,
+                3
+            )
+            .is_err()
+        );
+        assert_eq!(stdfs::read(path).unwrap(), bytes);
+        for (p, b) in immutable_paths.iter().zip(&original) {
+            assert_eq!(stdfs::read(p).unwrap(), *b);
+        }
+        assert!(!reconciliation_path(&f).exists());
+        assert!(!continuation_path(&f, 3).exists());
+        assert_eq!(source.exists(), location != 0);
+        assert_eq!(quarantine.exists(), location == 0);
+    }
+}
+
+#[test]
+fn v2_observation_rejects_wrong_sequence_and_all_prior_restore_request_ids() {
+    let f = Fixture::with_count(4);
+    let (prior, _, _) = v2_uncertain_fixture(&f, 0);
+    let key = RequestKey {
+        session_id: Uuid::new_v4(),
+        request_id: Uuid::new_v4(),
+    };
+    for sequence in [0, 1, 3, 17, 255] {
+        assert!(ReconciliationRequest::continuation(key, &prior, sequence).is_err());
+    }
+    assert!(ReconciliationRequest::new(key, &prior).is_err());
+    let first = inspect(&f).request_key().request_id;
+    let previous = DurableRestoreReport::inspect_continuation(&f.store, f.id, 1)
+        .unwrap()
+        .request_key()
+        .request_id;
+    let terminal = DurableRestoreReport::inspect_continuation(&f.store, f.id, 2)
+        .unwrap()
+        .request_key()
+        .request_id;
+    for request_id in [first, previous, terminal] {
+        let reused = RequestKey {
+            session_id: Uuid::new_v4(),
+            request_id,
+        };
+        let req = ReconciliationRequest::continuation(reused, &prior, 2).unwrap();
+        let mut session = CleanupSession::new(reused.session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+        assert!(backend.events().is_empty());
+    }
+    assert!(!v2_observation_path(&f, 2).exists());
+}
+
+#[test]
+fn v2_observation_denial_context_loss_and_endpoint_changes_create_no_receipt() {
+    for fault in [
+        Fault::Decline,
+        Fault::Cancel,
+        Fault::ContextChanged,
+        Fault::Disconnect,
+        Fault::DestinationDenied,
+    ] {
+        let f = Fixture::with_count(4);
+        let (prior, _, _) = v2_uncertain_fixture(&f, 0);
+        let req = new_v2_reconciliation(&prior);
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        backend.fault = fault;
+        assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+        assert_eq!(backend.audit.active.get(), 0);
+        assert!(!v2_observation_path(&f, 2).exists());
+        assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+    }
+    for during in [false, true] {
+        let f = Fixture::with_count(4);
+        let (prior, source, quarantine) = v2_uncertain_fixture(&f, 0);
+        let req = new_v2_reconciliation(&prior);
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        if during {
+            backend.after_review = Some(Box::new(move || move_back(&source, &quarantine)));
+        } else {
+            move_back(&source, &quarantine);
+        }
+        assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+        assert_eq!(backend.audit.active.get(), 0);
+        assert!(!v2_observation_path(&f, 2).exists());
+    }
+}
+
+#[test]
+fn v2_observation_requires_the_exact_complete_restore_prefix() {
+    let f = Fixture::with_count(4);
+    let (prior, _, _) = v2_uncertain_fixture(&f, 0);
+    let req = new_v2_reconciliation(&prior);
+    let previous = continuation_path(&f, 1);
+    let bytes = stdfs::read(&previous).unwrap();
+    let changed = previous.clone();
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    backend.after_review = Some(Box::new(move || {
+        let mut bad = stdfs::read(&changed).unwrap();
+        bad[0] ^= 1;
+        stdfs::write(changed, bad).unwrap();
+    }));
+    assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+    assert_eq!(backend.audit.active.get(), 0);
+    assert!(!v2_observation_path(&f, 2).exists());
+    stdfs::write(&previous, &bytes).unwrap();
+    let receipt = v2_receipt(&f, &prior);
+    let terminal = continuation_path(&f, 2);
+    let terminal_bytes = stdfs::read(&terminal).unwrap();
+    stdfs::write(&previous, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(DurableReconciliationReceipt::inspect_continuation(&f.store, f.id, 2).is_err());
+    assert_eq!(stdfs::read(terminal).unwrap(), terminal_bytes);
+    stdfs::write(&previous, bytes).unwrap();
+    assert_eq!(
+        DurableReconciliationReceipt::inspect_continuation(&f.store, f.id, 2).unwrap(),
+        receipt
+    );
+}
+
+#[test]
+fn v2_observation_receipt_rejects_corruption_valid_checksum_wrong_binding_and_aliases() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::with_count(4);
+    let (prior, _, _) = v2_uncertain_fixture(&f, 0);
+    let path = v2_observation_path(&f, 2);
+    let req = new_v2_reconciliation(&prior);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    symlink(continuation_path(&f, 2), &path).unwrap();
+    assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+    assert!(backend.events().is_empty());
+    assert!(DurableReconciliationReceipt::inspect_continuation(&f.store, f.id, 2).is_err());
+    stdfs::remove_file(&path).unwrap();
+    let receipt = v2_receipt(&f, &prior);
+    let bytes = stdfs::read(&path).unwrap();
+    let payload = std::str::from_utf8(&bytes[65..bytes.len() - 1]).unwrap();
+    for altered in [
+        payload.replace("\"continuation_sequence\":2", "\"continuation_sequence\":1"),
+        payload.replace("\"version\":2", "\"version\":1"),
+        payload.replace("\"source_index\":2", "\"source_index\":1"),
+        payload.replace(receipt.restore_sha256(), &"0".repeat(64)),
+        payload.replace(
+            &format!("\"request_id\":\"{}\"", receipt.request_key().request_id),
+            &format!(
+                "\"request_id\":\"{}\"",
+                inspect(&f).request_key().request_id
+            ),
+        ),
+    ] {
+        assert_ne!(altered, payload);
+        let frame = format!("{} {}\n", digest(altered.as_bytes()), altered);
+        stdfs::write(&path, frame.as_bytes()).unwrap();
+        assert!(DurableReconciliationReceipt::inspect_continuation(&f.store, f.id, 2).is_err());
+    }
+    stdfs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(DurableReconciliationReceipt::inspect_continuation(&f.store, f.id, 2).is_err());
+    stdfs::write(&path, vec![0; 2049]).unwrap();
+    assert!(DurableReconciliationReceipt::inspect_continuation(&f.store, f.id, 2).is_err());
+    stdfs::write(&path, &bytes).unwrap();
+    let alias = path.with_extension("alias");
+    stdfs::hard_link(&path, &alias).unwrap();
+    assert!(DurableReconciliationReceipt::inspect_continuation(&f.store, f.id, 2).is_err());
+    stdfs::remove_file(alias).unwrap();
+    assert_eq!(
+        DurableReconciliationReceipt::inspect_continuation(&f.store, f.id, 2).unwrap(),
+        receipt
+    );
+}
+
+#[test]
+fn orphaned_v2_observation_blocks_stale_restore_and_incompatible_slot_admission() {
+    let f = Fixture::with_count(4);
+    let (prior, _, _) = v2_uncertain_fixture(&f, 0);
+    v2_receipt(&f, &prior);
+    let path = v2_observation_path(&f, 2);
+    let receipt_bytes = stdfs::read(&path).unwrap();
+    // Simulate unexpected loss of the uncertain terminal restore journal,
+    // while preserving the independent observation in the fixture.
+    stdfs::remove_file(continuation_path(&f, 2)).unwrap();
+    let req = request(&f);
+    let mut session = CleanupSession::new(req.key().session_id).unwrap();
+    let mut backend = Backend::new(&f, &req);
+    assert!(probe(&f, &mut session, &req, &mut backend).is_err());
+    assert!(backend.events().is_empty());
+    assert!(DurableReconciliationReceipt::inspect_continuation(&f.store, f.id, 2).is_err());
+    assert_eq!(stdfs::read(&path).unwrap(), receipt_bytes);
+    assert!(!continuation_path(&f, 2).exists());
+
+    let f = Fixture::with_count(4);
+    let entries = move_all(&f);
+    complete_first(&f, &entries);
+    let review = reviewed(&f);
+    let stale = next_request(&review, 1);
+    let orphan = v2_observation_path(&f, 1);
+    stdfs::write(&orphan, b"orphaned observation").unwrap();
+    let mut session = CleanupSession::new(stale.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, stale.authorization());
+    assert!(
+        session
+            .prepare_restore(&f.store, &stale, &mut backend, &CancellationToken::new())
+            .is_err()
+    );
+    assert!(backend.events().is_empty());
+    assert!(!continuation_path(&f, 1).exists());
+    assert_eq!(stdfs::read(orphan).unwrap(), b"orphaned observation");
+}
+
+#[test]
+fn v2_observation_appearing_during_confirmation_or_restore_blocks_without_overwrite() {
+    let f = Fixture::with_count(4);
+    let (prior, _, _) = v2_uncertain_fixture(&f, 0);
+    let req = new_v2_reconciliation(&prior);
+    let path = v2_observation_path(&f, 2);
+    let inserted = path.clone();
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    backend.after_review = Some(Box::new(move || {
+        stdfs::write(inserted, b"unexpected existing receipt").unwrap()
+    }));
+    assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
+    assert_eq!(backend.audit.active.get(), 0);
+    assert_eq!(stdfs::read(&path).unwrap(), b"unexpected existing receipt");
+    assert!(DurableReconciliationReceipt::inspect_continuation(&f.store, f.id, 2).is_err());
+    stdfs::remove_file(&path).unwrap();
+    stdfs::write(v2_observation_path(&f, 1), b"wrong preceding slot").unwrap();
+    let req = request(&f);
+    let mut session = CleanupSession::new(req.key().session_id).unwrap();
+    let mut backend = Backend::new(&f, &req);
+    assert!(probe(&f, &mut session, &req, &mut backend).is_err());
+    assert!(backend.events().is_empty());
+
+    let f = Fixture::with_count(4);
+    let entries = move_all(&f);
+    complete_first(&f, &entries);
+    let prior = reviewed(&f);
+    let req = next_request(&prior, 1);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    backend.expected_restore_index = 1;
+    let path = v2_observation_path(&f, 1);
+    let inserted = path.clone();
+    backend.after_review = Some(Box::new(move || {
+        stdfs::write(inserted, b"unexpected observation").unwrap()
+    }));
+    assert!(
+        session
+            .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+            .is_err()
+    );
+    assert_eq!(backend.audit.active.get(), 0);
+    assert!(!continuation_path(&f, 1).exists());
+    assert_eq!(stdfs::read(path).unwrap(), b"unexpected observation");
+    assert!(entries[1].2.exists() && !entries[1].1.exists());
+}

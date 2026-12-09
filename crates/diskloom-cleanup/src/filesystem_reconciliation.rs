@@ -1,14 +1,14 @@
-//! A separately confirmed observation receipt for an uncertain V1 restore.
+//! Separately confirmed observation receipts for uncertain V1 and V2 restores.
 //! Historical move/restore logs remain immutable. A receipt never resolves
 //! the historical result, grants authority, or makes another attempt eligible.
 
 use super::super::{Sink, create_file_sink, frame};
 use super::{
     CancellationToken, CleanupAccessError, CleanupSession, FileSink, FinalDecision, JournalError,
-    JournalReport, LockedRestoreHistory, RecoveryAccessBackend, RecoveryCoordination,
-    RecoveryDisposition, RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
-    RequestKey, RestoreState, digest, open_file_sink, open_historical, private_store, probe_with,
-    restore,
+    JournalReport, LockedRestoreHistory, MAX_CONTINUATION_ATTEMPTS, RecoveryAccessBackend,
+    RecoveryCoordination, RecoveryDisposition, RecoveryError, RecoveryLocation, RecoveryRequest,
+    RecoveryReview, RequestKey, RestoreState, digest, open_file_sink, open_historical,
+    private_store, probe_with, restore,
 };
 use rustix::fs::{self, AtFlags};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,17 @@ const MAX_RECEIPT_BYTES: usize = 2048;
 
 pub(super) fn filename(operation_id: Uuid) -> String {
     format!("{operation_id}.reconcile-v1")
+}
+
+pub(super) fn continuation_filename(operation_id: Uuid, sequence: u8) -> String {
+    format!("{operation_id}.reconcile-next-v2-{sequence:02}")
+}
+
+fn receipt_filename(operation_id: Uuid, sequence: Option<u8>) -> String {
+    match sequence {
+        None => filename(operation_id),
+        Some(sequence) => continuation_filename(operation_id, sequence),
+    }
 }
 
 /// Only a current location observation; neither proves a restore succeeded.
@@ -39,11 +50,32 @@ pub struct ReconciliationRequest {
     authorization: RecoveryRequest,
     prior: RecoveryReview,
     observation: UncertainRestoreObservation,
+    sequence: Option<u8>,
 }
 
 impl ReconciliationRequest {
-    /// Require a new request ID and an uncertain, plausible observation.
+    /// Require a new request ID and an uncertain, plausible V1 observation.
+    /// The original V1 constructor never selects a continuation.
     pub fn new(key: RequestKey, prior: &RecoveryReview) -> Result<Self, RecoveryError> {
+        Self::for_sequence(key, prior, None)
+    }
+
+    /// Independently review the exact final, uncertain V2 attempt.
+    /// A successful or interrupted-before-intent attempt is not eligible.
+    /// This can never authorize another restore or resolve the recorded state.
+    pub fn continuation(
+        key: RequestKey,
+        prior: &RecoveryReview,
+        sequence: u8,
+    ) -> Result<Self, RecoveryError> {
+        Self::for_sequence(key, prior, Some(sequence))
+    }
+
+    fn for_sequence(
+        key: RequestKey,
+        prior: &RecoveryReview,
+        sequence: Option<u8>,
+    ) -> Result<Self, RecoveryError> {
         if key.session_id.is_nil()
             || key.request_id.is_nil()
             || key.request_id == prior.request.key.request_id
@@ -51,9 +83,18 @@ impl ReconciliationRequest {
         {
             return Err(RecoveryError::InvalidRequest);
         }
-        let history = prior
-            .restore_history()
-            .ok_or(RecoveryError::InvalidRequest)?;
+        let history = match sequence {
+            None if prior.continuations.is_empty() => prior.restore_history(),
+            Some(sequence)
+                if usize::from(sequence) == prior.continuations.len()
+                    && (1..=MAX_CONTINUATION_ATTEMPTS).contains(&sequence) =>
+            {
+                prior.continuations.last()
+            }
+            _ => None,
+        }
+        .filter(|history| history.state() == RestoreState::Uncertain)
+        .ok_or(RecoveryError::InvalidRequest)?;
         let entry = prior
             .entries()
             .iter()
@@ -80,7 +121,13 @@ impl ReconciliationRequest {
             authorization,
             prior: prior.clone(),
             observation,
+            sequence,
         })
+    }
+
+    /// The exact V2 sequence, or None for the legacy V1 observation.
+    pub fn continuation_sequence(&self) -> Option<u8> {
+        self.sequence
     }
 
     /// Exact new request for two independent selections.
@@ -97,12 +144,13 @@ impl ReconciliationRequest {
     }
 
     fn record(&self) -> ReceiptRecord {
-        let history = self
-            .prior
-            .restore_history()
-            .expect("validated uncertain review");
+        let history = match self.sequence {
+            Some(_) => self.prior.continuations.last(),
+            None => self.prior.restore_history(),
+        }
+        .expect("validated uncertain review");
         ReceiptRecord {
-            version: 1,
+            version: if self.sequence.is_some() { 2 } else { 1 },
             operation_id: self.authorization.operation_id,
             journal_sha256: self.authorization.journal_sha256.clone(),
             restore_sha256: history.sha256().to_owned(),
@@ -111,6 +159,7 @@ impl ReconciliationRequest {
             session_id: self.authorization.key.session_id,
             request_id: self.authorization.key.request_id,
             observation: self.observation,
+            continuation_sequence: self.sequence,
         }
     }
 }
@@ -139,6 +188,9 @@ struct ReceiptRecord {
     session_id: Uuid,
     request_id: Uuid,
     observation: UncertainRestoreObservation,
+    // Omit this field entirely for V1: canonical historical bytes unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    continuation_sequence: Option<u8>,
 }
 
 impl ReceiptRecord {
@@ -147,32 +199,61 @@ impl ReceiptRecord {
         historical: &JournalReport,
         history: &LockedRestoreHistory,
     ) -> Result<(), RecoveryError> {
-        let file = history.file.as_ref().ok_or(RecoveryError::InvalidRequest)?;
-        let known = history
-            .history
-            .as_ref()
-            .ok_or(RecoveryError::InvalidRequest)?;
-        let side_bytes = file.read_bytes()?;
-        let side = restore::read_restore(&side_bytes, historical)?;
-        let old_ids = [
-            historical.manifest.request_id,
-            side.request_key().request_id,
-            side.review_request_id(),
-        ];
-        if self.version != 1
+        let (known, side) = match self.continuation_sequence {
+            None if history.continuations.is_empty() => {
+                let file = history.file.as_ref().ok_or(RecoveryError::InvalidRequest)?;
+                let known = history
+                    .history
+                    .as_ref()
+                    .ok_or(RecoveryError::InvalidRequest)?;
+                let bytes = file.read_bytes()?;
+                if digest(&bytes) != known.sha256() {
+                    return Err(RecoveryError::RestoreJournalChanged);
+                }
+                (known, restore::read_restore(&bytes, historical)?)
+            }
+            Some(sequence)
+                if (1..=MAX_CONTINUATION_ATTEMPTS).contains(&sequence)
+                    && usize::from(sequence) == history.continuations.len() =>
+            {
+                let known = history
+                    .continuations
+                    .last()
+                    .ok_or(RecoveryError::InvalidRequest)?;
+                (known, history.read_continuation(historical, sequence)?)
+            }
+            _ => return Err(JournalError::InvalidLog.into()),
+        };
+        // The validated preceding V2 chain binds every previous receipt;
+        // none of those request/review identities may be reused.
+        let reused = |id: Uuid| {
+            id == historical.manifest.request_id
+                || history
+                    .history
+                    .iter()
+                    .chain(&history.continuations)
+                    .any(|h| id == h.request_id || id == h.review_request_id)
+        };
+        let version = if self.continuation_sequence.is_some() {
+            2
+        } else {
+            1
+        };
+        if self.version != version
             || self.operation_id != historical.operation_id()
             || !historical.reopened
             || historical.historical_sha256.as_deref() != Some(self.journal_sha256.as_str())
             || known.sha256() != self.restore_sha256
-            || digest(&side_bytes) != self.restore_sha256
+            || known.state() != RestoreState::Uncertain
             || side.state() != RestoreState::Uncertain
+            || side.continuation_sequence() != self.continuation_sequence
             || side.source_index() != self.source_index
             || self.session_id.is_nil()
             || self.request_id.is_nil()
             || self.prior_review_request_id.is_nil()
             || self.request_id == self.prior_review_request_id
-            || old_ids.contains(&self.request_id)
-            || old_ids.contains(&self.prior_review_request_id)
+            || reused(self.request_id)
+            || reused(self.prior_review_request_id)
         {
             return Err(JournalError::InvalidLog.into());
         }
@@ -231,6 +312,10 @@ impl DurableReconciliationReceipt {
     pub fn operation_id(&self) -> Uuid {
         self.0.operation_id
     }
+    /// Exact V2 restore sequence, or None for the V1 observation format.
+    pub fn continuation_sequence(&self) -> Option<u8> {
+        self.0.continuation_sequence
+    }
     /// Original report index observed.
     pub fn source_index(&self) -> usize {
         self.0.source_index
@@ -258,10 +343,38 @@ impl DurableReconciliationReceipt {
     /// Read one existing receipt, locking move, restore then receipt in that
     /// order. Refuse corrupt, truncated, aliased or unbound receipts.
     pub fn inspect_existing(store: &Path, operation_id: Uuid) -> Result<Self, RecoveryError> {
+        Self::inspect(store, operation_id, None)
+    }
+
+    /// Inspect the observation of the specified final uncertain V2 attempt.
+    /// Lock the whole restore prefix before the observation receipt.
+    pub fn inspect_continuation(
+        store: &Path,
+        operation_id: Uuid,
+        sequence: u8,
+    ) -> Result<Self, RecoveryError> {
+        if !(1..=MAX_CONTINUATION_ATTEMPTS).contains(&sequence) {
+            return Err(RecoveryError::InvalidRequest);
+        }
+        Self::inspect(store, operation_id, Some(sequence))
+    }
+
+    fn inspect(
+        store: &Path,
+        operation_id: Uuid,
+        sequence: Option<u8>,
+    ) -> Result<Self, RecoveryError> {
         let locked = open_historical(operation_id, store)?;
         let historical = locked.read_report(operation_id)?;
         let history = LockedRestoreHistory::open(&locked, &historical)?;
-        let file = open_file_sink(same_store(&locked)?, filename(operation_id))?;
+        LockedRestoreHistory::check_handle_budget(
+            &locked,
+            history.continuations.len() + usize::from(history.history.is_some()) + 1,
+        )?;
+        let file = open_file_sink(
+            same_store(&locked)?,
+            receipt_filename(operation_id, sequence),
+        )?;
         if file
             .file
             .metadata()
@@ -273,6 +386,9 @@ impl DurableReconciliationReceipt {
         }
         let bytes = file.read_bytes()?;
         let receipt = decode(&bytes, &historical, &history)?;
+        if receipt.continuation_sequence != sequence {
+            return Err(JournalError::InvalidLog.into());
+        }
         if locked.read_report(operation_id)?.historical_sha256 != historical.historical_sha256
             || file.read_bytes()? != bytes
         {
@@ -296,7 +412,7 @@ impl CleanupSession {
     ) -> Result<DurableReconciliationReceipt, RecoveryError> {
         self.admit_request(request.authorization.key)?;
         let record = request.record();
-        let name = filename(record.operation_id);
+        let name = receipt_filename(record.operation_id, record.continuation_sequence);
         let result = probe_with(
             store,
             &request.authorization,
@@ -304,11 +420,16 @@ impl CleanupSession {
             cancellation,
             |locked, historical, history| {
                 record.validate(historical, history)?;
+                LockedRestoreHistory::check_handle_budget(
+                    locked,
+                    history.continuations.len() + usize::from(history.history.is_some()) + 1,
+                )?;
                 absent(locked, &name)
             },
             |backend, current| {
                 if current.entries != request.prior.entries
                     || current.restore_history != request.prior.restore_history
+                    || current.continuations != request.prior.continuations
                 {
                     return Err(RecoveryError::ObservationChanged);
                 }
@@ -316,6 +437,7 @@ impl CleanupSession {
             },
             |locked, historical, history, _| {
                 record.validate(historical, history)?;
+                history.revalidate(locked, historical)?;
                 absent(locked, &name)?;
                 let (bytes, _) = frame(&record)?;
                 if bytes.len() > MAX_RECEIPT_BYTES {

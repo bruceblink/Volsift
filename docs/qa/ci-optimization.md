@@ -32,3 +32,17 @@ PR #37 的 [P1-S4 原生验收](https://github.com/bruceblink/Volsift/actions/ru
 - 实际 cleanup 测试二进制列出的原四个测试过滤组并集与新单次多过滤器集合相等：107 个测试入口，包含 3 个由父测试调用的内部忽略子进程入口；完整 cleanup 清单 114 个入口。
 - 新 Linux 专项完整命令 167 项相关 Rust 测试通过（111 项 cleanup、3 个内部忽略入口、3 个独立 scanner 权限测试保持原单独执行条件）；严格 Clippy、Rustfmt、Entitlement 检查通过。五组 QA Python 测试共 18 项通过。使用模拟 dpkg-query/sudo 验证全安装与缺失单包分支，不修改 Sprite 的系统依赖。
 - 优化后 GitHub 冷缓存、缓存大小及命中率、同 head 暖缓存复跑和端到端时延尚待实际原生 CI；不以预计收益代替实测。应比较同一 head、相同 runner 镜像和等价功能门禁的两次运行，检查 cache restore/save 耗时、Cargo 编译耗时、作业总耗时和缓存是否跨主线/PR 生效，不能用已缓存产物跳过测试。初始首次保存可能抵消部分节省。
+
+## 实际验收与合并（2026-12-09）
+
+[PR #39](https://github.com/bruceblink/Volsift/pull/39) 已合并至 857a904dd170f7c5f74c39722df882d49aaf2d74，验收树 902206cc28b8a02da1034d29fb326f1f6d98199c 与 main 合并树一致。专项 CI 48229730069、原生 CI 48229730107 六项成功。以 [PR #38 同源代码原生 CI](https://github.com/bruceblink/Volsift/actions/runs/48226128249) 为基线，使用相同 runner image 版本；首末日志时间戳差，不含排队。
+
+| 平台 | 原始（秒） | 冷缓存（秒） | 暖缓存（秒） | 暖缓存相对基线缩短 |
+| --- | ---: | ---: | ---: | ---: |
+| Linux | 497 | 576 | 210 | 57.7% |
+| macOS | 731 | 536 | 89 | 87.8% |
+| Windows | 632 | 440 | 105 | 83.4% |
+
+三个独立暖缓存复跑日志：[Linux](https://github.com/bruceblink/Volsift/actions/runs/48229730107/job/148057230264)、[macOS](https://github.com/bruceblink/Volsift/actions/runs/48229730107/job/148056424539)、[Windows](https://github.com/bruceblink/Volsift/actions/runs/48229730107/job/148058846481)，均精确缓存命中且实际测试、原生安全和性能门禁通过。原始最长作业 731 秒、分平台暖缓存实测最长 210 秒，对应关键路径估算缩短 71.3%，不是同一次并发工作流总耗时。Linux 暖缓存 20 万项展开 P95 41.011728 ms；未改变生产编译配置或门禁。原始/冷缓存单次 runner 性能有波动。
+
+main [自动预热运行 48232594949](https://github.com/bruceblink/Volsift/actions/runs/48232594949) 三个平台全部通过；三个 job 均报告冷缓存并完成上传，Linux 873897821、macOS 682563023、Windows 650118047 字节。后续新 PR 仍需以真实日志确认是否读取了 main 缓存，不能仅凭 main 上传成功登记跨分支命中。
