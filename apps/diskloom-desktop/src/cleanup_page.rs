@@ -1,4 +1,4 @@
-//! Two-step, read-only cleanup planning. No control here executes file operations.
+//! Frozen review, separate local execution confirmation and durable recovery UI.
 
 use diskloom_core::cleanup::{CleanupDestination, CleanupIssue};
 use gpui_kit::component::{
@@ -16,8 +16,8 @@ use super::{DiskloomApp, border, muted, success, surface, surface_raised, warnin
 
 fn destination_label(destination: CleanupDestination) -> &'static str {
     match destination {
-        CleanupDestination::SystemTrash => "系统回收站（规划）",
-        CleanupDestination::Quarantine => "隔离区（规划）",
+        CleanupDestination::SystemTrash => "系统回收站（尚未接入）",
+        CleanupDestination::Quarantine => "同卷隔离区",
     }
 }
 
@@ -44,12 +44,21 @@ fn issue_label(issue: CleanupIssue) -> &'static str {
 
 impl DiskloomApp {
     pub(super) fn cleanup_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(all(
+            any(target_os = "linux", target_os = "macos"),
+            not(feature = "mas-sandbox")
+        ))]
+        if self.cleanup_execution.direct.confirmation.is_some() {
+            return self.direct_confirmation_page(cx);
+        }
         if self.cleanup_review.plan.is_some() && !self.cleanup_review.confirmed {
             return self.cleanup_review_page(cx);
         }
         let assessment = self.cleanup_assessment();
         let confirmed = self.cleanup_review.confirmed && self.cleanup_plan_is_current();
-        let can_review = assessment.can_confirm() && self.cleanup_review.revision.is_some();
+        let can_review = !self.cleanup_execution.running
+            && assessment.can_confirm()
+            && self.cleanup_review.revision.is_some();
         let status = if confirmed {
             "已复核本次清单 · 仅预览"
         } else if can_review {
@@ -102,11 +111,7 @@ impl DiskloomApp {
         if let Some(execution_status) = self.cleanup_execution.status_label() {
             summary = summary.child(
                 div()
-                    .text_color(if self.cleanup_execution.running {
-                        warning()
-                    } else {
-                        success()
-                    })
+                    .text_color(warning())
                     .whitespace_normal()
                     .child(execution_status),
             );
@@ -123,6 +128,7 @@ impl DiskloomApp {
                 Button::new(format!("cleanup-destination-{index}"))
                     .ghost()
                     .selected(destination == target)
+                    .disabled(self.cleanup_execution.running)
                     .label(destination_label(target))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_cleanup_destination(target);
@@ -143,10 +149,10 @@ impl DiskloomApp {
                     .child(div().whitespace_normal().text_color(muted()).child(
                         match destination {
                             CleanupDestination::SystemTrash => {
-                                "执行时会再次检查目录身份，并在当前用户系统回收站所在卷内隔离移动。"
+                                "原生系统回收站尚未接入。当前仅支持独立选择的同卷隔离区，不使用普通路径模拟回收站。"
                             }
                             CleanupDestination::Quarantine => {
-                                "计划先隔离，再复核。隔离位置将在执行阶段选择，当前不会创建隔离区。"
+                                "单次最多 17 项。复核后重新选择源目录和独立同卷隔离目录，再单独确认。隔离不会立即释放磁盘空间。"
                             }
                         },
                     )),
@@ -202,6 +208,7 @@ impl DiskloomApp {
                                 Button::new(format!("cleanup-item-{index}"))
                                     .ghost()
                                     .h(px(40.0))
+                                    .disabled(self.cleanup_execution.running)
                                     .label(if selected {
                                         "移出预览"
                                     } else {
@@ -222,6 +229,25 @@ impl DiskloomApp {
                 .text_color(muted())
                 .child(SIZE_LIMITATION),
         );
+        #[cfg(all(
+            any(target_os = "linux", target_os = "macos"),
+            not(feature = "mas-sandbox")
+        ))]
+        {
+            body = body.child(self.direct_history_panel(cx));
+        }
+        #[cfg(not(all(
+            any(target_os = "linux", target_os = "macos"),
+            not(feature = "mas-sandbox")
+        )))]
+        {
+            body = body.child(
+                div()
+                    .whitespace_normal()
+                    .text_color(muted())
+                    .child("当前构建仅支持只读清理预览，尚未启用安全隔离执行器。"),
+            );
+        }
         let execution_control = if self.cleanup_execution.running {
             Button::new("cancel-cleanup-execution")
                 .ghost()
@@ -241,7 +267,7 @@ impl DiskloomApp {
             Button::new("execute-cleanup")
                 .primary()
                 .disabled(!self.cleanup_execution_can_start())
-                .label("确认执行清理")
+                .label("选择目录并准备隔离")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.begin_cleanup_execution(cx);
                 }))
@@ -270,6 +296,7 @@ impl DiskloomApp {
                     .children(confirmed.then(|| {
                         Button::new("revoke-cleanup-review")
                             .ghost()
+                            .disabled(self.cleanup_execution.running)
                             .label("撤销复核")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.cancel_cleanup_review();
@@ -279,7 +306,9 @@ impl DiskloomApp {
                     .child(
                         Button::new("clear-cleanup-selection")
                             .ghost()
-                            .disabled(self.cleanup_selected.is_empty())
+                            .disabled(
+                                self.cleanup_execution.running || self.cleanup_selected.is_empty(),
+                            )
                             .label("清空选择")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.clear_cleanup_selection();
@@ -425,5 +454,178 @@ impl DiskloomApp {
                     })),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    not(feature = "mas-sandbox")
+))]
+impl DiskloomApp {
+    fn direct_confirmation_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(prompt) = &self.cleanup_execution.direct.confirmation else {
+            unreachable!("confirmation page requires prompt");
+        };
+        let job = self
+            .cleanup_execution
+            .direct
+            .job
+            .expect("live confirmation job");
+        let body = v_flex().w_full().min_w(px(0.0)).gap(px(12.0)).children(
+            prompt.lines.iter().enumerate().map(|(index, line)| {
+                selectable_text(
+                    format!("direct-confirmation-line-{job}-{index}"),
+                    line.clone(),
+                )
+            }),
+        );
+        let controls = h_flex()
+            .flex_wrap()
+            .gap(px(8.0))
+            .child(
+                Button::new("decline-direct-cleanup")
+                    .ghost()
+                    .label("取消本次操作")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.answer_cleanup_confirmation(job, false, cx);
+                    })),
+            )
+            .child(
+                Button::new("approve-direct-cleanup")
+                    .primary()
+                    .label(prompt.action)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.answer_cleanup_confirmation(job, true, cx);
+                    })),
+            );
+        self.panel(
+            prompt.title,
+            "请核对完整路径和操作范围。此确认与之前的清单复核独立。",
+            body,
+            Some(controls.into_any_element()),
+        )
+    }
+
+    fn direct_history_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        use super::cleanup_direct::{disposition, item_status, journal_status};
+        use diskloom_cleanup::filesystem::{RecoveryCoordination, RecoveryDisposition};
+        let state = &self.cleanup_execution.direct;
+        let available = self.direct_action_available();
+        let mut history = v_flex().w_full().min_w(px(0.0)).gap(px(8.0))
+            .p(px(12.0)).rounded(px(12.0)).border_1().border_color(border()).bg(surface())
+            .child(div().text_lg().child("持久清理收据与恢复"))
+            .child(div().whitespace_normal().text_color(muted())
+                .child("读取历史不会移动文件。恢复需要重新选择两个原始目录、复核实际位置，再独立确认单项恢复。"))
+            .child(Button::new("load-direct-history").ghost().label("读取历史收据")
+                .disabled(!available).on_click(cx.listener(|this, _, _, cx| this.load_cleanup_history(cx))));
+        for id in &state.history_ids {
+            let id = *id;
+            history = history.child(
+                Button::new(format!("inspect-direct-{id}"))
+                    .ghost()
+                    .disabled(!available)
+                    .label(format!("查看操作 {id}"))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.inspect_cleanup_history(id, cx)),
+                    ),
+            );
+        }
+        if let Some(receipt) = &state.receipt {
+            history = history.child(div().whitespace_normal().child(format!(
+                "操作 {} · {}",
+                receipt.operation_id(),
+                journal_status(receipt.status())
+            )));
+            for (index, source, target, status) in receipt.entries() {
+                history = history.child(
+                    v_flex()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .gap(px(4.0))
+                        .p(px(8.0))
+                        .bg(surface_raised())
+                        .rounded(px(8.0))
+                        .child(
+                            div()
+                                .whitespace_normal()
+                                .child(format!("条目 {index} · {}", item_status(status))),
+                        )
+                        .child(selectable_text(
+                            format!("history-source-{index}"),
+                            format!("原位置：{}", PathText::new(&source).text),
+                        ))
+                        .child(selectable_text(
+                            format!("history-target-{index}"),
+                            format!("隔离位置：{}", PathText::new(&target).text),
+                        )),
+                );
+            }
+            history = history.child(
+                Button::new("review-direct-recovery")
+                    .ghost()
+                    .label("重新选择目录并复核恢复位置")
+                    .disabled(!available)
+                    .on_click(cx.listener(|this, _, _, cx| this.begin_recovery_review(cx))),
+            );
+        }
+        if let Some(review) = &state.review {
+            let next: Vec<usize> = if review.restore_history().is_some() {
+                review.continuation_indices().collect()
+            } else if review.coordination() == RecoveryCoordination::AwaitingSelection {
+                review
+                    .entries()
+                    .iter()
+                    .filter(|entry| entry.disposition == RecoveryDisposition::ObservedInQuarantine)
+                    .map(|entry| entry.source_index)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            history = history.child(div().whitespace_normal().child("本次实际位置复核结果"));
+            for entry in review.entries() {
+                let index = entry.source_index;
+                let mut row = v_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap(px(4.0))
+                    .p(px(8.0))
+                    .bg(surface_raised())
+                    .rounded(px(8.0))
+                    .child(
+                        div()
+                            .whitespace_normal()
+                            .child(format!("条目 {index} · {}", disposition(entry.disposition))),
+                    )
+                    .child(selectable_text(
+                        format!("restore-source-{index}"),
+                        format!("原位置：{}", PathText::new(&entry.source).text),
+                    ))
+                    .child(selectable_text(
+                        format!("restore-target-{index}"),
+                        format!("隔离位置：{}", PathText::new(&entry.quarantine).text),
+                    ));
+                if next.contains(&index) {
+                    row = row.child(
+                        Button::new(format!("prepare-direct-restore-{index}"))
+                            .ghost()
+                            .label("准备恢复这一项")
+                            .disabled(!available)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.begin_direct_restore(index, cx)
+                            })),
+                    );
+                }
+                history = history.child(row);
+            }
+            if next.is_empty() {
+                history = history.child(
+                    div()
+                        .whitespace_normal()
+                        .text_color(muted())
+                        .child("没有可以开始的新恢复尝试；如有冲突或不确定结果，请人工核对。"),
+                );
+            }
+        }
+        history.into_any_element()
     }
 }

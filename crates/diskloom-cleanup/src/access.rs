@@ -67,6 +67,17 @@ impl CleanupRequest {
         })
     }
 
+    /// Freeze an ordinary independent-distribution report. The journal's
+    /// existing GrantRef field is a descriptive local context identity,
+    /// not a sandbox grant, catalog record or bookmark.
+    pub fn new_local(key: RequestKey, plan: CleanupPlan) -> Result<Self, CleanupAccessError> {
+        let generation = plan
+            .report_revision()
+            .checked_add(1)
+            .ok_or(CleanupAccessError::InvalidRequest)?;
+        Self::new(key, GrantRef::local_report(generation), plan)
+    }
+
     /// Exact request identity.
     pub fn key(&self) -> RequestKey {
         self.key

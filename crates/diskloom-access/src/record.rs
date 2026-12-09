@@ -45,6 +45,18 @@ pub struct GrantRef {
     pub generation: u64,
 }
 
+impl GrantRef {
+    /// Create a descriptive identity for an ordinary local report. This
+    /// creates no catalog record, bookmark or broker permission; a broker
+    /// cannot use this freshly generated ID to start a scan.
+    pub fn local_report(generation: u64) -> Self {
+        Self {
+            id: GrantId::new(),
+            generation,
+        }
+    }
+}
+
 /// Public list entry. Its path is for display only; it cannot start a scan.
 #[derive(Clone)]
 pub struct GrantView {

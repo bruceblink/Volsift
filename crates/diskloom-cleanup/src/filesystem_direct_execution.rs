@@ -28,6 +28,45 @@ use sha2::{Digest, Sha256};
 use std::{ffi::OsStr, os::unix::fs::MetadataExt};
 use uuid::Uuid;
 
+/// Process-local guard for an actual directory picked in the ordinary
+/// desktop mode. A trusted UI must construct it from its native picker
+/// response; this guard adds no OS permission and is not a bookmark.
+pub struct LocalDirectorySelection {
+    chain: super::super::super::AbsoluteChain,
+    key: crate::access::RequestKey,
+    role: ScopeRole,
+}
+
+impl LocalDirectorySelection {
+    /// Pin every component of the actual selected directory, without links.
+    pub fn observe(
+        key: crate::access::RequestKey,
+        role: ScopeRole,
+        path: &std::path::Path,
+    ) -> Result<Self, CleanupAccessError> {
+        let chain = super::super::super::AbsoluteChain::open(path)
+            .map_err(|_| CleanupAccessError::ScopeDenied)?;
+        let selection = Self { chain, key, role };
+        selection.evidence()?;
+        Ok(selection)
+    }
+
+    /// Recheck the exact pinned identity, not a cached path observation.
+    pub fn evidence(&self) -> Result<ScopeEvidence, CleanupAccessError> {
+        self.chain
+            .revalidate()
+            .map_err(|_| CleanupAccessError::IdentityChanged)?;
+        let identity = &self.chain.root().identity;
+        Ok(ScopeEvidence {
+            key: self.key,
+            role: self.role,
+            path: self.chain.path.clone(),
+            device: identity.device,
+            inode: identity.inode,
+        })
+    }
+}
+
 /// Limit direct operations to the existing V1 + V2 restore history capacity.
 /// Larger reviewed selections must be split and independently confirmed.
 pub const MAX_DIRECT_CLEANUP_ITEMS: usize = MAX_CONTINUATION_ATTEMPTS as usize + 1;

@@ -7,6 +7,11 @@ compile_error!("mas-sandbox cannot be combined with synthetic UI acceptance fixt
 
 #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]
 mod acceptance;
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    not(feature = "mas-sandbox")
+))]
+mod cleanup_direct;
 mod cleanup_execution;
 mod cleanup_page;
 mod cleanup_review;
@@ -275,7 +280,8 @@ impl DiskloomApp {
     /// 新的扫描范围必须同时使旧报告和清理预览失效。
     #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     fn select_root(&mut self, path: PathBuf) {
-        if self.scanning || self.root_path.as_ref() == Some(&path) {
+        if self.scanning || self.cleanup_execution.running || self.root_path.as_ref() == Some(&path)
+        {
             return;
         }
         self.selected_volume = volume_for_path(&self.volumes, &path);
@@ -538,7 +544,7 @@ impl DiskloomApp {
     }
 
     fn update_cleanup_selection(&mut self, index: usize) {
-        if index >= self.findings.len() {
+        if self.cleanup_execution.running || index >= self.findings.len() {
             return;
         }
         self.invalidate_cleanup_review();
@@ -575,6 +581,7 @@ impl Default for DiskloomApp {
 
 impl Drop for DiskloomApp {
     fn drop(&mut self) {
+        self.cleanup_execution.cancel_pending();
         #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
         if let Some(control) = &self.scan_control {
             control.cancel();
