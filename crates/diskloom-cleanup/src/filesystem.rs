@@ -398,10 +398,10 @@ mod plan;
 pub use plan::{
     DurableCleanupJournal, DurableRestoreReport, JournalError, JournalItemState, JournalReport,
     JournalStatus, MoveOutcome, PlanLimits, PlanObservation, PlanPreflightError,
-    PreparedCleanupPlan, RecoveryAccessBackend, RecoveryContext, RecoveryDisposition,
-    RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
-    RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreInFlight, RestoreOutcome,
-    RestorePreview, RestoreRequest, RestoreState,
+    PreparedCleanupPlan, RecoveryAccessBackend, RecoveryContext, RecoveryCoordination,
+    RecoveryDisposition, RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest,
+    RecoveryReview, RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreHistory,
+    RestoreInFlight, RestoreOutcome, RestorePreview, RestoreRequest, RestoreState,
 };
 
 #[cfg(test)]

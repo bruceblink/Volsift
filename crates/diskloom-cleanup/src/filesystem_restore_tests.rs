@@ -425,3 +425,376 @@ fn restore_interruption_child() {
     .unwrap();
     std::process::exit(74);
 }
+
+#[test]
+fn coordinated_review_preserves_multiple_candidates_and_stops_after_one_attempt() {
+    use crate::filesystem::RecoveryCoordination;
+    let f = Fixture::new();
+    let mut writer = f.create().unwrap();
+    let entries: Vec<_> = writer.report().unwrap().entries().collect();
+    for (index, source, quarantine, _) in &entries {
+        writer.begin_move(*index).unwrap();
+        stdfs::create_dir_all(quarantine.parent().unwrap()).unwrap();
+        let from = AbsoluteChain::open(source.parent().unwrap()).unwrap();
+        let to = AbsoluteChain::open(quarantine.parent().unwrap()).unwrap();
+        fs::renameat_with(
+            &from.root().file,
+            source.file_name().unwrap(),
+            &to.root().file,
+            quarantine.file_name().unwrap(),
+            fs::RenameFlags::NOREPLACE,
+        )
+        .unwrap();
+        writer
+            .record_move_result(*index, MoveOutcome::VerifiedMoved)
+            .unwrap();
+    }
+    drop(writer);
+    let prior = stdfs::read(f.path()).unwrap();
+    let review = reviewed(&f);
+    assert_eq!(
+        review.coordination(),
+        RecoveryCoordination::AwaitingSelection
+    );
+    assert_eq!(
+        review.observed_quarantine_indices().collect::<Vec<_>>(),
+        vec![0, 1]
+    );
+    let req = restore_request(&review);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    let pending = session
+        .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+        .unwrap()
+        .begin()
+        .unwrap();
+    move_back(&entries[0].1, &entries[0].2);
+    assert_eq!(pending.finish().unwrap(), RestoreOutcome::ObservedRestored);
+    let side_bytes = stdfs::read(side(&f)).unwrap();
+    let report = reviewed(&f);
+    assert_eq!(report.coordination(), RecoveryCoordination::ExistingAttempt);
+    assert_eq!(
+        report.entries()[0].disposition,
+        RecoveryDisposition::ObservedRestored
+    );
+    assert_eq!(report.entries()[0].recorded_state, JournalItemState::Moved);
+    assert_eq!(
+        report.entries()[0].recorded_restore,
+        Some(RestoreState::Restored)
+    );
+    assert_eq!(
+        report.entries()[1].disposition,
+        RecoveryDisposition::ObservedInQuarantine
+    );
+    assert_eq!(
+        report.observed_quarantine_indices().collect::<Vec<_>>(),
+        vec![1]
+    );
+    assert_eq!(
+        report.restore_history().unwrap().sha256(),
+        digest(&side_bytes)
+    );
+    let key = RequestKey {
+        session_id: Uuid::new_v4(),
+        request_id: Uuid::new_v4(),
+    };
+    assert!(matches!(
+        RestoreRequest::new(key, &report, 1),
+        Err(RestoreError::InvalidRequest)
+    ));
+    assert_eq!(stdfs::read(f.path()).unwrap(), prior);
+    assert_eq!(stdfs::read(side(&f)).unwrap(), side_bytes);
+}
+
+#[test]
+fn uncertain_restore_location_review_never_converts_to_success_or_retry() {
+    use crate::filesystem::RecoveryCoordination;
+    for after_move in [false, true] {
+        let f = Fixture::new();
+        let (source, destination) = attempted_fixture(&f, true);
+        let prior = reviewed(&f);
+        let req = restore_request(&prior);
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        let pending = session
+            .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+            .unwrap()
+            .begin()
+            .unwrap();
+        if after_move {
+            move_back(&source, &destination);
+        }
+        drop(pending);
+        let bytes = stdfs::read(side(&f)).unwrap();
+        let report = reviewed(&f);
+        assert_eq!(
+            report.coordination(),
+            RecoveryCoordination::NeedsReconciliation
+        );
+        assert_eq!(
+            report.entries()[0].disposition,
+            RecoveryDisposition::RestoreUncertain
+        );
+        assert_eq!(
+            report.entries()[0].recorded_restore,
+            Some(RestoreState::Uncertain)
+        );
+        assert_eq!(
+            report.restore_history().unwrap().state(),
+            RestoreState::Uncertain
+        );
+        assert_eq!(
+            report.observed_quarantine_indices().collect::<Vec<_>>(),
+            if after_move { vec![] } else { vec![0] }
+        );
+        let key = RequestKey {
+            session_id: Uuid::new_v4(),
+            request_id: Uuid::new_v4(),
+        };
+        assert!(matches!(
+            RestoreRequest::new(key, &report, 0),
+            Err(RestoreError::InvalidRequest)
+        ));
+        assert_eq!(stdfs::read(side(&f)).unwrap(), bytes);
+        assert_eq!(source.exists(), after_move);
+        assert_eq!(destination.exists(), !after_move);
+    }
+}
+
+#[test]
+fn stopped_sidecar_and_contradictory_current_location_are_distinct() {
+    use crate::filesystem::RecoveryCoordination;
+    for with_intent in [false, true] {
+        let f = Fixture::new();
+        let (source, destination) = attempted_fixture(&f, true);
+        let prior = reviewed(&f);
+        let req = restore_request(&prior);
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        let attempt = session
+            .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+            .unwrap();
+        if with_intent {
+            assert_eq!(
+                attempt.begin().unwrap().finish().unwrap(),
+                RestoreOutcome::ObservedNotRestored
+            );
+        } else {
+            drop(attempt);
+        }
+        let report = reviewed(&f);
+        assert_eq!(report.coordination(), RecoveryCoordination::ExistingAttempt);
+        assert_eq!(
+            report.entries()[0].disposition,
+            RecoveryDisposition::RestoreStoppedInQuarantine
+        );
+        let bytes = stdfs::read(side(&f)).unwrap();
+        move_back(&source, &destination);
+        let report = reviewed(&f);
+        assert_eq!(
+            report.coordination(),
+            RecoveryCoordination::NeedsInvestigation
+        );
+        assert_eq!(
+            report.entries()[0].disposition,
+            RecoveryDisposition::Conflict
+        );
+        assert_eq!(stdfs::read(side(&f)).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn invalid_or_changed_sidecar_prevents_reconciliation_approval() {
+    for case in 0..3 {
+        let f = Fixture::new();
+        attempted_fixture(&f, true);
+        let prior = reviewed(&f);
+        if case != 0 {
+            let req = restore_request(&prior);
+            let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+            let mut backend = Backend::new(&f, req.authorization());
+            drop(
+                session
+                    .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+                    .unwrap()
+                    .begin()
+                    .unwrap(),
+            );
+        }
+        let req = request(&f);
+        let mut session = CleanupSession::new(req.key().session_id).unwrap();
+        let mut backend = Backend::new(&f, &req);
+        let path = side(&f);
+        if case == 2 {
+            stdfs::write(&path, b"corrupted sidecar").unwrap();
+        } else if case == 1 {
+            let bytes = stdfs::read(&path).unwrap();
+            let prefix = bytes
+                .split_inclusive(|&b| b == b'\n')
+                .next()
+                .unwrap()
+                .to_vec();
+            backend.after_review = Some(Box::new(move || stdfs::write(path, prefix).unwrap()));
+        } else {
+            backend.after_review = Some(Box::new(move || {
+                stdfs::write(path, b"unexpected sidecar").unwrap()
+            }));
+        }
+        let result = probe(&f, &mut session, &req, &mut backend);
+        if case == 2 {
+            assert!(matches!(result, Err(RecoveryError::Journal(_))));
+            assert!(backend.events().is_empty());
+        } else {
+            assert!(matches!(result, Err(RecoveryError::RestoreJournalChanged)));
+            assert_eq!(
+                backend.released(),
+                vec![ScopeRole::Destination, ScopeRole::Source]
+            );
+        }
+    }
+}
+
+#[test]
+fn coordinated_review_locks_both_logs_until_completion_or_denial() {
+    use crate::filesystem::RecoveryCoordination;
+    for decline in [false, true] {
+        let f = Fixture::new();
+        attempted_fixture(&f, true);
+        let prior = reviewed(&f);
+        let req = restore_request(&prior);
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        drop(
+            session
+                .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+                .unwrap()
+                .begin()
+                .unwrap(),
+        );
+        let original = stdfs::read(f.path()).unwrap();
+        let sidecar = stdfs::read(side(&f)).unwrap();
+        let review_request = request(&f);
+        let mut review_session = CleanupSession::new(review_request.key().session_id).unwrap();
+        let mut review_backend = Backend::new(&f, &review_request);
+        let store = f.store.clone();
+        let name = format!("{}.restore-v1", f.id);
+        let name_in_review = name.clone();
+        review_backend.after_review = Some(Box::new(move || {
+            // Try the sidecar directly: checking the public inspection API
+            // alone would only prove that the original journal is locked.
+            assert!(matches!(
+                open_file_sink(private_store(&store).unwrap(), name_in_review),
+                Err(JournalError::Unavailable)
+            ));
+        }));
+        if decline {
+            review_backend.fault = Fault::Decline;
+        }
+        let result = probe(
+            &f,
+            &mut review_session,
+            &review_request,
+            &mut review_backend,
+        );
+        if decline {
+            assert!(matches!(
+                result,
+                Err(RecoveryError::Access(CleanupAccessError::Cancelled))
+            ));
+        } else {
+            assert_eq!(
+                result.unwrap().coordination(),
+                RecoveryCoordination::NeedsReconciliation
+            );
+        }
+        assert_eq!(
+            review_backend.released(),
+            vec![ScopeRole::Destination, ScopeRole::Source]
+        );
+        // Both historical files must be independently readable after review.
+        assert!(f.read().is_ok());
+        let lock = open_file_sink(private_store(&f.store).unwrap(), name).unwrap();
+        assert_eq!(lock.read_bytes().unwrap(), sidecar);
+        drop(lock);
+        assert_eq!(stdfs::read(f.path()).unwrap(), original);
+        assert!(matches!(
+            probe(
+                &f,
+                &mut review_session,
+                &review_request,
+                &mut review_backend
+            ),
+            Err(RecoveryError::Access(CleanupAccessError::Replay))
+        ));
+    }
+}
+
+#[test]
+fn sidecar_alias_or_same_bytes_replacement_never_passes_review() {
+    for case in 0..3 {
+        let f = Fixture::new();
+        attempted_fixture(&f, true);
+        let prior = reviewed(&f);
+        let req = restore_request(&prior);
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        drop(
+            session
+                .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+                .unwrap()
+                .begin()
+                .unwrap(),
+        );
+        let original = stdfs::read(f.path()).unwrap();
+        let path = side(&f);
+        let bytes = stdfs::read(&path).unwrap();
+        let other = f.store.join("retained-original");
+        let review_request = request(&f);
+        let mut review_session = CleanupSession::new(review_request.key().session_id).unwrap();
+        let mut review_backend = Backend::new(&f, &review_request);
+        match case {
+            0 => {
+                stdfs::rename(&path, &other).unwrap();
+                std::os::unix::fs::symlink(&other, &path).unwrap();
+            }
+            1 => stdfs::hard_link(&path, &other).unwrap(),
+            _ => {
+                let path = path.clone();
+                let other = other.clone();
+                let bytes = bytes.clone();
+                review_backend.after_review = Some(Box::new(move || {
+                    use std::io::Write;
+                    use std::os::unix::fs::OpenOptionsExt;
+                    stdfs::rename(&path, &other).unwrap();
+                    let mut replacement = stdfs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&path)
+                        .unwrap();
+                    replacement.write_all(&bytes).unwrap();
+                }));
+            }
+        }
+        assert!(matches!(
+            probe(
+                &f,
+                &mut review_session,
+                &review_request,
+                &mut review_backend
+            ),
+            Err(RecoveryError::Journal(_))
+        ));
+        if case < 2 {
+            assert!(review_backend.events().is_empty());
+        } else {
+            assert_eq!(
+                review_backend.released(),
+                vec![ScopeRole::Destination, ScopeRole::Source]
+            );
+        }
+        assert_eq!(stdfs::read(f.path()).unwrap(), original);
+        assert_eq!(stdfs::read(&path).unwrap(), bytes);
+        assert_eq!(stdfs::read(&other).unwrap(), bytes);
+    }
+}

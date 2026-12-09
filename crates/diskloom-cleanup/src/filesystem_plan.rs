@@ -638,10 +638,10 @@ impl PreparedCleanupPlan {
 mod journal;
 pub use journal::{
     DurableCleanupJournal, DurableRestoreReport, JournalError, JournalItemState, JournalReport,
-    JournalStatus, MoveOutcome, RecoveryAccessBackend, RecoveryContext, RecoveryDisposition,
-    RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
-    RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreInFlight, RestoreOutcome,
-    RestorePreview, RestoreRequest, RestoreState,
+    JournalStatus, MoveOutcome, RecoveryAccessBackend, RecoveryContext, RecoveryCoordination,
+    RecoveryDisposition, RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest,
+    RecoveryReview, RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreHistory,
+    RestoreInFlight, RestoreOutcome, RestorePreview, RestoreRequest, RestoreState,
 };
 
 #[cfg(test)]
