@@ -5,22 +5,38 @@ on:
     branches: [main]
     paths:
       - 'crates/diskloom-cleanup/**'
-      - 'docs/qa/p4-b1/**'
+      - 'docs/qa/p4-b1/**/*.py'
+      - 'docs/qa/p4-b1/**/*.sh'
+      - 'docs/qa/p4-b1/fixtures/**'
+      - 'crates/diskloom-cli/**'
+      - 'packaging/macos/check-entitlements.py'
+      - 'packaging/macos/entitlements/**'
       - 'crates/diskloom-access/**'
       - 'crates/diskloom-core/**'
       - 'crates/diskloom-scanner/**'
       - 'crates/diskloom-rules/**'
       - 'Cargo.toml'
+      - '**/Cargo.toml'
       - 'Cargo.lock'
+      - '.cargo/**'
+      - 'rust-toolchain*'
       - '.github/workflows/p4-b1-cleanup-contract.yml'
+      - '.github/actions/**'
+      - '.github/scripts/**'
+      - '!**/*.md'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   RUST_TOOLCHAIN: '1.99.1'
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
 
 jobs:
   portable-contract:
@@ -40,24 +56,31 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust
         run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          if [ "$RUNNER_OS" = Linux ]; then
+            rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          else
+            rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          fi
           rustc +"$RUST_TOOLCHAIN" -Vv
-      - name: Portable dual-scope preflight with deterministic fake backend
+      - name: Linux complete cleanup and scan-access regressions
+        if: runner.os == 'Linux'
+        run: |
+          cargo +"$RUST_TOOLCHAIN" fmt --all -- --check
+          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup -p diskloom-access -p diskloom-core -p diskloom-scanner -p diskloom-cli -p diskloom-rules -- --nocapture
+          cargo +"$RUST_TOOLCHAIN" clippy --locked -p diskloom-cleanup --all-targets --no-deps -- -D warnings
+          python3 packaging/macos/check-entitlements.py
+      - name: macOS authorization, filesystem, plan and journal contracts
+        if: runner.os == 'macOS'
+        run: |
+          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib -- access::tests:: filesystem::tests:: filesystem::plan::tests:: filesystem::plan::journal:: --nocapture
+      - name: Windows portable dual-scope preflight
+        if: runner.os == 'Windows'
         run: |
           cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib access::tests::
-      - name: Handle-relative filesystem and atomic no-replace fixture tests
-        if: runner.os == 'Linux' || runner.os == 'macOS'
-        run: |
-          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib filesystem::tests:: -- --nocapture
-      - name: Plan-wide identity, rule and inventory preflight
-        if: runner.os == 'Linux' || runner.os == 'macOS'
-        run: |
-          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib filesystem::plan::tests:: -- --nocapture
       - name: Real plan mount-boundary fixture
         if: runner.os == 'Linux' || runner.os == 'macOS'
         run: |
           python3 -B docs/qa/p4-b1/test-plan-mounts.py
-          cargo +"$RUST_TOOLCHAIN" build --locked -p diskloom-cleanup --example p4_b1_mount_probe
           receipt="$RUNNER_TEMP/diskloom-plan-mounts.json"
           if [ "$(uname -s)" = Linux ] && ! unshare --user --map-root-user --mount --propagation private true 2>"$RUNNER_TEMP/plan-namespace-error.txt"; then
             # The actual same-device cases are separately recorded from an
@@ -66,6 +89,7 @@ jobs:
             python3 -c 'import json, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(json.dumps({"status":"not_run_environment","reason":pathlib.Path(sys.argv[2]).read_text()}, indent=2)+"\n")' "$receipt" "$RUNNER_TEMP/plan-namespace-error.txt"
             echo "::warning::Runner denied private user/mount namespace; actual mount probe not run"
           else
+            cargo +"$RUST_TOOLCHAIN" build --locked -p diskloom-cleanup --example p4_b1_mount_probe
             python3 -B docs/qa/p4-b1/check-plan-mounts.py --probe target/debug/examples/p4_b1_mount_probe --output "$receipt"
           fi
       - name: Preserve actual plan mount-boundary evidence
@@ -76,16 +100,5 @@ jobs:
           path: ${{ runner.temp }}/diskloom-plan-mounts.json
           if-no-files-found: warn
           retention-days: 14
-      - name: Durable move and restore journals, recovery review and process interruption fixtures
-        if: runner.os == 'Linux' || runner.os == 'macOS'
-        run: |
-          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib filesystem::plan::journal:: -- --nocapture
-      - name: Existing Linux cleanup and scan-access regressions
-        if: runner.os == 'Linux'
-        run: |
-          cargo +"$RUST_TOOLCHAIN" fmt --all -- --check
-          cargo +"$RUST_TOOLCHAIN" clippy --locked -p diskloom-cleanup --all-targets --no-deps -- -D warnings
-          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup -p diskloom-access -p diskloom-core -p diskloom-scanner -p diskloom-cli -p diskloom-rules
-          python3 packaging/macos/check-entitlements.py
       - name: Record acceptance boundary
         run: echo "Portable authorization preflight, isolated Unix filesystem and journal fixtures only; no native write scope, trusted IPC, production move integration or permission change."
