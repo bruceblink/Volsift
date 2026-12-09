@@ -2588,3 +2588,279 @@ fn full_global_reservation_allows_retention_but_does_not_release_a_slot() {
         Err(JournalError::Budget)
     ));
 }
+
+use crate::filesystem::DurableJournalArchive;
+
+fn archive_directory(f: &Fixture) -> PathBuf {
+    let path = f.store.with_file_name("archive");
+    stdfs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+    path
+}
+
+fn archive_path(f: &Fixture, archive: &Path) -> PathBuf {
+    archive.join(format!("{}.archive-v1", f.id))
+}
+
+fn sealed_fixture(f: &Fixture, restored: bool) -> DurableRetentionSeal {
+    if restored {
+        restore_every_candidate(f);
+    } else {
+        stopped_without_move(f);
+    }
+    let req = retention_request(&reviewed(f));
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(f, req.authorization());
+    seal(f, &mut session, &req, &mut backend).unwrap()
+}
+
+fn archive_create(
+    f: &Fixture,
+    archive: &Path,
+    seal: &DurableRetentionSeal,
+) -> Result<DurableJournalArchive, RecoveryError> {
+    DurableJournalArchive::create(&f.store, archive, seal, &CancellationToken::new())
+}
+
+#[test]
+fn archive_contains_exact_complete_history_and_reopens_without_active_store() {
+    for restored in [false, true] {
+        let f = Fixture::with_count(3);
+        let seal = sealed_fixture(&f, restored);
+        let archive = archive_directory(&f);
+        let mut paths = vec![f.path()];
+        if restored {
+            paths.extend([side(&f), continuation_path(&f, 1), continuation_path(&f, 2)]);
+        }
+        paths.push(seal_path(&f));
+        let original: Vec<_> = paths.iter().map(|p| stdfs::read(p).unwrap()).collect();
+        let inventory = store_inventory(&f).unwrap();
+        let bundle = archive_create(&f, &archive, &seal).unwrap();
+        let path = archive_path(&f, &archive);
+        let bytes = stdfs::read(&path).unwrap();
+        assert_eq!(bundle.seal(), &seal);
+        assert_eq!(bundle.logical_bytes(), bytes.len() as u64);
+        assert_eq!(bundle.sha256(), digest(&bytes));
+        assert!(bytes.len() <= DurableJournalArchive::MAX_BUNDLE_BYTES);
+        let mut data = &bytes[b"VOLSIFT-ARCHIVE-V1\n".len()..];
+        assert_eq!(&data[..16], f.id.as_bytes());
+        data = &data[16..];
+        assert_eq!(
+            u32::from_be_bytes(data[..4].try_into().unwrap()) as usize,
+            original.len()
+        );
+        data = &data[4..];
+        for part in &original {
+            let len = u32::from_be_bytes(data[..4].try_into().unwrap()) as usize;
+            assert_eq!(len, part.len());
+            assert_eq!(&data[4..4 + len], part);
+            data = &data[4 + len..];
+        }
+        assert_eq!(data, digest(&bytes[..bytes.len() - 64]).as_bytes());
+        assert_eq!(store_inventory(&f).unwrap(), inventory);
+        for (p, expected) in paths.iter().zip(&original) {
+            assert_eq!(stdfs::read(p).unwrap(), *expected);
+        }
+        assert!(archive_create(&f, &archive, &seal).is_err());
+        assert_eq!(stdfs::read(&path).unwrap(), bytes);
+        // Simulate disappearance of the active history, inside the fixture.
+        // The archive is independently readable using the saved digest.
+        stdfs::rename(&f.store, f.store.with_file_name("retained-offline")).unwrap();
+        assert_eq!(
+            DurableJournalArchive::inspect_existing(
+                &archive,
+                f.id,
+                bundle.sha256(),
+                &CancellationToken::new()
+            )
+            .unwrap(),
+            bundle
+        );
+    }
+}
+
+#[test]
+fn archive_rejects_stale_seal_and_missing_history_without_destination_creation() {
+    let f = Fixture::with_count(3);
+    let seal = sealed_fixture(&f, true);
+    let archive = archive_directory(&f);
+    let tail = continuation_path(&f, 2);
+    let original = stdfs::read(&tail).unwrap();
+    stdfs::write(&tail, &original[..original.len() - 1]).unwrap();
+    assert!(archive_create(&f, &archive, &seal).is_err());
+    assert!(!archive_path(&f, &archive).exists());
+    stdfs::write(&tail, original).unwrap();
+    let path = seal_path(&f);
+    let original = stdfs::read(&path).unwrap();
+    stdfs::write(&path, b"").unwrap();
+    assert!(archive_create(&f, &archive, &seal).is_err());
+    assert!(!archive_path(&f, &archive).exists());
+    stdfs::write(&path, original).unwrap();
+    let wrong = Fixture::new();
+    let wrong_seal = sealed_fixture(&wrong, false);
+    assert!(archive_create(&f, &archive, &wrong_seal).is_err());
+    assert_eq!(stdfs::read_dir(&archive).unwrap().count(), 0);
+    assert!(archive_create(&f, &archive, &seal).is_ok());
+}
+
+#[test]
+fn archive_target_must_be_disjoint_private_and_not_a_link() {
+    let f = Fixture::new();
+    let seal = sealed_fixture(&f, false);
+    let archive = archive_directory(&f);
+    for path in [&f.store, &f.source, &f.quarantine] {
+        assert!(archive_create(&f, path, &seal).is_err());
+    }
+    let nested = f.source.join("private-archive");
+    stdfs::DirBuilder::new()
+        .mode(0o700)
+        .create(&nested)
+        .unwrap();
+    assert!(archive_create(&f, &nested, &seal).is_err());
+    assert_eq!(stdfs::read_dir(&nested).unwrap().count(), 0);
+    let alias = archive.with_file_name("archive-alias");
+    symlink(&archive, &alias).unwrap();
+    assert!(archive_create(&f, &alias, &seal).is_err());
+    stdfs::set_permissions(&archive, stdfs::Permissions::from_mode(0o755)).unwrap();
+    assert!(archive_create(&f, &archive, &seal).is_err());
+    stdfs::set_permissions(&archive, stdfs::Permissions::from_mode(0o700)).unwrap();
+    assert!(archive_create(&f, &archive, &seal).is_ok());
+}
+
+#[test]
+fn archive_rejects_corruption_even_with_recomputed_outer_checksum() {
+    let f = Fixture::with_count(3);
+    let seal = sealed_fixture(&f, true);
+    let archive = archive_directory(&f);
+    let bundle = archive_create(&f, &archive, &seal).unwrap();
+    let path = archive_path(&f, &archive);
+    let bytes = stdfs::read(&path).unwrap();
+    let check = |expected: &str| {
+        DurableJournalArchive::inspect_existing(&archive, f.id, expected, &CancellationToken::new())
+    };
+    assert!(check(&"0".repeat(64)).is_err());
+    let header = b"VOLSIFT-ARCHIVE-V1\n".len() + 16;
+    for change in 0..5 {
+        let mut altered = bytes[..bytes.len() - 64].to_vec();
+        match change {
+            0 => altered[0] ^= 1,
+            1 => altered[header..header + 4].copy_from_slice(&u32::MAX.to_be_bytes()),
+            2 => altered[header + 4..header + 8].copy_from_slice(&u32::MAX.to_be_bytes()),
+            3 => altered[header + 8] ^= 1, // exact move journal bytes
+            _ => altered.push(0),          // unexpected trailing data
+        }
+        let checksum = digest(&altered);
+        altered.extend_from_slice(checksum.as_bytes());
+        stdfs::write(&path, &altered).unwrap();
+        assert!(check(&digest(&altered)).is_err());
+        assert!(check(bundle.sha256()).is_err());
+    }
+    stdfs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(check(bundle.sha256()).is_err());
+    stdfs::write(&path, &bytes).unwrap();
+    assert_eq!(check(bundle.sha256()).unwrap(), bundle);
+}
+
+#[test]
+fn archive_rejects_incomplete_alias_and_busy_destination_without_overwrite() {
+    let f = Fixture::new();
+    let seal = sealed_fixture(&f, false);
+    let archive = archive_directory(&f);
+    let path = archive_path(&f, &archive);
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    assert!(DurableJournalArchive::create(&f.store, &archive, &seal, &cancel).is_err());
+    assert!(!path.exists());
+    let active = open_file_sink(private_store(&f.store).unwrap(), filename(f.id)).unwrap();
+    assert!(archive_create(&f, &archive, &seal).is_err());
+    drop(active);
+    let root = private_store(&archive).unwrap();
+    let guard = inventory::StoreAdmission::lock(&root).unwrap();
+    assert!(archive_create(&f, &archive, &seal).is_err());
+    drop(guard);
+    make_private_file(&path, b"incomplete");
+    assert!(archive_create(&f, &archive, &seal).is_err());
+    assert_eq!(stdfs::read(&path).unwrap(), b"incomplete");
+    assert!(
+        DurableJournalArchive::inspect_existing(
+            &archive,
+            f.id,
+            &digest(b"incomplete"),
+            &CancellationToken::new()
+        )
+        .is_err()
+    );
+    stdfs::remove_file(&path).unwrap();
+    symlink(seal_path(&f), &path).unwrap();
+    assert!(archive_create(&f, &archive, &seal).is_err());
+    assert!(
+        DurableJournalArchive::inspect_existing(
+            &archive,
+            f.id,
+            &"0".repeat(64),
+            &CancellationToken::new()
+        )
+        .is_err()
+    );
+    stdfs::remove_file(&path).unwrap();
+    let bundle = archive_create(&f, &archive, &seal).unwrap();
+    let alias = archive.join(format!("{}.archive-v1", Uuid::new_v4()));
+    stdfs::hard_link(&path, &alias).unwrap();
+    assert!(
+        DurableJournalArchive::inspect_existing(
+            &archive,
+            f.id,
+            bundle.sha256(),
+            &CancellationToken::new()
+        )
+        .is_err()
+    );
+    stdfs::remove_file(alias).unwrap();
+    assert!(
+        DurableJournalArchive::inspect_existing(
+            &archive,
+            f.id,
+            bundle.sha256(),
+            &CancellationToken::new()
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn archive_quota_counts_incomplete_bundles_and_does_not_release_active_slots() {
+    let f = Fixture::new();
+    let seal = sealed_fixture(&f, false);
+    let archive = archive_directory(&f);
+    assert_eq!(DurableJournalArchive::MAX_BUNDLES, 42);
+    let active = store_inventory(&f).unwrap();
+    for _ in 0..DurableJournalArchive::MAX_BUNDLES {
+        make_private_file(&archive.join(format!("{}.archive-v1", Uuid::new_v4())), b"");
+    }
+    assert!(matches!(
+        archive_create(&f, &archive, &seal),
+        Err(RecoveryError::Journal(JournalError::Budget))
+    ));
+    assert!(!archive_path(&f, &archive).exists());
+    let one = stdfs::read_dir(&archive)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    stdfs::remove_file(one).unwrap(); // synthetic quota fixture only
+    let bundle = archive_create(&f, &archive, &seal).unwrap();
+    assert_eq!(
+        stdfs::read_dir(&archive).unwrap().count(),
+        DurableJournalArchive::MAX_BUNDLES
+    );
+    assert_eq!(store_inventory(&f).unwrap(), active);
+    assert!(
+        DurableJournalArchive::inspect_existing(
+            &archive,
+            f.id,
+            bundle.sha256(),
+            &CancellationToken::new()
+        )
+        .is_ok()
+    );
+}

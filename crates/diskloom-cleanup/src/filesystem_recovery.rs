@@ -1131,4 +1131,6 @@ pub use reconciliation::{
 #[path = "filesystem_retention.rs"]
 mod retention;
 pub(super) use retention::ensure_unsealed;
-pub use retention::{DurableRetentionSeal, RetentionAccessBackend, RetentionRequest};
+pub use retention::{
+    DurableJournalArchive, DurableRetentionSeal, RetentionAccessBackend, RetentionRequest,
+};
