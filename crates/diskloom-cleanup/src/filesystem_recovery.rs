@@ -743,13 +743,6 @@ impl LockedRestoreHistory {
             result.continuations.push(evidence);
             result.continuation_files.push(file);
         }
-        // A reconciliation observation belongs only to an uncertain V1
-        // attempt. It is never evidence to advance a successful prefix.
-        if !result.continuations.is_empty()
-            && sidecar_present(locked, &reconciliation::filename(id))?
-        {
-            return Err(JournalError::InvalidLog.into());
-        }
         result.revalidate(locked, historical)?;
         Ok(result)
     }
@@ -841,8 +834,19 @@ impl LockedRestoreHistory {
                 return Err(RecoveryError::RestoreJournalChanged);
             }
         }
-        if (!self.continuations.is_empty() || matches!(live, Some(Some(_))))
-            && sidecar_present(locked, &reconciliation::filename(historical.operation_id()))?
+        // A V1 observation receipt is evidence that an uncertain V1
+        // restore already existed. Never treat an orphaned receipt as an
+        // unused operation, or allow a receipt beside a successful prefix.
+        // Check again throughout preparation and the live writer lifetime.
+        // Existing (even malformed) observations beside an uncertain V1
+        // remain inspectable without granting any retry.
+        if sidecar_present(locked, &reconciliation::filename(historical.operation_id()))?
+            && (self
+                .history
+                .as_ref()
+                .is_none_or(|h| h.state != RestoreState::Uncertain)
+                || !self.continuations.is_empty()
+                || live.is_some())
         {
             return Err(RecoveryError::RestoreJournalChanged);
         }

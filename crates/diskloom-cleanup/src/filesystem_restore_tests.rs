@@ -1584,3 +1584,98 @@ fn continuation_interruption_child() {
     .unwrap();
     std::process::exit(75);
 }
+
+#[test]
+fn orphaned_reconciliation_receipt_blocks_fresh_and_stale_restore_requests() {
+    let f = Fixture::new();
+    let (source, quarantine) = attempted_fixture(&f, true);
+    let initial_review = reviewed(&f);
+    let first = restore_request(&initial_review);
+    let stale = restore_request(&initial_review);
+    let mut session = CleanupSession::new(first.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, first.authorization());
+    let pending = session
+        .prepare_restore(&f.store, &first, &mut backend, &CancellationToken::new())
+        .unwrap()
+        .begin()
+        .unwrap();
+    drop(pending);
+    let prior = reviewed(&f);
+    let reconcile_request = new_reconciliation(&prior);
+    let mut session =
+        CleanupSession::new(reconcile_request.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, reconcile_request.authorization());
+    reconcile(&f, &mut session, &reconcile_request, &mut backend).unwrap();
+    let receipt_bytes = stdfs::read(reconciliation_path(&f)).unwrap();
+    let historical_bytes = stdfs::read(f.path()).unwrap();
+
+    // Simulate unexpected loss of the original restore log inside the
+    // synthetic private store. Its independently durable receipt survives.
+    stdfs::remove_file(side(&f)).unwrap();
+    let req = request(&f);
+    let mut session = CleanupSession::new(req.key().session_id).unwrap();
+    let mut backend = Backend::new(&f, &req);
+    assert!(probe(&f, &mut session, &req, &mut backend).is_err());
+    assert!(backend.events().is_empty());
+
+    let mut session = CleanupSession::new(stale.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, stale.authorization());
+    assert!(
+        session
+            .prepare_restore(&f.store, &stale, &mut backend, &CancellationToken::new())
+            .is_err()
+    );
+    assert!(backend.events().is_empty());
+    assert!(!side(&f).exists());
+    assert_eq!(stdfs::read(reconciliation_path(&f)).unwrap(), receipt_bytes);
+    assert_eq!(stdfs::read(f.path()).unwrap(), historical_bytes);
+    assert!(quarantine.exists() && !source.exists());
+}
+
+#[test]
+fn reconciliation_name_appearing_during_first_restore_confirmation_blocks_creation() {
+    let f = Fixture::new();
+    let (source, quarantine) = attempted_fixture(&f, true);
+    let review = reviewed(&f);
+    let req = restore_request(&review);
+    let path = reconciliation_path(&f);
+    let inserted = path.clone();
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    backend.after_review = Some(Box::new(move || {
+        stdfs::write(inserted, b"unexpected existing observation").unwrap();
+    }));
+    assert!(
+        session
+            .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+            .is_err()
+    );
+    assert_eq!(backend.audit.active.get(), 0);
+    assert!(!side(&f).exists());
+    assert_eq!(
+        stdfs::read(path).unwrap(),
+        b"unexpected existing observation"
+    );
+    assert!(quarantine.exists() && !source.exists());
+}
+
+#[test]
+fn incompatible_reconciliation_receipt_blocks_successful_prefix_review() {
+    let f = Fixture::with_count(3);
+    let entries = move_all(&f);
+    complete_first(&f, &entries);
+    let first = stdfs::read(side(&f)).unwrap();
+    let path = reconciliation_path(&f);
+    stdfs::write(&path, b"unexpected receipt beside successful history").unwrap();
+    let req = request(&f);
+    let mut session = CleanupSession::new(req.key().session_id).unwrap();
+    let mut backend = Backend::new(&f, &req);
+    assert!(probe(&f, &mut session, &req, &mut backend).is_err());
+    assert!(backend.events().is_empty());
+    assert_eq!(stdfs::read(side(&f)).unwrap(), first);
+    assert_eq!(
+        stdfs::read(path).unwrap(),
+        b"unexpected receipt beside successful history"
+    );
+    assert!(entries[1].2.exists() && !entries[1].1.exists());
+}
