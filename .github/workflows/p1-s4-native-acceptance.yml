@@ -158,8 +158,8 @@ jobs:
           cache-workspace-crates: 'false'
           cache-on-failure: 'false'
           save-if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
-      - name: Native scanner, CLI and bookmark-bridge tests
-        run: cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-core -p diskloom-scanner -p diskloom-cli -p diskloom-access -p diskloom-access-macos
+      - name: Native scanner, CLI and access regressions
+        run: cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-core -p diskloom-scanner -p diskloom-cli -p diskloom-access
       - name: Native unprivileged permission regressions
         run: |
           test "$(id -u)" -ne 0
@@ -179,26 +179,11 @@ jobs:
           path: ${{ runner.temp }}/diskloom-macos-mounted-volume.json
           if-no-files-found: warn
           retention-days: 14
-      - name: Actual ad-hoc signed read-only sandbox denial
-        run: |
-          python3 docs/qa/p1-s4-native/test-macos-sandbox.py
-          cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-access-macos --example p1_s4_sandbox_probe
-          python3 docs/qa/p1-s4-native/check-macos-sandbox.py \
-            --probe target/release/examples/p1_s4_sandbox_probe \
-            --output "$RUNNER_TEMP/diskloom-macos-sandbox.json"
-      - name: Preserve signed sandbox probe evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: p1-s4-macos-sandbox
-          path: ${{ runner.temp }}/diskloom-macos-sandbox.json
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Native desktop MAS build and tests
+      - name: Native desktop independent-distribution build and tests
         run: |
           python3 packaging/macos/check-entitlements.py
-          cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-desktop --no-default-features --features mas-sandbox --lib
-          cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --no-default-features --features mas-sandbox
+          cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-desktop --no-default-features --lib
+          cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --no-default-features
           shasum -a 256 target/release/volsift-desktop
       - name: Native accessibility window interaction
         run: |
@@ -219,7 +204,7 @@ jobs:
           retention-days: 14
       - name: Record scope of automated evidence
         run: |
-          echo "Native build/regression, mounted volume, isolated signed denial and unsandboxed native accessibility fixture. Production sandbox picker/bookmark lifecycle, physical input latency, and visual acceptance remain separate."
+          echo "Default independent-distribution build/regression, actual mounted-volume boundary and native accessibility fixture. Optional sandbox compatibility, Developer ID signing/notarization, physical input latency and final visual acceptance are separate."
   windows-native:
     name: Windows native scanner and desktop build
     runs-on: windows-2025

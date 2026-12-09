@@ -4,7 +4,7 @@
 
 Volsift 是一个本地优先的跨平台磁盘空间分析工具。通过目录容量可视化、开发产物识别和可复核的清理计划，帮助用户了解存储空间的使用情况。名称来自 Volume（存储卷）与 Sift（筛选、辨识）。
 
-项目以 macOS 为优先平台，采用 Rust 和 GPUI Kit 实现原生桌面界面，并提供只读命令行扫描。安全清理执行需要独立写授权及验收，当前不属于 macOS 沙箱扫描版本的可用功能。
+项目以 macOS 为优先平台，采用 Rust 和 GPUI Kit 实现原生桌面界面，并提供只读命令行扫描。2026-12-09 确定采用 macOS 独立分发，不上架 Mac App Store。正式发行采用 Developer ID 签名、Hardened Runtime 和 Apple 公证；开发主线集中于安全清理与恢复。
 
 - [项目仓库](https://github.com/bruceblink/Volsift)
 - [开发路线图](docs/prototype-feature-roadmap.md)
@@ -83,17 +83,17 @@ packaging/macos/build-debug-app.sh --open
 
 编码保留原始单元的顺序和前导零，不是可直接粘贴至文件管理器的路径，也不是 Shell 命令。恢复时应按平台前缀解析固定宽度的单元，并在 Unix 使用 `OsStringExt::from_vec`，在 Windows 使用 `OsStringExt::from_wide`。应用不执行解码后的路径，也不增加任何文件操作权限。
 
-## macOS 沙箱支持
+## macOS 独立分发
 
-默认桌面构建用于普通跨平台开发与扫描，仍保留尚未完成安全验收的历史清理入口。需要 macOS App Sandbox 时，在原生 macOS 上使用现有独立特性（历史名称 mas-sandbox）：
+Volsift 不上架 Mac App Store。正式版本使用默认桌面构建，不要求启用 App Sandbox。规划采用独立官网销售、Developer ID Application 签名、Hardened Runtime、Apple 公证和 DMG 分发；后续可接入 FastSpring 支付及 Homebrew Cask 安装。购买平台、证书、签名、公证和发布尚未实施或验收，不属于本次发行策略切换。
 
-```text
-cargo build --locked -p diskloom-desktop --features mas-sandbox
+```bash
+cargo build --locked --release -p diskloom-desktop --no-default-features
 ```
 
-该配置仅接受保存的只读安全书签，支持显式添加目录、手动选择、重新授权、取消和移除本应用授权。不能与 ui-acceptance 合成夹具同时启用，不得给默认普通路径扫描版本使用沙箱 Entitlement。编译特性本身不启用操作系统沙箱；真实 App Sandbox 及授权生命周期仍需在带正确 Entitlement 的原生应用中验收。packaging/macos/build-mas-candidate.sh 生成未签名 Volsift.app 沙箱配置候选，不是已通过发行验收的应用。
+普通 OS 权限仍受 macOS TCC、SIP、文件所有权和 ACL 限制。安全清理必须独立选择源与同卷隔离区、明确执行确认、实时身份检查、禁止覆盖移动、持久化收据及重新确认恢复；不自动提权或删除。
 
-详见 [macOS 文件访问授权架构与实现](docs/macos-file-access.md)。
+历史 `mas-sandbox` 只读书签支持与 `packaging/macos/build-mas-candidate.sh` 保留为可选兼容/研究配置，不再作为发行路线或日常 CI 门槛；该配置继续禁止清理执行，不允许静默回退至普通路径权限。历史 ADR 和证据保留。详见 [macOS 文件访问授权架构与实现](docs/macos-file-access.md)。
 
 ## 验证
 
@@ -109,7 +109,7 @@ cargo test --workspace
 
 当前已提供只读清单计划与独立复核。计划冻结根目录、原报告索引、候选快照和回收站/隔离区规划选项；修改选择、报告、目标或授权后需要重新复核。不完整报告、失效索引、范围外或重叠路径等情况会阻止复核。确认只记录本会话“已复核”，不执行文件操作，也不提供写权限。
 
-真实清理执行必须单独设计和验收：取得显式写权限，重新检查实时路径及文件身份，独立确认后移入系统回收站或隔离区，随后重新扫描并记录结果与审计事件。注册表、驱动、系统目录瘦身和任何提权操作不属于当前计划。详见[清理计划与复核契约](docs/prototype-feature-roadmap.md)。
+真实清理执行必须独立验收：普通当前用户权限下重新检查实时路径及文件身份，取得独立执行确认后移入明确选择的同卷隔离区，随后重新扫描并记录结果与审计事件。系统回收站另行实现；禁止借助普通路径模拟系统回收站。注册表、驱动、系统目录瘦身和任何提权操作不属于当前计划。详见[清理计划与复核契约](docs/prototype-feature-roadmap.md)。
 
 
 ## 原生界面阶段验收
