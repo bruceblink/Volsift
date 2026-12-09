@@ -3,7 +3,7 @@
 //! this is not an external anti-rollback or cryptographic authentication anchor.
 
 use super::super::super::super::super::PreparedCleanupPlan;
-use super::super::super::super::{DurableCleanupJournal, frame};
+use super::super::super::super::{ConfiguredJournalStore, DurableCleanupJournal, frame};
 use super::{
     AbsoluteChain, CancellationToken, DurableJournalArchive, DurableRetentionSeal, JournalError,
     RecoveryError, StoreAdmission, archive_name, chain_overlaps, check_directory, check_file,
@@ -157,31 +157,24 @@ impl DurableArchiveIndex {
 
     /// Explicitly register a verified archive in a third, separately
     /// provisioned private directory. No original bytes or quota released.
-    /// The caller supplies the trusted active/archive/index roots. Registration
+    /// The caller supplies the pinned trusted startup configuration. Registration
     /// checks the live sealed history and holds the archive file lock through
     /// create-new, synchronization, readback and repeat verification.
     pub fn register(
-        active: &Path,
-        archive: &Path,
-        index: &Path,
+        config: &ConfiguredJournalStore,
         expected: &DurableJournalArchive,
         cancellation: &CancellationToken,
     ) -> Result<Self, RecoveryError> {
         super::super::super::check_cancel(cancellation)?;
         let id = expected.seal().operation_id();
-        let active_store = private_store(active)?;
-        let archive_store = private_store(archive)?;
-        let index_store = private_store(index)?;
-        if chain_overlaps(&active_store, &archive_store)
-            || chain_overlaps(&active_store, &index_store)
-            || chain_overlaps(&archive_store, &index_store)
-        {
-            return Err(JournalError::InvalidStore.into());
-        }
-
-        if DurableRetentionSeal::inspect_existing(active, id)? != *expected.seal() {
+        config.revalidate()?;
+        let active_store = ConfiguredJournalStore::reopen(&config.active)?;
+        let archive_store = ConfiguredJournalStore::reopen(&config.archive)?;
+        let index_store = ConfiguredJournalStore::reopen(&config.index)?;
+        if DurableRetentionSeal::inspect_existing(&active_store.path, id)? != *expected.seal() {
             return Err(invalid());
         }
+        config.revalidate()?;
         let archive_file = open_archive(&archive_store, archive_name(id), false)?;
         let bytes = archive_file.read()?;
         if digest(&bytes) != expected.sha256() || bytes.len() as u64 != expected.logical_bytes() {
@@ -203,6 +196,7 @@ impl DurableArchiveIndex {
             return Err(invalid());
         }
 
+        config.revalidate()?;
         let mut file = create_named(
             &index_store,
             id,
@@ -232,6 +226,7 @@ impl DurableArchiveIndex {
             {
                 return Err(invalid());
             }
+            config.revalidate()?;
             super::super::super::check_cancel(cancellation)?;
             Ok(())
         };
@@ -308,32 +303,26 @@ impl DurableArchiveIndex {
 }
 
 impl DurableCleanupJournal {
-    /// Index-aware move-journal admission for a trusted, consistently
-    /// configured deployment. Keep the independent index directory lock
-    /// across the original create-new admission. A surviving record name
-    /// blocks operation UUID reuse even if all original logs are lost.
-    /// The legacy create API is unchanged and does not consult this index;
-    /// production integration must use the configured index-aware path.
-    pub fn create_indexed(
-        store: &Path,
-        index: &Path,
+    /// The only public move-journal creation entry point. Use a pinned
+    /// trusted startup configuration; no per-request index path is accepted.
+    /// Surviving index names, including corrupt or incomplete records,
+    /// block UUID reuse. No native write permission is granted.
+    pub fn create(
+        config: &ConfiguredJournalStore,
         operation_id: Uuid,
         request: &CleanupRequest,
         prepared: &PreparedCleanupPlan,
         cancellation: &CancellationToken,
     ) -> Result<Self, JournalError> {
-        let index_store = private_store(index)?;
-        let active_store = private_store(store)?;
-        if chain_overlaps(&index_store, &active_store)
-            || chain_overlaps(&index_store, &prepared.source)
-            || chain_overlaps(&index_store, &prepared.quarantine)
-        {
-            return Err(JournalError::InvalidStore);
-        }
+        config.check_plan(prepared)?;
+        let index_store = ConfiguredJournalStore::reopen(&config.index)?;
+        let active_store = ConfiguredJournalStore::reopen(&config.active)?;
         let _admission = StoreAdmission::lock(&index_store)?;
         ensure_unused(&index_store, operation_id)?;
+        config.revalidate()?;
         let journal =
             Self::create_in_store(active_store, operation_id, request, prepared, cancellation)?;
+        config.revalidate()?;
         ensure_unused(&index_store, operation_id)?;
         Ok(journal)
     }

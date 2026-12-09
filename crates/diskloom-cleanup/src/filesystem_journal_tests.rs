@@ -50,7 +50,9 @@ impl Fixture {
             stdfs::write(parent.join("target/artifact"), data).unwrap();
         }
         stdfs::create_dir(&quarantine).unwrap();
-        stdfs::DirBuilder::new().mode(0o700).create(&store).unwrap();
+        for dir in [&store, &base.join("archive"), &base.join("archive-index")] {
+            stdfs::DirBuilder::new().mode(0o700).create(dir).unwrap();
+        }
         let mut findings = Vec::new();
         let mut complete = false;
         scan(
@@ -106,9 +108,21 @@ impl Fixture {
         }
     }
 
+    fn config(&self) -> Result<ConfiguredJournalStore, JournalError> {
+        self.config_at(&self.store)
+    }
+
+    fn config_at(&self, active: &Path) -> Result<ConfiguredJournalStore, JournalError> {
+        ConfiguredJournalStore::open(
+            active,
+            &self.store.with_file_name("archive"),
+            &self.store.with_file_name("archive-index"),
+        )
+    }
+
     pub(super) fn create(&self) -> Result<DurableCleanupJournal, JournalError> {
         DurableCleanupJournal::create(
-            &self.store,
+            &self.config()?,
             self.id,
             &self.request,
             &self.prepared,
@@ -507,7 +521,7 @@ fn private_store_refuses_overlap_symlinks_and_permissive_directories() {
             .unwrap();
         assert!(matches!(
             DurableCleanupJournal::create(
-                &nested,
+                &f.config_at(&nested).unwrap(),
                 f.id,
                 &f.request,
                 &f.prepared,
@@ -520,16 +534,7 @@ fn private_store_refuses_overlap_symlinks_and_permissive_directories() {
     }
     let alias = f.store.with_file_name("alias");
     symlink(&f.store, &alias).unwrap();
-    assert!(
-        DurableCleanupJournal::create(
-            &alias,
-            f.id,
-            &f.request,
-            &f.prepared,
-            &CancellationToken::new()
-        )
-        .is_err()
-    );
+    assert!(f.config_at(&alias).is_err());
     stdfs::set_permissions(&f.store, stdfs::Permissions::from_mode(0o755)).unwrap();
     assert!(matches!(f.create(), Err(JournalError::InvalidStore)));
     f.unchanged();
@@ -582,8 +587,14 @@ fn cancelled_or_stale_preparation_creates_no_log() {
     let cancellation = CancellationToken::new();
     cancellation.cancel();
     assert!(
-        DurableCleanupJournal::create(&f.store, f.id, &f.request, &f.prepared, &cancellation)
-            .is_err()
+        DurableCleanupJournal::create(
+            &f.config().unwrap(),
+            f.id,
+            &f.request,
+            &f.prepared,
+            &cancellation
+        )
+        .is_err()
     );
     stdfs::write(f.source.join("a/target/artifact"), b"changed length").unwrap();
     assert!(f.create().is_err());
@@ -1050,4 +1061,144 @@ fn store_discovery_entry_budget_is_bounded_and_never_creates_a_file() {
         stdfs::read_dir(&f.store).unwrap().count(),
         JournalStoreInventory::DISCOVERY_ENTRY_LIMIT + 1
     );
+}
+
+#[test]
+fn configured_store_requires_three_existing_disjoint_private_roots() {
+    let f = Fixture::new();
+    let archive = f.store.with_file_name("archive");
+    let index = f.store.with_file_name("archive-index");
+    assert!(f.config().is_ok());
+    for (active, archive, index) in [
+        (&f.store, &f.store, &index),
+        (&f.store, &archive, &f.store),
+        (&f.store, &archive, &archive),
+    ] {
+        assert!(matches!(
+            ConfiguredJournalStore::open(active, archive, index),
+            Err(JournalError::InvalidStore)
+        ));
+    }
+    let missing = f.store.with_file_name("missing-index");
+    assert!(ConfiguredJournalStore::open(&f.store, &archive, &missing).is_err());
+    assert!(!missing.exists());
+    let nested = archive.join("nested-index");
+    stdfs::DirBuilder::new()
+        .mode(0o700)
+        .create(&nested)
+        .unwrap();
+    assert!(matches!(
+        ConfiguredJournalStore::open(&f.store, &archive, &nested),
+        Err(JournalError::InvalidStore)
+    ));
+    let alias = index.with_file_name("index-alias");
+    symlink(&index, &alias).unwrap();
+    assert!(ConfiguredJournalStore::open(&f.store, &archive, &alias).is_err());
+    assert!(!f.path().exists());
+}
+
+#[test]
+fn configured_store_rejects_replaced_root_even_when_new_directory_is_private() {
+    for name in ["journal", "archive", "archive-index"] {
+        let f = Fixture::new();
+        let config = f.config().unwrap();
+        let root = f.store.with_file_name(name);
+        let saved = root.with_file_name(format!("{name}-original"));
+        stdfs::rename(&root, &saved).unwrap();
+        stdfs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        assert!(config.revalidate().is_err());
+        assert!(
+            DurableCleanupJournal::create(
+                &config,
+                f.id,
+                &f.request,
+                &f.prepared,
+                &CancellationToken::new()
+            )
+            .is_err()
+        );
+        assert!(!f.path().exists());
+        assert_eq!(stdfs::read_dir(&saved).unwrap().count(), 0);
+        assert_eq!(stdfs::read_dir(&root).unwrap().count(), 0);
+        stdfs::remove_dir(&root).unwrap();
+        stdfs::rename(&saved, &root).unwrap();
+        assert!(config.revalidate().is_ok());
+        drop(
+            DurableCleanupJournal::create(
+                &config,
+                f.id,
+                &f.request,
+                &f.prepared,
+                &CancellationToken::new(),
+            )
+            .unwrap(),
+        );
+    }
+}
+
+#[test]
+fn configured_store_checks_every_private_root_again_before_admission() {
+    for name in ["journal", "archive", "archive-index"] {
+        let f = Fixture::new();
+        let config = f.config().unwrap();
+        let root = f.store.with_file_name(name);
+        stdfs::set_permissions(&root, stdfs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(
+            config.revalidate(),
+            Err(JournalError::InvalidStore)
+        ));
+        assert!(matches!(
+            DurableCleanupJournal::create(
+                &config,
+                f.id,
+                &f.request,
+                &f.prepared,
+                &CancellationToken::new()
+            ),
+            Err(JournalError::InvalidStore)
+        ));
+        assert!(!f.path().exists());
+        stdfs::set_permissions(&root, stdfs::Permissions::from_mode(0o700)).unwrap();
+        drop(
+            DurableCleanupJournal::create(
+                &config,
+                f.id,
+                &f.request,
+                &f.prepared,
+                &CancellationToken::new(),
+            )
+            .unwrap(),
+        );
+    }
+}
+
+#[test]
+fn configured_admission_rejects_archive_or_index_inside_any_selected_tree() {
+    let f = Fixture::new();
+    for root in [&f.source, &f.quarantine] {
+        let nested = root.join("private-domain");
+        stdfs::DirBuilder::new()
+            .mode(0o700)
+            .create(&nested)
+            .unwrap();
+        let archive = f.store.with_file_name("archive");
+        let index = f.store.with_file_name("archive-index");
+        for (archive, index) in [(&nested, &index), (&archive, &nested)] {
+            let config = ConfiguredJournalStore::open(&f.store, archive, index).unwrap();
+            assert!(matches!(
+                DurableCleanupJournal::create(
+                    &config,
+                    f.id,
+                    &f.request,
+                    &f.prepared,
+                    &CancellationToken::new()
+                ),
+                Err(JournalError::InvalidStore)
+            ));
+            assert!(!f.path().exists());
+            assert_eq!(stdfs::read_dir(&nested).unwrap().count(), 0);
+        }
+        stdfs::remove_dir(&nested).unwrap();
+    }
+    f.unchanged();
 }

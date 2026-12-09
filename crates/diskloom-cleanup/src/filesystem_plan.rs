@@ -637,7 +637,7 @@ impl PreparedCleanupPlan {
 #[path = "filesystem_journal.rs"]
 mod journal;
 pub use journal::{
-    DurableArchiveIndex, DurableCleanupJournal, DurableJournalArchive,
+    ConfiguredJournalStore, DurableArchiveIndex, DurableCleanupJournal, DurableJournalArchive,
     DurableReconciliationReceipt, DurableRestoreReport, DurableRetentionSeal, JournalError,
     JournalItemState, JournalReport, JournalStatus, JournalStoreEntry, JournalStoreInventory,
     JournalStoreReceiptKind, MoveOutcome, ReconciliationAccessBackend, ReconciliationRequest,
