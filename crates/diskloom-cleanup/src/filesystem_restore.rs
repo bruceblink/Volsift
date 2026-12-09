@@ -54,6 +54,7 @@ impl RestoreRequest {
         if key.session_id.is_nil()
             || key.request_id.is_nil()
             || key.request_id == reviewed.request.key.request_id
+            || reviewed.restore_history().is_some()
             || reviewed.entries.iter().any(|e| {
                 matches!(
                     e.disposition,
@@ -314,7 +315,7 @@ fn outcome_state(outcome: RestoreOutcome) -> RestoreState {
     }
 }
 
-fn read_restore(
+pub(super) fn read_restore(
     bytes: &[u8],
     historical: &JournalReport,
 ) -> Result<DurableRestoreReport, JournalError> {
@@ -432,7 +433,7 @@ impl<S: Sink> RestoreRecorder<S> {
     }
 }
 
-fn restore_filename(id: Uuid) -> String {
+pub(super) fn restore_filename(id: Uuid) -> String {
     format!("{id}.restore-v1")
 }
 

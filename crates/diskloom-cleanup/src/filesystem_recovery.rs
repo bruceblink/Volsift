@@ -9,8 +9,8 @@ use super::super::super::{
 };
 use super::super::{EntryObservation, PlanPreflightError, observe_entry};
 use super::{
-    JournalError, JournalItemState, JournalReport, Manifest, RootRecord, chain_overlaps,
-    object_key, open_historical,
+    FileSink, JournalError, JournalItemState, JournalReport, Manifest, RootRecord, chain_overlaps,
+    digest, object_key, open_file_sink, open_historical, private_store,
 };
 use crate::{
     CancellationToken,
@@ -179,6 +179,13 @@ pub enum RecoveryDisposition {
     ObservedAtSource,
     /// Recorded identity observed only in quarantine, with source parent present.
     ObservedInQuarantine,
+    /// A durable restore result agrees with the current observed original location.
+    ObservedRestored,
+    /// A stopped restore attempt agrees with the current quarantined location.
+    RestoreStoppedInQuarantine,
+    /// An unresolved restore intent has a plausible current location, but
+    /// remains uncertain; a location observation is not a durable outcome.
+    RestoreUncertain,
     /// Both endpoints are missing; require human investigation.
     Missing,
     /// Occupied, overlapping or contradictory state; require investigation.
@@ -200,8 +207,49 @@ pub struct RecoveryEntryReview {
     pub source_location: RecoveryLocation,
     /// Current quarantine observation.
     pub quarantine_location: RecoveryLocation,
+    /// Validated historical restore state for this entry, if any.
+    pub recorded_restore: Option<RestoreState>,
     /// Conservative location classification.
     pub disposition: RecoveryDisposition,
+}
+
+/// Validated sidecar evidence, bound to the exact historical move journal.
+/// This describes recorded facts, never a new restore capability.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreHistory {
+    source_index: usize,
+    state: RestoreState,
+    sha256: String,
+}
+
+impl RestoreHistory {
+    /// Original report index associated with the sidecar.
+    pub fn source_index(&self) -> usize {
+        self.source_index
+    }
+    /// Recorded historical state, not an independent proof of movement.
+    pub fn state(&self) -> RestoreState {
+        self.state
+    }
+    /// Digest of the exact sidecar bytes read under the historical lock.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+}
+
+/// Operation-wide coordination status. No variant grants permission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryCoordination {
+    /// Missing, occupied or contradictory endpoints require investigation.
+    NeedsInvestigation,
+    /// Unresolved restore intent requires separate reconciliation.
+    NeedsReconciliation,
+    /// A single-entry V1 attempt already exists; no further attempt admitted.
+    ExistingAttempt,
+    /// At least one quarantined candidate needs separate selection/consent.
+    AwaitingSelection,
+    /// No candidate is currently observed in quarantine.
+    NoQuarantinedItems,
 }
 
 /// Confirmed read-only reconciliation observations. Both leases are released
@@ -211,6 +259,7 @@ pub struct RecoveryEntryReview {
 pub struct RecoveryReview {
     request: RecoveryRequest,
     entries: Vec<RecoveryEntryReview>,
+    restore_history: Option<RestoreHistory>,
 }
 
 impl RecoveryReview {
@@ -221,6 +270,52 @@ impl RecoveryReview {
     /// All observed entries, including pending and conflicting entries.
     pub fn entries(&self) -> &[RecoveryEntryReview] {
         &self.entries
+    }
+
+    /// Historical restore log observed during this exact dual-scope review.
+    pub fn restore_history(&self) -> Option<&RestoreHistory> {
+        self.restore_history.as_ref()
+    }
+
+    /// Conservative aggregate across all entries, with conflicts and
+    /// unresolved intents taking priority over any quarantined candidates.
+    pub fn coordination(&self) -> RecoveryCoordination {
+        if self.entries.iter().any(|e| {
+            matches!(
+                e.disposition,
+                RecoveryDisposition::Missing | RecoveryDisposition::Conflict
+            )
+        }) {
+            RecoveryCoordination::NeedsInvestigation
+        } else if self
+            .restore_history
+            .as_ref()
+            .is_some_and(|h| h.state == RestoreState::Uncertain)
+        {
+            RecoveryCoordination::NeedsReconciliation
+        } else if self.restore_history.is_some() {
+            RecoveryCoordination::ExistingAttempt
+        } else if self
+            .entries
+            .iter()
+            .any(|e| e.disposition == RecoveryDisposition::ObservedInQuarantine)
+        {
+            RecoveryCoordination::AwaitingSelection
+        } else {
+            RecoveryCoordination::NoQuarantinedItems
+        }
+    }
+
+    /// Original indices currently observed in quarantine, in frozen report
+    /// order. This is only a display queue, not a list of executable actions.
+    pub fn observed_quarantine_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.entries
+            .iter()
+            .filter(|e| {
+                e.source_location == RecoveryLocation::Absent
+                    && e.quarantine_location == RecoveryLocation::MatchesRecordedDirectory
+            })
+            .map(|e| e.source_index)
     }
 }
 
@@ -233,6 +328,9 @@ pub enum RecoveryError {
     /// The journal changed after the review request was constructed.
     #[error("historical cleanup journal changed")]
     JournalChanged,
+    /// An existing sidecar changed or appeared during review.
+    #[error("historical restore journal changed")]
+    RestoreJournalChanged,
     /// Connection, request or reviewed operation changed.
     #[error("recovery review context changed")]
     ContextChanged,
@@ -442,6 +540,7 @@ fn observe(
             source: source_path,
             quarantine: quarantine_path,
             recorded_state: state,
+            recorded_restore: None,
             source_location: left.location,
             quarantine_location: right.location,
             disposition: classify(state, left.location, right.location),
@@ -455,9 +554,134 @@ fn observe(
         review: RecoveryReview {
             request: request.clone(),
             entries,
+            restore_history: None,
         },
         evidence,
     })
+}
+
+// The original historical move lock must be acquired first. Keep the
+// optional sidecar lock through final review and lease release. Absence is
+// also evidence and must be checked again (no-follow, no silent fallback).
+struct LockedRestoreHistory {
+    file: Option<FileSink>,
+    history: Option<RestoreHistory>,
+    name: String,
+}
+
+impl LockedRestoreHistory {
+    fn open(locked: &FileSink, historical: &JournalReport) -> Result<Self, RecoveryError> {
+        let name = restore::restore_filename(historical.operation_id());
+        locked.check_live()?;
+        match fs::statat(
+            &locked.store.root().file,
+            name.as_str(),
+            fs::AtFlags::SYMLINK_NOFOLLOW,
+        ) {
+            Ok(_) => {
+                let store = private_store(&locked.store.path)?;
+                if store.root().identity != locked.store.root().identity {
+                    return Err(JournalError::InvalidStore.into());
+                }
+                let file = open_file_sink(store, name.clone())?;
+                let bytes = file.read_bytes()?;
+                let report = restore::read_restore(&bytes, historical)?;
+                let history = RestoreHistory {
+                    source_index: report.source_index(),
+                    state: report.state(),
+                    sha256: digest(&bytes),
+                };
+                Ok(Self {
+                    file: Some(file),
+                    history: Some(history),
+                    name,
+                })
+            }
+            Err(rustix::io::Errno::NOENT) => Ok(Self {
+                file: None,
+                history: None,
+                name,
+            }),
+            Err(error) => Err(FilesystemError::Inspect(error).into()),
+        }
+    }
+
+    fn revalidate(
+        &self,
+        locked: &FileSink,
+        historical: &JournalReport,
+    ) -> Result<(), RecoveryError> {
+        locked.check_live()?;
+        match (&self.file, &self.history) {
+            (Some(file), Some(history)) => {
+                let bytes = file.read_bytes()?;
+                if digest(&bytes) != history.sha256 {
+                    return Err(RecoveryError::RestoreJournalChanged);
+                }
+                let report = restore::read_restore(&bytes, historical)?;
+                if report.source_index() != history.source_index || report.state() != history.state
+                {
+                    return Err(RecoveryError::RestoreJournalChanged);
+                }
+            }
+            (None, None) => match fs::statat(
+                &locked.store.root().file,
+                self.name.as_str(),
+                fs::AtFlags::SYMLINK_NOFOLLOW,
+            ) {
+                Err(rustix::io::Errno::NOENT) => {}
+                Ok(_) => return Err(RecoveryError::RestoreJournalChanged),
+                Err(error) => return Err(FilesystemError::Inspect(error).into()),
+            },
+            _ => return Err(JournalError::InvalidLog.into()),
+        }
+        Ok(())
+    }
+
+    fn annotate(&self, mut observation: Observation) -> Result<Observation, RecoveryError> {
+        if let Some(history) = &self.history {
+            let entry = observation
+                .review
+                .entries
+                .iter_mut()
+                .find(|entry| entry.source_index == history.source_index)
+                .ok_or(JournalError::InvalidLog)?;
+            entry.recorded_restore = Some(history.state);
+            entry.disposition = classify_restore(
+                history.state,
+                entry.source_location,
+                entry.quarantine_location,
+            );
+            observation.review.restore_history = Some(history.clone());
+        }
+        Ok(observation)
+    }
+}
+
+fn classify_restore(
+    state: RestoreState,
+    source: RecoveryLocation,
+    quarantine: RecoveryLocation,
+) -> RecoveryDisposition {
+    use RecoveryDisposition::{
+        Conflict, Missing, ObservedRestored, RestoreStoppedInQuarantine, RestoreUncertain,
+    };
+    use RecoveryLocation::{Absent, MatchesRecordedDirectory, MissingAncestor};
+    let at_source =
+        source == MatchesRecordedDirectory && matches!(quarantine, Absent | MissingAncestor);
+    let in_quarantine = source == Absent && quarantine == MatchesRecordedDirectory;
+    if matches!(source, Absent | MissingAncestor) && matches!(quarantine, Absent | MissingAncestor)
+    {
+        return Missing;
+    }
+    match state {
+        RestoreState::Restored if at_source => ObservedRestored,
+        RestoreState::InterruptedBeforeIntent | RestoreState::NotRestored if in_quarantine => {
+            RestoreStoppedInQuarantine
+        }
+        RestoreState::Uncertain if at_source || in_quarantine => RestoreUncertain,
+        _ => Conflict,
+    }
 }
 
 impl CleanupSession {
@@ -512,6 +736,7 @@ fn probe<B: RecoveryAccessBackend>(
     let historical = locked.read_report(request.operation_id)?;
     request.verify_report(&historical)?;
     component_budget(&historical.manifest)?;
+    let restore_history = LockedRestoreHistory::open(&locked, &historical)?;
     let left = backend.select(request, ScopeRole::Source)?;
     if backend.inspect_selection(&left)? != request.scope(ScopeRole::Source) {
         return Err(RecoveryError::RootChanged);
@@ -542,16 +767,32 @@ fn probe<B: RecoveryAccessBackend>(
     if chain_overlaps(&locked.store, &source) || chain_overlaps(&locked.store, &quarantine) {
         return Err(JournalError::InvalidStore.into());
     }
-    let observed = observe(request, &historical, &source, &quarantine, cancellation)?;
+    restore_history.revalidate(&locked, &historical)?;
+    let observed = restore_history.annotate(observe(
+        request,
+        &historical,
+        &source,
+        &quarantine,
+        cancellation,
+    )?)?;
     context(request, backend, cancellation)?;
     check_active(request, backend, &left_lease, &right_lease)?;
     request.verify_report(&locked.read_report(request.operation_id)?)?;
+    restore_history.revalidate(&locked, &historical)?;
     if backend.final_review(&observed.review)? != FinalDecision::Approve {
         return Err(CleanupAccessError::Cancelled.into());
     }
     context(request, backend, cancellation)?;
     check_active(request, backend, &left_lease, &right_lease)?;
-    if observe(request, &historical, &source, &quarantine, cancellation)? != observed {
+    restore_history.revalidate(&locked, &historical)?;
+    if restore_history.annotate(observe(
+        request,
+        &historical,
+        &source,
+        &quarantine,
+        cancellation,
+    )?)? != observed
+    {
         return Err(RecoveryError::ObservationChanged);
     }
     request.verify_report(&locked.read_report(request.operation_id)?)?;
@@ -563,6 +804,7 @@ fn probe<B: RecoveryAccessBackend>(
     drop(left_lease);
     context(request, backend, cancellation)?;
     request.verify_report(&locked.read_report(request.operation_id)?)?;
+    restore_history.revalidate(&locked, &historical)?;
     Ok(observed.review)
 }
 

@@ -890,10 +890,10 @@ impl FileSink {
 #[path = "filesystem_recovery.rs"]
 mod recovery;
 pub use recovery::{
-    DurableRestoreReport, RecoveryAccessBackend, RecoveryContext, RecoveryDisposition,
-    RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
-    RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreInFlight, RestoreOutcome,
-    RestorePreview, RestoreRequest, RestoreState,
+    DurableRestoreReport, RecoveryAccessBackend, RecoveryContext, RecoveryCoordination,
+    RecoveryDisposition, RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest,
+    RecoveryReview, RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreHistory,
+    RestoreInFlight, RestoreOutcome, RestorePreview, RestoreRequest, RestoreState,
 };
 
 #[cfg(test)]
