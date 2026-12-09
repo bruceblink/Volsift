@@ -26,11 +26,24 @@ impl Fixture {
     }
 
     fn from_temp(temp: tempfile::TempDir) -> Self {
+        Self::from_temp_count(temp, 2)
+    }
+
+    fn with_count(count: usize) -> Self {
+        Self::from_temp_count(tempfile::tempdir().unwrap(), count)
+    }
+
+    fn from_temp_count(temp: tempfile::TempDir, count: usize) -> Self {
         let base = temp.path().canonicalize().unwrap();
         let source = base.join("source");
         let quarantine = base.join("quarantine");
         let store = base.join("journal");
-        for (name, data) in [("a", b"alpha".as_slice()), ("b", b"beta".as_slice())] {
+        for index in 0..count {
+            let (name, data) = match index {
+                0 => ("a".to_owned(), b"alpha".as_slice()),
+                1 => ("b".to_owned(), b"beta".as_slice()),
+                _ => (format!("extra-{index:02}"), b"additional".as_slice()),
+            };
             let parent = source.join(name);
             stdfs::create_dir_all(parent.join("target")).unwrap();
             stdfs::write(parent.join("Cargo.toml"), b"[package]\nname='fixture'\n").unwrap();
@@ -51,13 +64,14 @@ impl Fixture {
         )
         .unwrap();
         assert!(complete);
-        assert_eq!(findings.len(), 2);
+        assert_eq!(findings.len(), count);
+        let selected: Vec<_> = (0..count).collect();
         let plan = CleanupPlan::build(
             Some(&source),
             15,
             CleanupReportState::Complete,
             &findings,
-            &[0, 1],
+            &selected,
             CleanupDestination::Quarantine,
         )
         .unwrap();
