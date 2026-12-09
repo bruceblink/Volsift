@@ -1006,7 +1006,12 @@ impl FileSink {
 
 #[path = "filesystem_direct_execution.rs"]
 mod direct_execution;
-pub use direct_execution::{DirectExecutionError, MAX_DIRECT_CLEANUP_ITEMS};
+pub use direct_execution::{
+    DirectExecutionError, LocalDirectorySelection, MAX_DIRECT_CLEANUP_ITEMS,
+};
+
+#[path = "filesystem_local_store.rs"]
+mod local_store;
 
 #[path = "filesystem_store_binding.rs"]
 mod binding;

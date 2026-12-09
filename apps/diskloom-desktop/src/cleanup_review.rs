@@ -27,7 +27,7 @@ impl Default for CleanupReview {
             revision: Some(0),
             plan: None,
             confirmed: false,
-            destination: CleanupDestination::SystemTrash,
+            destination: CleanupDestination::Quarantine,
             page: 0,
             selected_only: false,
         }
@@ -38,6 +38,9 @@ impl DiskloomApp {
     /// Invalidate on each accepted report or authorization-context change.
     /// Browsing, capacity snapshots, and view-only filters must not call this.
     pub(super) fn invalidate_cleanup_review(&mut self) {
+        if self.cleanup_execution.running {
+            self.cleanup_execution.cancel_pending();
+        }
         self.cleanup_review.revision = self
             .cleanup_review
             .revision
@@ -47,8 +50,10 @@ impl DiskloomApp {
     }
 
     pub(super) fn cleanup_report_state(&self) -> CleanupReportState {
-        if self.scanning || self.choosing_directory {
+        if self.scanning || self.choosing_directory || self.cleanup_execution.running {
             CleanupReportState::Busy
+        } else if self.cleanup_execution.rescan_required {
+            CleanupReportState::Unavailable
         } else if self.scan_failed {
             CleanupReportState::Failed
         } else if self.cleanup_review.revision.is_none() || !self.can_start_scan() {
@@ -73,6 +78,9 @@ impl DiskloomApp {
 
     /// Open a new snapshot review. Calling this again never reuses its token.
     pub(super) fn begin_cleanup_review(&mut self) -> Option<u64> {
+        if self.cleanup_execution.running {
+            return None;
+        }
         self.invalidate_cleanup_review();
         self.cleanup_review.page = 0;
         let token = self.cleanup_review.revision?;
@@ -107,7 +115,10 @@ impl DiskloomApp {
 
     /// Acknowledge only the exact review the caller saw. This executes no I/O.
     pub(super) fn confirm_cleanup_review(&mut self, token: u64) -> bool {
-        if self.cleanup_review.confirmed || self.cleanup_review.revision != Some(token) {
+        if self.cleanup_execution.running
+            || self.cleanup_review.confirmed
+            || self.cleanup_review.revision != Some(token)
+        {
             return false;
         }
         if !self.cleanup_plan_is_current() {
@@ -127,6 +138,9 @@ impl DiskloomApp {
     }
 
     pub(super) fn cancel_cleanup_review(&mut self) {
+        if self.cleanup_execution.running {
+            return;
+        }
         let had_plan = self.cleanup_review.plan.is_some();
         self.invalidate_cleanup_review();
         if had_plan {
@@ -135,6 +149,9 @@ impl DiskloomApp {
     }
 
     pub(super) fn set_cleanup_destination(&mut self, destination: CleanupDestination) {
+        if self.cleanup_execution.running {
+            return;
+        }
         if self.cleanup_review.destination != destination {
             self.cleanup_review.destination = destination;
             self.invalidate_cleanup_review();
@@ -142,6 +159,9 @@ impl DiskloomApp {
     }
 
     pub(super) fn clear_cleanup_selection(&mut self) {
+        if self.cleanup_execution.running {
+            return;
+        }
         if !self.cleanup_selected.is_empty() {
             self.cleanup_selected.clear();
             self.invalidate_cleanup_review();
@@ -385,6 +405,7 @@ mod tests {
         assert_eq!(app.cleanup_selected, vec![0]);
         assert!(!app.confirm_cleanup_review(old_token));
 
+        app.set_cleanup_destination(CleanupDestination::SystemTrash);
         let token = app.begin_cleanup_review().unwrap();
         app.set_cleanup_destination(CleanupDestination::SystemTrash);
         assert_eq!(app.cleanup_review.revision, Some(token));

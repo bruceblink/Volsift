@@ -72,6 +72,9 @@ impl DiskloomApp {
         }
         if window.has_active_sheet(cx) {
             window.close_sheet(cx);
+        } else if self.cleanup_execution_is_active() {
+            self.cancel_cleanup_execution();
+            cx.notify();
         } else if self.active_page == "cleanup"
             && self.cleanup_review.plan.is_some()
             && !self.cleanup_review.confirmed

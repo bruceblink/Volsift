@@ -1,50 +1,77 @@
-//! 清理执行状态与桌面后台任务入口。
+//! Local cleanup task lifecycle. The old path-based trash executor is not
+//! a fallback for the confirmed direct-distribution path.
 
-#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use std::{env, path::PathBuf};
-
-#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use diskloom_cleanup::FileReceiptStore;
-use diskloom_cleanup::{CancellationToken, OperationReceipt};
-#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use diskloom_cleanup::{CleanupError, CleanupExecutor, CleanupTarget, WriteGrant};
-use diskloom_core::cleanup::CleanupDestination;
-#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use gpui_kit::AppContext as _;
+use diskloom_cleanup::CancellationToken;
 use gpui_kit::Context;
 use uuid::Uuid;
 
 use super::DiskloomApp;
 
-/// 当前会话的清理执行结果。收据保留逐项成功、失败和恢复状态。
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    not(feature = "mas-sandbox")
+))]
+use {
+    super::cleanup_direct::{self, Confirmation, Interaction, Job, WorkerOutput},
+    diskloom_cleanup::{
+        access::CleanupRequest,
+        filesystem::{JournalReport, MAX_DIRECT_CLEANUP_ITEMS, RecoveryReview, RestoreRequest},
+    },
+    diskloom_core::cleanup::CleanupDestination,
+    gpui_kit::{AppContext as _, PathPromptOptions},
+    std::path::PathBuf,
+};
+
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    not(feature = "mas-sandbox")
+))]
+pub(super) struct DirectUi {
+    home: Option<PathBuf>,
+    opened: bool,
+    rescan_root: Option<PathBuf>,
+    pub(super) job: Option<Uuid>,
+    pub(super) confirmation: Option<Confirmation>,
+    pub(super) receipt: Option<JournalReport>,
+    pub(super) review: Option<RecoveryReview>,
+    pub(super) history_ids: Vec<Uuid>,
+}
+
 pub(super) struct CleanupExecution {
-    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    pub(super) store: FileReceiptStore,
     pub(super) running: bool,
     pub(super) cancellation: Option<CancellationToken>,
     pub(super) operation_id: Option<Uuid>,
-    pub(super) receipt: Option<OperationReceipt>,
-    pub(super) moved: usize,
-    pub(super) failed: usize,
-    pub(super) cancelled: bool,
     pub(super) rescan_required: bool,
     pub(super) status: Option<String>,
+    #[cfg(all(
+        any(target_os = "linux", target_os = "macos"),
+        not(feature = "mas-sandbox")
+    ))]
+    pub(super) direct: DirectUi,
 }
 
 impl CleanupExecution {
     pub(super) fn new() -> Self {
         Self {
-            #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-            store: FileReceiptStore::new(receipt_directory()),
             running: false,
             cancellation: None,
             operation_id: None,
-            receipt: None,
-            moved: 0,
-            failed: 0,
-            cancelled: false,
             rescan_required: false,
             status: None,
+            #[cfg(all(
+                any(target_os = "linux", target_os = "macos"),
+                not(feature = "mas-sandbox")
+            ))]
+            direct: DirectUi {
+                home: std::env::home_dir(),
+                opened: false,
+                rescan_root: None,
+                job: None,
+                confirmation: None,
+                receipt: None,
+                review: None,
+                history_ids: Vec::new(),
+            },
         }
     }
 
@@ -53,33 +80,61 @@ impl CleanupExecution {
             return;
         }
         self.operation_id = None;
-        self.receipt = None;
-        self.moved = 0;
-        self.failed = 0;
-        self.cancelled = false;
         self.rescan_required = false;
         self.status = None;
+        // Retain durable evidence across a new scan, never reuse an old
+        // recovery review as consent for a later action.
+        #[cfg(all(
+            any(target_os = "linux", target_os = "macos"),
+            not(feature = "mas-sandbox")
+        ))]
+        {
+            self.direct.review = None;
+            self.direct.rescan_root = None;
+        }
     }
 
     pub(super) fn status_label(&self) -> Option<String> {
-        if self.running {
-            Some("正在执行清理，已处理结果会逐项保存".to_owned())
-        } else {
-            self.status.clone()
+        self.status.clone()
+    }
+
+    pub(super) fn cancel_pending(&mut self) {
+        if let Some(token) = &self.cancellation {
+            token.cancel();
+        }
+        #[cfg(all(
+            any(target_os = "linux", target_os = "macos"),
+            not(feature = "mas-sandbox")
+        ))]
+        if let Some(prompt) = self.direct.confirmation.take() {
+            let _ = prompt.answer.try_send(false);
         }
     }
 }
 
 impl DiskloomApp {
     pub(super) fn cleanup_execution_can_start(&self) -> bool {
-        !self.acceptance_fixture
-            && !self.cleanup_execution.running
-            && self.cleanup_review.confirmed
-            && self.cleanup_plan_is_current()
-            && matches!(
-                self.cleanup_review.destination,
-                CleanupDestination::SystemTrash
-            )
+        #[cfg(all(
+            any(target_os = "linux", target_os = "macos"),
+            not(feature = "mas-sandbox")
+        ))]
+        {
+            self.direct_action_available()
+                && !self.cleanup_execution.rescan_required
+                && self.cleanup_review.confirmed
+                && self.cleanup_plan_is_current()
+                && self.cleanup_review.destination == CleanupDestination::Quarantine
+                && self.cleanup_review.plan.as_ref().is_some_and(|plan| {
+                    !plan.entries().is_empty() && plan.entries().len() <= MAX_DIRECT_CLEANUP_ITEMS
+                })
+        }
+        #[cfg(not(all(
+            any(target_os = "linux", target_os = "macos"),
+            not(feature = "mas-sandbox")
+        )))]
+        {
+            false
+        }
     }
 
     pub(super) fn cleanup_execution_is_active(&self) -> bool {
@@ -87,62 +142,282 @@ impl DiskloomApp {
     }
 
     pub(super) fn begin_cleanup_execution(&mut self, _cx: &mut Context<Self>) {
-        #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
+        #[cfg(all(
+            any(target_os = "linux", target_os = "macos"),
+            not(feature = "mas-sandbox")
+        ))]
         {
-            self.cleanup_execution.status =
-                Some("当前沙箱模式还没有接入显式写授权适配器".to_owned());
-            self.record_activity("清理执行未启动 · 当前沙箱模式缺少写授权".to_owned());
+            if !self.cleanup_execution_can_start() {
+                return;
+            }
+            let Some(plan) = self.cleanup_review.plan.clone() else {
+                return;
+            };
+            let request = match CleanupRequest::new_local(cleanup_direct::key(), plan) {
+                Ok(request) => request,
+                Err(error) => {
+                    self.cleanup_execution.status = Some(error.to_string());
+                    return;
+                }
+            };
+            self.start_direct_job(
+                Job::Move {
+                    id: Uuid::new_v4(),
+                    request: Box::new(request),
+                },
+                _cx,
+            );
         }
-
-        #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-        self.begin_cleanup_execution_local(_cx);
     }
 
-    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    fn begin_cleanup_execution_local(&mut self, cx: &mut Context<Self>) {
-        if !self.cleanup_execution_can_start() {
+    pub(super) fn cancel_cleanup_execution(&mut self) {
+        if self.cleanup_execution.running {
+            self.cleanup_execution.cancel_pending();
+            self.cleanup_execution.status =
+                Some("正在取消；等待后台任务退出，已尝试条目仍需核对".to_owned());
+            self.record_activity("用户请求取消清理或恢复".to_owned());
+        }
+    }
+
+    pub(super) fn request_cleanup_rescan(
+        &mut self,
+        _window: &gpui_kit::Window,
+        _cx: &mut Context<Self>,
+    ) {
+        if self.cleanup_execution.running || !self.cleanup_execution.rescan_required {
             return;
         }
-        let Some(plan) = self.cleanup_review.plan.clone() else {
+        #[cfg(all(
+            any(target_os = "linux", target_os = "macos"),
+            not(feature = "mas-sandbox")
+        ))]
+        {
+            if let Some(root) = &self.cleanup_execution.direct.rescan_root
+                && self.root_path.as_deref() != Some(root.as_path())
+            {
+                self.cleanup_execution.status =
+                    Some("请重新选择原扫描目录，再启动只读扫描".to_owned());
+                self.choose_directory(_cx);
+                return;
+            }
+            if !self.can_start_scan() {
+                self.choose_directory(_cx);
+                return;
+            }
+            self.record_activity("清理或恢复结束，开始重新只读扫描".to_owned());
+            self.start_scan(_window, _cx);
+        }
+        _cx.notify();
+    }
+}
+
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    not(feature = "mas-sandbox")
+))]
+impl DiskloomApp {
+    pub(super) fn direct_action_available(&self) -> bool {
+        !cfg!(feature = "ui-acceptance")
+            && !self.acceptance_fixture
+            && !self.scanning
+            && !self.choosing_directory
+            && !self.cleanup_execution.running
+            && self.cleanup_execution.direct.home.is_some()
+    }
+
+    pub(super) fn load_cleanup_history(&mut self, cx: &mut Context<Self>) {
+        if self.direct_action_available() {
+            self.start_direct_job(Job::List, cx);
+        }
+    }
+
+    pub(super) fn inspect_cleanup_history(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if self.direct_action_available() && self.cleanup_execution.direct.history_ids.contains(&id)
+        {
+            self.start_direct_job(Job::Inspect(id), cx);
+        }
+    }
+
+    pub(super) fn begin_recovery_review(&mut self, cx: &mut Context<Self>) {
+        if !self.direct_action_available() {
+            return;
+        }
+        if let Some(id) = self
+            .cleanup_execution
+            .direct
+            .receipt
+            .as_ref()
+            .map(JournalReport::operation_id)
+        {
+            self.start_direct_job(Job::Review(id), cx);
+        }
+    }
+
+    pub(super) fn begin_direct_restore(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.direct_action_available() {
+            return;
+        }
+        let Some(review) = &self.cleanup_execution.direct.review else {
             return;
         };
-        let grant = match WriteGrant::confirm(plan.root().to_owned()) {
-            Ok(grant) => grant,
+        let request = if review.restore_history().is_none() {
+            RestoreRequest::new(cleanup_direct::key(), review, index)
+        } else {
+            RestoreRequest::continuation(cleanup_direct::key(), review, index)
+        };
+        match request {
+            Ok(request) => self.start_direct_job(Job::Restore(Box::new(request)), cx),
             Err(error) => {
-                self.set_cleanup_execution_error(error);
-                return;
+                self.cleanup_execution.status = Some(format!("恢复未启动：{error}"));
+                cx.notify();
             }
+        }
+    }
+
+    fn direct_job_current(&self, job: Uuid) -> bool {
+        self.cleanup_execution.running && self.cleanup_execution.direct.job == Some(job)
+    }
+
+    pub(super) fn answer_cleanup_confirmation(
+        &mut self,
+        job: Uuid,
+        approved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.direct_job_current(job) {
+            return;
+        }
+        let Some(prompt) = self.cleanup_execution.direct.confirmation.take() else {
+            return;
         };
-        let target = match plan.destination() {
-            CleanupDestination::SystemTrash => CleanupTarget::SystemTrash,
-            CleanupDestination::Quarantine => {
-                self.cleanup_execution.status = Some("隔离区需要在执行阶段单独选择".to_owned());
-                return;
-            }
-        };
-        let confirmed = match CleanupExecutor::confirm(&plan, grant, target) {
-            Ok(confirmed) => confirmed,
-            Err(error) => {
-                self.set_cleanup_execution_error(error);
-                return;
-            }
-        };
-        let operation_id = confirmed.operation_id();
-        let cancellation = CancellationToken::new();
-        let worker_store = self.cleanup_execution.store.clone();
-        let worker_cancellation = cancellation.clone();
-        let worker = cx.background_spawn(async move {
-            CleanupExecutor::execute(confirmed, &worker_store, &worker_cancellation)
+        let cancelled = self
+            .cleanup_execution
+            .cancellation
+            .as_ref()
+            .is_none_or(CancellationToken::is_cancelled);
+        let _ = prompt.answer.try_send(approved && !cancelled);
+        self.cleanup_execution.status = Some(if approved && !cancelled {
+            "确认已提交；正在重新检查并处理".to_owned()
+        } else {
+            "已拒绝本次确认；等待后台退出".to_owned()
         });
+        cx.notify();
+    }
+
+    fn start_direct_job(&mut self, job: Job, cx: &mut Context<Self>) {
+        if !self.direct_action_available() {
+            return;
+        }
+        let Some(home) = self.cleanup_execution.direct.home.clone() else {
+            return;
+        };
+        let token = Uuid::new_v4();
+        let operation = job.operation();
+        let mutates = job.mutates();
+        let initialize = !self.cleanup_execution.direct.opened;
+        let cancel = CancellationToken::new();
+        let worker_cancel = cancel.clone();
+        let ui_cancel = cancel.clone();
+        let (sender, receiver) = async_channel::bounded(1);
         self.cleanup_execution.running = true;
-        self.cleanup_execution.cancellation = Some(cancellation);
-        self.cleanup_execution.operation_id = Some(operation_id);
-        self.cleanup_execution.status = None;
-        self.record_activity(format!("清理执行已启动 · 操作 {operation_id}"));
+        self.cleanup_execution.cancellation = Some(cancel);
+        self.cleanup_execution.direct.job = Some(token);
+        self.cleanup_execution.direct.confirmation = None;
+        self.cleanup_execution.direct.review = None;
+        if mutates {
+            self.cleanup_execution.operation_id = operation;
+            self.cleanup_execution.direct.rescan_root = job.mutation_root();
+        }
+        if operation.is_some_and(|id| {
+            self.cleanup_execution
+                .direct
+                .receipt
+                .as_ref()
+                .is_some_and(|receipt| receipt.operation_id() != id)
+        }) {
+            self.cleanup_execution.direct.receipt = None;
+        }
+        self.cleanup_execution.status = Some("正在准备私有收据和实时检查".to_owned());
+        let worker = cx.background_spawn(async move {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                cleanup_direct::run(&home, initialize, job, sender, worker_cancel)
+            }))
+            .unwrap_or_else(|_| WorkerOutput {
+                status: "后台任务异常退出；请核对持久收据，不能视为未执行".to_owned(),
+                ..WorkerOutput::default()
+            })
+        });
         cx.spawn(async move |this, cx| {
-            let result = worker.await;
+            while let Ok(interaction) = receiver.recv().await {
+                match interaction {
+                    Interaction::Select {
+                        title,
+                        expected,
+                        answer,
+                    } => {
+                        let selection = this
+                            .update(cx, |this, cx| {
+                                if !this.direct_job_current(token) || ui_cancel.is_cancelled() {
+                                    return None;
+                                }
+                                let message = expected.as_ref().map_or_else(
+                                    || title.clone(),
+                                    |path| {
+                                        format!(
+                                            "{title}：{}",
+                                            super::path_text::PathText::new(path).text
+                                        )
+                                    },
+                                );
+                                this.cleanup_execution.status = Some(message.clone());
+                                cx.notify();
+                                Some(cx.prompt_for_paths(PathPromptOptions {
+                                    files: false,
+                                    directories: true,
+                                    multiple: false,
+                                    prompt: Some(message.into()),
+                                }))
+                            })
+                            .ok()
+                            .flatten();
+                        if let Some(selection) = selection {
+                            let selected = match selection.await {
+                                Ok(Ok(Some(mut paths)))
+                                    if paths.len() == 1 && !ui_cancel.is_cancelled() =>
+                                {
+                                    paths.pop()
+                                }
+                                _ => None,
+                            };
+                            let _ = answer.try_send(selected);
+                        } else {
+                            let _ = answer.try_send(None);
+                        }
+                    }
+                    Interaction::Confirm(prompt) => {
+                        if this
+                            .update(cx, |this, cx| {
+                                if this.direct_job_current(token) && !ui_cancel.is_cancelled() {
+                                    this.active_page = "cleanup".to_owned();
+                                    this.cleanup_execution.status = Some("等待独立确认".to_owned());
+                                    this.cleanup_execution.direct.confirmation = Some(prompt);
+                                    cx.notify();
+                                } else {
+                                    let _ = prompt.answer.try_send(false);
+                                }
+                            })
+                            .is_err()
+                        {
+                            ui_cancel.cancel();
+                            receiver.close();
+                            break;
+                        }
+                    }
+                }
+            }
+            let output = worker.await;
             let _ = this.update(cx, |this, cx| {
-                this.finish_cleanup_execution(operation_id, result);
+                this.finish_direct_job(token, mutates, output);
                 cx.notify();
             });
         })
@@ -150,107 +425,81 @@ impl DiskloomApp {
         cx.notify();
     }
 
-    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    fn finish_cleanup_execution(
-        &mut self,
-        operation_id: Uuid,
-        result: Result<diskloom_cleanup::ExecutionReport, CleanupError>,
-    ) {
-        if self.cleanup_execution.operation_id != Some(operation_id) {
+    fn finish_direct_job(&mut self, token: Uuid, mutates: bool, output: WorkerOutput) {
+        if !self.direct_job_current(token) {
             return;
         }
         self.cleanup_execution.running = false;
         self.cleanup_execution.cancellation = None;
-        match result {
-            Ok(report) => {
-                let moved = report.moved;
-                let failed = report.failed;
-                let cancelled = report.cancelled;
-                let receipt = report.into_receipt();
-                self.cleanup_execution.receipt = Some(receipt);
-                self.cleanup_execution.moved = moved;
-                self.cleanup_execution.failed = failed;
-                self.cleanup_execution.cancelled = cancelled;
-                self.cleanup_execution.rescan_required = moved > 0;
-                self.cleanup_execution.status = Some(execution_status(moved, failed, cancelled));
-                self.invalidate_cleanup_review();
-                self.record_activity(self.cleanup_execution.status.clone().unwrap_or_default());
+        self.cleanup_execution.direct.job = None;
+        self.cleanup_execution.direct.confirmation = None;
+        self.cleanup_execution.direct.opened |= output.opened;
+        if let Some(receipt) = output.receipt {
+            let id = receipt.operation_id();
+            if !self.cleanup_execution.direct.history_ids.contains(&id) {
+                self.cleanup_execution.direct.history_ids.push(id);
             }
-            Err(error) => self.set_cleanup_execution_error(error),
+            self.cleanup_execution.direct.receipt = Some(receipt);
         }
-    }
-
-    pub(super) fn cancel_cleanup_execution(&mut self) {
-        if let Some(cancellation) = &self.cleanup_execution.cancellation {
-            cancellation.cancel();
-            self.cleanup_execution.status = Some("正在取消清理，已完成条目保留在收据中".to_owned());
-            self.record_activity("用户请求取消清理".to_owned());
+        if let Some(ids) = output.ids {
+            self.cleanup_execution.direct.history_ids = ids;
         }
-    }
-
-    pub(super) fn request_cleanup_rescan(
-        &mut self,
-        window: &gpui_kit::Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.cleanup_execution.running || !self.cleanup_execution.rescan_required {
-            return;
+        self.cleanup_execution.direct.review = output.review;
+        if mutates {
+            // Even an error may follow a successful rename. Do not retain
+            // the old scan as an executable report, or auto-retry.
+            self.cleanup_execution.rescan_required = true;
+            self.usage_snapshot.invalidate();
+            self.invalidate_cleanup_review();
         }
-        self.cleanup_execution.rescan_required = false;
-        self.record_activity("清理完成，开始重新扫描".to_owned());
-        self.request_cleanup_rescan_platform(window, cx);
-        cx.notify();
-    }
-
-    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    fn request_cleanup_rescan_platform(
-        &mut self,
-        window: &gpui_kit::Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_scan(window, cx);
-    }
-
-    #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
-    fn request_cleanup_rescan_platform(
-        &mut self,
-        _window: &gpui_kit::Window,
-        _cx: &mut Context<Self>,
-    ) {
-        self.cleanup_execution.status = Some("请在当前目录授权可用后重新扫描".to_owned());
-    }
-
-    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    fn set_cleanup_execution_error(&mut self, error: CleanupError) {
-        let message = format!("清理未执行：{error}");
-        self.cleanup_execution.running = false;
-        self.cleanup_execution.cancellation = None;
-        self.cleanup_execution.status = Some(message.clone());
-        self.record_activity(message);
+        self.cleanup_execution.status = Some(output.status.clone());
+        self.record_activity(output.status);
     }
 }
 
-#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-fn execution_status(moved: usize, failed: usize, cancelled: bool) -> String {
-    if cancelled {
-        return format!("清理已取消 · 已移动 {moved} 项 · 失败 {failed} 项 · 可从活动收据恢复");
+#[cfg(all(
+    test,
+    any(target_os = "linux", target_os = "macos"),
+    not(feature = "mas-sandbox")
+))]
+mod tests {
+    use super::*;
+    #[test]
+    fn live_cleanup_freezes_context_and_stale_completion_cannot_unlock_it() {
+        let mut app = DiskloomApp::new();
+        let root = PathBuf::from("/fixture/source");
+        app.select_root(root.clone());
+        let token = Uuid::new_v4();
+        let cancel = CancellationToken::new();
+        app.cleanup_execution.running = true;
+        app.cleanup_execution.direct.job = Some(token);
+        app.cleanup_execution.direct.rescan_root = Some(root.clone());
+        app.cleanup_execution.cancellation = Some(cancel.clone());
+        app.select_root(PathBuf::from("/fixture/other"));
+        assert_eq!(app.root_path.as_ref(), Some(&root));
+        assert!(!app.can_start_scan());
+        assert!(app.begin_cleanup_review().is_none());
+        app.finish_direct_job(Uuid::new_v4(), true, WorkerOutput::default());
+        assert!(app.cleanup_execution.running);
+        app.invalidate_cleanup_review();
+        assert!(cancel.is_cancelled());
+        app.finish_direct_job(
+            token,
+            true,
+            WorkerOutput {
+                status: "fixture worker stopped".into(),
+                ..WorkerOutput::default()
+            },
+        );
+        assert!(!app.cleanup_execution.running);
+        assert!(app.cleanup_execution.rescan_required);
+        assert_eq!(
+            app.cleanup_execution.direct.rescan_root.as_ref(),
+            Some(&root)
+        );
+        assert!(!app.cleanup_execution_can_start());
+        assert!(app.prepare_scan().is_some());
+        assert!(!app.cleanup_execution.rescan_required);
+        assert!(app.cleanup_execution.direct.rescan_root.is_none());
     }
-    if failed == 0 {
-        return format!("清理完成 · 已移动 {moved} 项 · 需要重新扫描");
-    }
-    format!("清理部分完成 · 已移动 {moved} 项 · 失败 {failed} 项 · 请查看活动收据")
-}
-
-#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-fn receipt_directory() -> PathBuf {
-    if let Some(path) = env::var_os("DISKLOOM_RECEIPT_DIR") {
-        return PathBuf::from(path);
-    }
-    if let Some(path) = env::var_os("XDG_STATE_HOME") {
-        return PathBuf::from(path).join("diskloom/cleanup");
-    }
-    if let Some(home) = env::var_os("HOME") {
-        return PathBuf::from(home).join(".local/state/diskloom/cleanup");
-    }
-    PathBuf::from(".diskloom/cleanup")
 }
