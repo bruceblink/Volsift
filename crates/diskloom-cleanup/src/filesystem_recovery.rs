@@ -1132,5 +1132,6 @@ pub use reconciliation::{
 mod retention;
 pub(super) use retention::ensure_unsealed;
 pub use retention::{
-    DurableJournalArchive, DurableRetentionSeal, RetentionAccessBackend, RetentionRequest,
+    DurableArchiveIndex, DurableJournalArchive, DurableRetentionSeal, RetentionAccessBackend,
+    RetentionRequest,
 };

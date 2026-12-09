@@ -749,9 +749,19 @@ impl DurableCleanupJournal {
         prepared: &PreparedCleanupPlan,
         cancellation: &CancellationToken,
     ) -> Result<Self, JournalError> {
+        let store = private_store(store)?;
+        Self::create_in_store(store, operation_id, request, prepared, cancellation)
+    }
+
+    fn create_in_store(
+        store: AbsoluteChain,
+        operation_id: Uuid,
+        request: &CleanupRequest,
+        prepared: &PreparedCleanupPlan,
+        cancellation: &CancellationToken,
+    ) -> Result<Self, JournalError> {
         prepared.revalidate(cancellation)?;
         let manifest = Manifest::from_prepared(prepared, request, operation_id)?;
-        let store = private_store(store)?;
         if chain_overlaps(&store, &prepared.source) || chain_overlaps(&store, &prepared.quarantine)
         {
             return Err(JournalError::InvalidStore);
@@ -924,7 +934,7 @@ pub use inventory::{JournalStoreEntry, JournalStoreInventory, JournalStoreReceip
 #[path = "filesystem_recovery.rs"]
 mod recovery;
 pub use recovery::{
-    DurableJournalArchive, DurableReconciliationReceipt, DurableRestoreReport,
+    DurableArchiveIndex, DurableJournalArchive, DurableReconciliationReceipt, DurableRestoreReport,
     DurableRetentionSeal, ReconciliationAccessBackend, ReconciliationRequest,
     RecoveryAccessBackend, RecoveryContext, RecoveryCoordination, RecoveryDisposition,
     RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,

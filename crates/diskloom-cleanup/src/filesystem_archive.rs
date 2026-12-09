@@ -76,6 +76,14 @@ fn validate_bundle(
     id: Uuid,
     cancellation: &CancellationToken,
 ) -> Result<SealRecord, RecoveryError> {
+    Ok(validate_bundle_with_report(bytes, id, cancellation)?.0)
+}
+
+fn validate_bundle_with_report(
+    bytes: &[u8],
+    id: Uuid,
+    cancellation: &CancellationToken,
+) -> Result<(SealRecord, super::super::JournalReport), RecoveryError> {
     super::super::check_cancel(cancellation)?;
     if bytes.len() > MAX_ARCHIVE_BYTES || bytes.len() < MAGIC.len() + 16 + 4 + 64 {
         return Err(invalid());
@@ -150,7 +158,7 @@ fn validate_bundle(
     }
     record.validate_evidence(&historical, &attempts.iter().collect::<Vec<_>>())?;
     super::super::check_cancel(cancellation)?;
-    Ok(record)
+    Ok((record, historical))
 }
 
 fn append_part(bundle: &mut Vec<u8>, bytes: &[u8], limit: usize) -> Result<(), RecoveryError> {
@@ -210,11 +218,18 @@ impl Drop for ArchiveFile<'_> {
 }
 impl ArchiveFile<'_> {
     fn read(&self) -> Result<Vec<u8>, RecoveryError> {
+        self.read_bounded(MAX_ARCHIVE_BYTES)
+    }
+
+    fn read_bounded(&self, limit: usize) -> Result<Vec<u8>, RecoveryError> {
         let before = check_file(self.store, &self.name, &self.file)?;
+        if before > limit as u64 {
+            return Err(JournalError::Budget.into());
+        }
         let mut file = &self.file;
         file.seek(SeekFrom::Start(0)).map_err(|_| invalid())?;
         let mut bytes = Vec::new();
-        file.take(MAX_ARCHIVE_BYTES as u64 + 1)
+        file.take(limit as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| invalid())?;
         if bytes.len() as u64 != before || check_file(self.store, &self.name, &self.file)? != before
@@ -277,6 +292,28 @@ fn create_archive<'a>(
     id: Uuid,
     cancellation: &CancellationToken,
 ) -> Result<ArchiveFile<'a>, RecoveryError> {
+    create_named(
+        store,
+        id,
+        cancellation,
+        MAX_ARCHIVES,
+        MAX_ARCHIVE_BYTES,
+        archive_name,
+        parse_name,
+    )
+}
+
+// Shared bounded admission for the separately provisioned archive and
+// archive-index namespaces. Existing incomplete objects still count.
+fn create_named<'a>(
+    store: &'a AbsoluteChain,
+    id: Uuid,
+    cancellation: &CancellationToken,
+    max_entries: usize,
+    max_bytes: usize,
+    name_for: fn(Uuid) -> String,
+    parse: fn(&[u8]) -> Result<Uuid, RecoveryError>,
+) -> Result<ArchiveFile<'a>, RecoveryError> {
     let _admission = StoreAdmission::lock(store)?;
     check_directory(store)?;
     let before = super::super::super::super::super::CandidateStamp::read(&store.root().file)?;
@@ -289,14 +326,14 @@ fn create_archive<'a>(
         if name == b"." || name == b".." {
             continue;
         }
-        if count >= MAX_ARCHIVES {
+        if count >= max_entries {
             return Err(JournalError::Budget.into());
         }
-        let existing = parse_name(name)?;
+        let existing = parse(name)?;
         if existing == id {
             return Err(JournalError::Unavailable.into());
         }
-        let name = archive_name(existing);
+        let name = name_for(existing);
         let stat = fs::statat(&store.root().file, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
             .map_err(|_| JournalError::InvalidStore)?;
         if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
@@ -311,10 +348,17 @@ fn create_archive<'a>(
             )
             .map_err(|_| JournalError::InvalidStore)?,
         );
-        check_file(store, &name, &file)?;
+        if check_file(store, &name, &file)? > max_bytes as u64 {
+            return Err(JournalError::Budget.into());
+        }
+        let actual = file.metadata().map_err(|_| JournalError::InvalidStore)?;
+        #[allow(clippy::unnecessary_cast, reason = "platform stat widths differ")]
+        if (stat.st_dev as u64, stat.st_ino as u64) != (actual.dev(), actual.ino()) {
+            return Err(JournalError::InvalidStore.into());
+        }
         count += 1;
     }
-    if count >= MAX_ARCHIVES {
+    if count >= max_entries {
         return Err(JournalError::Budget.into());
     }
     if super::super::super::super::super::CandidateStamp::read(&store.root().file)? != before {
@@ -322,7 +366,7 @@ fn create_archive<'a>(
     }
     check_directory(store)?;
     super::super::check_cancel(cancellation)?;
-    open_archive(store, archive_name(id), true)
+    open_archive(store, name_for(id), true)
 }
 
 fn check_separation(
@@ -507,3 +551,7 @@ impl DurableJournalArchive {
         })
     }
 }
+
+#[path = "filesystem_archive_index.rs"]
+mod index;
+pub use index::DurableArchiveIndex;
