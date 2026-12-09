@@ -515,6 +515,7 @@ struct Recorder<S> {
     previous: String,
     bytes: usize,
     poisoned: bool,
+    expected_bytes: Sha256,
 }
 
 impl<S: Sink> Recorder<S> {
@@ -542,6 +543,7 @@ impl<S: Sink> Recorder<S> {
             previous,
             bytes: bytes.len(),
             poisoned: false,
+            expected_bytes: Sha256::new_with_prefix(&bytes),
         })
     }
 
@@ -569,6 +571,7 @@ impl<S: Sink> Recorder<S> {
             self.poisoned = true;
             return Err(JournalError::PersistenceUncertain);
         }
+        self.expected_bytes.update(&bytes);
         self.report.apply(event);
         self.previous = checksum;
         self.sequence += 1;
@@ -786,18 +789,36 @@ impl ConfiguredJournalStore {
     }
 
     fn check_plan(&self, prepared: &PreparedCleanupPlan) -> Result<(), JournalError> {
+        self.check_roots(&prepared.source, &prepared.quarantine)
+    }
+
+    fn check_roots(
+        &self,
+        source: &AbsoluteChain,
+        quarantine: &AbsoluteChain,
+    ) -> Result<(), JournalError> {
         self.revalidate()?;
         for pinned in [&self.active, &self.archive, &self.index]
             .into_iter()
             .chain(self.binding.iter().map(|binding| &binding.root))
         {
-            if chain_overlaps(pinned, &prepared.source)
-                || chain_overlaps(pinned, &prepared.quarantine)
-            {
+            if chain_overlaps(pinned, source) || chain_overlaps(pinned, quarantine) {
                 return Err(JournalError::InvalidStore);
             }
         }
         Ok(())
+    }
+
+    fn check_unindexed(&self, id: Uuid) -> Result<(), JournalError> {
+        self.revalidate()?;
+        match fs::statat(
+            &self.index.root().file,
+            format!("{id}.archive-index-v1").as_str(),
+            AtFlags::SYMLINK_NOFOLLOW,
+        ) {
+            Err(rustix::io::Errno::NOENT) => Ok(()),
+            _ => Err(JournalError::Unavailable),
+        }
     }
 }
 
@@ -982,6 +1003,10 @@ impl FileSink {
         replay(&self.read_bytes()?, operation_id)
     }
 }
+
+#[path = "filesystem_direct_execution.rs"]
+mod direct_execution;
+pub use direct_execution::{DirectExecutionError, MAX_DIRECT_CLEANUP_ITEMS};
 
 #[path = "filesystem_store_binding.rs"]
 mod binding;

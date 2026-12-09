@@ -77,6 +77,14 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib access::tests::
+      - name: Actual unprivileged quarantine write-denial
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: |
+          test "$(id -u)" -ne 0
+          if [ "$RUNNER_OS" = Linux ]; then
+            grep -Eq '^CapEff:[[:space:]]+0+$' /proc/self/status
+          fi
+          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib -- --ignored --exact filesystem::plan::journal::tests::direct_execution_tests::actual_direct_quarantine_respects_native_unprivileged_write_denial
       - name: Real plan mount-boundary fixture
         if: runner.os == 'Linux' || runner.os == 'macOS'
         run: |
@@ -101,4 +109,4 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Record acceptance boundary
-        run: echo "Portable authorization preflight, isolated Unix filesystem and journal fixtures only; no native write scope, trusted IPC, production move integration or permission change."
+        run: echo "Portable authorization preflight and isolated Unix real quarantine/restore, journal and native permission-denial fixtures; no desktop production integration or permission elevation."

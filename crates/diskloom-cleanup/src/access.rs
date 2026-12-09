@@ -1,8 +1,9 @@
 //! P4-B1 portable, one-shot dual-scope authorization preflight.
 //!
 //! This is NOT a write capability and does not call the legacy CleanupExecutor.
-//! Only a trusted adapter inside the future independently sandboxed cleanup
-//! process may implement the native interaction/lease methods. No IPC DTO,
+//! Only a trusted local adapter may implement the interaction/lease methods.
+//! For independent distribution these are process-local selection guards,
+//! not an OS security-scoped bookmark or additional native write authority. No IPC DTO,
 //! scan bookmark, ordinary path or report acknowledgement may implement them.
 
 use std::{
@@ -135,7 +136,7 @@ pub enum FinalDecision {
     Cancel,
 }
 
-/// Future native adapter contract; no production implementation in B1-a.
+/// Trusted local interaction adapter contract; no production UI adapter here.
 ///
 /// Selection/lease associated types are owned and opaque to this coordinator.
 /// Each lease must own exactly one successful acquisition and release it on
@@ -246,7 +247,8 @@ impl AuthorizationProbe {
 ///
 /// A trusted IPC adapter must generate a fresh local session ID per connection
 /// and discard the entire session on disconnect. Do not reconstruct sessions
-/// from incoming request IDs. There is deliberately no executor connection.
+/// from incoming request IDs. The read-only probe returns no execution
+/// permission; the direct-distribution executor independently checks consent.
 pub struct CleanupSession {
     id: Uuid,
     used: HashSet<Uuid>,
@@ -255,7 +257,7 @@ pub struct CleanupSession {
 
 impl CleanupSession {
     /// Create a fresh locally identified session; the caller must authenticate
-    /// the connection before admitting any request.
+    /// the connection (or own the trusted local UI context) before admitting any request.
     pub fn new(id: Uuid) -> Result<Self, CleanupAccessError> {
         if id.is_nil() {
             return Err(CleanupAccessError::InvalidRequest);
@@ -363,7 +365,7 @@ fn absolute_clean(path: &Path) -> bool {
     path.is_absolute() && !path.components().any(|c| c == Component::ParentDir)
 }
 
-fn check_context<B: WriteScopeBackend>(
+pub(crate) fn check_context<B: WriteScopeBackend>(
     request: &CleanupRequest,
     backend: &mut B,
     cancellation: &CancellationToken,
@@ -391,7 +393,7 @@ fn check_context<B: WriteScopeBackend>(
     Ok(())
 }
 
-fn check_scope(
+pub(crate) fn check_scope(
     request: &CleanupRequest,
     role: ScopeRole,
     evidence: &ScopeEvidence,
@@ -408,7 +410,7 @@ fn check_scope(
     Ok(())
 }
 
-fn check_pair(
+pub(crate) fn check_pair(
     source: &ScopeEvidence,
     destination: &ScopeEvidence,
 ) -> Result<(), CleanupAccessError> {

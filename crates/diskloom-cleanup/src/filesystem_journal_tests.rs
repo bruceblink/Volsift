@@ -1424,3 +1424,6 @@ fn store_binding_child() {
     .unwrap();
     config.revalidate().unwrap();
 }
+
+#[path = "filesystem_direct_execution_tests.rs"]
+mod direct_execution_tests;

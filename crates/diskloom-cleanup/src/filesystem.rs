@@ -1,9 +1,8 @@
 //! B1-b1: handle-relative, read-only filesystem preflight for one directory.
 //!
-//! The public API never changes the filesystem or grants write permission.
-//! The no-replace rename is exercised only by the isolated unit-test module.
-//! Before production integration, B1-b must finish plan-wide identity/rule
-//! checks and B1-c must provide durable receipts and uncertain-outcome handling.
+//! The preparation API is read-only and grants no write permission.
+//! Explicit direct-distribution execution is separately coordinated under
+//! the plan, local confirmation, no-replace rename and durable journal contracts.
 //! No portable POSIX rename primitive atomically matches the source inode;
 //! concurrent hostile ancestor/source renames remain outside this proof.
 
@@ -396,12 +395,13 @@ impl PreparedDirectoryMove {
 #[path = "filesystem_plan.rs"]
 mod plan;
 pub use plan::{
-    ConfiguredJournalStore, DurableArchiveIndex, DurableCleanupJournal, DurableJournalArchive,
-    DurableReconciliationReceipt, DurableRestoreReport, DurableRetentionSeal, JournalError,
-    JournalItemState, JournalReport, JournalStatus, JournalStoreEntry, JournalStoreInventory,
-    JournalStoreReceiptKind, MoveOutcome, PlanLimits, PlanObservation, PlanPreflightError,
-    PreparedCleanupPlan, ReconciliationAccessBackend, ReconciliationRequest, RecoveryAccessBackend,
-    RecoveryContext, RecoveryCoordination, RecoveryDisposition, RecoveryEntryReview, RecoveryError,
+    ConfiguredJournalStore, DirectExecutionError, DurableArchiveIndex, DurableCleanupJournal,
+    DurableJournalArchive, DurableReconciliationReceipt, DurableRestoreReport,
+    DurableRetentionSeal, JournalError, JournalItemState, JournalReport, JournalStatus,
+    JournalStoreEntry, JournalStoreInventory, JournalStoreReceiptKind, MAX_DIRECT_CLEANUP_ITEMS,
+    MoveOutcome, PlanLimits, PlanObservation, PlanPreflightError, PreparedCleanupPlan,
+    ReconciliationAccessBackend, ReconciliationRequest, RecoveryAccessBackend, RecoveryContext,
+    RecoveryCoordination, RecoveryDisposition, RecoveryEntryReview, RecoveryError,
     RecoveryLocation, RecoveryRequest, RecoveryReview, RestoreAccessBackend, RestoreAttempt,
     RestoreError, RestoreHistory, RestoreInFlight, RestoreOutcome, RestorePreview, RestoreRequest,
     RestoreState, RetentionAccessBackend, RetentionRequest, UncertainRestoreObservation,
