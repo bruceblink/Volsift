@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Real default Volsift window: native pickers, separate consent, quarantine,
+persistent receipts, V1/V2 restore and rescans. Only disposable fixture data.
+No app-side injection, fake responses, permission grant or synthetic write mode.
+"""
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import re
+import subprocess
+import tempfile
+import time
+import uuid
+
+from pathlib import Path
+
+def require(value, message):
+    if not value:
+        raise RuntimeError(message)
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def contents(root):
+    result = {}
+    for p in sorted(root.rglob("*")):
+        key = str(p.relative_to(root))
+        require(not p.is_symlink(), f"Unexpected fixture symlink: {key}")
+        if p.is_dir():
+            result[key] = "directory"
+        elif p.is_file():
+            result[key] = digest(p)
+        else:
+            raise RuntimeError(f"Unexpected fixture object: {key}")
+    return result
+
+def records(path):
+    result = []
+    raw = path.read_bytes()
+    require(raw.endswith(b"\n"), f"Truncated receipt {path.name}")
+    for line in raw.splitlines():
+        checksum, payload = line.split(b" ", 1)
+        require(hashlib.sha256(payload).hexdigest().encode() == checksum,
+                f"Receipt frame checksum mismatch: {path.name}")
+        result.append(json.loads(payload))
+    require(result, f"Empty receipt {path.name}")
+    return result
+
+def run(binary, helper, picker, output):
+    output.mkdir(parents=True, exist_ok=False)
+    receipt = {"status": "failed", "binary_sha256": digest(binary),
+               "scope": "actual default macOS window and native picker, private test fixture only",
+               "events": []}
+    def save():
+        (output / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
+    def event(kind, **kwargs):
+        receipt["events"].append({"kind": kind, **kwargs})
+        save()
+    save()
+    trust = subprocess.run([str(helper), "trust-check"], capture_output=True, text=True, timeout=15)
+    receipt["accessibility_preflight"] = {"returncode": trust.returncode, "stdout": trust.stdout, "stderr": trust.stderr}
+    save()
+    require(trust.returncode == 0 and trust.stdout.strip() == "trusted", "Existing Accessibility trust required")
+    with tempfile.TemporaryDirectory(prefix="volsift-native-cleanup-") as temp:
+        root = Path(temp).resolve()
+        home, source, quarantine = (root / name for name in ("home", "source", "quarantine"))
+        for p in (home, source, quarantine):
+            p.mkdir(mode=0o700)
+        for name, data in [("project-a", b"alpha" * 300), ("project-b", b"beta" * 400)]:
+            project = source / name
+            (project / "target").mkdir(parents=True)
+            (project / "Cargo.toml").write_text("[package]\nname='fixture'\n", encoding="utf-8")
+            (project / "target" / "artifact").write_bytes(data)
+        before = contents(source)
+        objects = {str(p.relative_to(source)): p.stat().st_ino for p in source.glob("*/target")}
+        store = home / ".volsift-cleanup-v1"
+        env = dict(os.environ)
+        for key in list(env):
+            if key.startswith("DISKLOOM_UI_"):
+                env.pop(key)
+        env.update(HOME=str(home), GPUI_A11Y_ACTIVE="1")
+        with (output / "desktop.log").open("wb") as log:
+            proc = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=subprocess.STDOUT)
+            try:
+                def command(action, identifier=None, allow_missing=False):
+                    require(proc.poll() is None, f"Desktop exited: {proc.returncode}")
+                    args = [str(helper), action, str(proc.pid)]
+                    if identifier is not None:
+                        args.append(identifier)
+                    r = subprocess.run(args, capture_output=True, text=True, timeout=20)
+                    if allow_missing and (r.returncode == 3 or
+                            (r.returncode == 2 and "Expected exactly one accessible test window" in r.stderr)):
+                        # Native panels can be closing. Accept no UI state
+                        # until exactly one actual product window is visible.
+                        return None
+                    require(r.returncode == 0, f"Native helper {action} failed: {r.stderr.strip()}")
+                    return r.stdout.strip()
+                focused = False
+                def snapshot():
+                    raw = command("list", allow_missing=True)
+                    if raw is None:
+                        return []
+                    data = json.loads(raw)
+                    require(data["pid"] == proc.pid, "Wrong application PID")
+                    if focused:
+                        state = data["window_state"]
+                        if not (state["frontmost_pid"] == proc.pid and state["application_active"]
+                                and state["window_focused"]):
+                            return []
+                    return data["nodes"]
+                def wait(identifier, label=None, enabled=None):
+                    deadline = time.monotonic() + 40
+                    nodes = []
+                    while time.monotonic() < deadline:
+                        nodes = snapshot()
+                        matching = [node for node in nodes if node["id"] == identifier]
+                        require(len(matching) <= 1, f"Duplicate action ID: {identifier}")
+                        if matching:
+                            node = matching[0]
+                            if (label is None or any(label in s for s in node["labels"])) and (
+                                    enabled is None or node["enabled"] == enabled):
+                                return node
+                        time.sleep(0.15)
+                    (output / "last-tree.json").write_text(json.dumps(nodes, ensure_ascii=False, indent=2), encoding="utf-8")
+                    raise RuntimeError(f"Expected actual accessibility state: {identifier} {label} enabled={enabled}")
+                def invoke(identifier, label=None):
+                    wait(identifier, label, True)
+                    require(command("invoke", identifier) == "invoked", f"Missing native action receipt: {identifier}")
+                    event("invoked", id=identifier)
+                def select(path, prompt):
+                    require(path.is_relative_to(root) and path.is_dir(), "Selection outside fixture")
+                    result = subprocess.run([str(picker), str(proc.pid), str(path), prompt, str(root)],
+                                            capture_output=True, text=True, timeout=80)
+                    event("native_picker", prompt=prompt, path=str(path), returncode=result.returncode,
+                          stderr=result.stderr.strip(), stdout=result.stdout.strip())
+                    require(result.returncode == 0 and result.stdout.strip() == "selected", "Native picker failed")
+                def cleanup_ready():
+                    invoke("nav-cleanup")
+                    wait("cleanup-item-0", "加入预览", True)
+                    wait("cleanup-item-1", "加入预览", True)
+                def reviewed_selection():
+                    for i in range(2):
+                        invoke(f"cleanup-item-{i}", "加入预览")
+                        wait(f"cleanup-item-{i}", "移出预览", True)
+                    invoke("begin-cleanup-review")
+                    invoke("confirm-cleanup-review")
+                    wait("execute-cleanup", enabled=True)
+                    require(contents(source) == before, "Plan review changed source files")
+                def dual_picker(recovery=False):
+                    select(source, f"重新选择原扫描目录：{source}")
+                    title = "选择独立的同卷隔离目录"
+                    select(quarantine, f"{title}：{quarantine}" if recovery else title)
+                def confirm(label):
+                    wait("approve-direct-cleanup", label, True)
+                    nodes = snapshot()
+                    lines = [s for node in nodes if node["id"].startswith("direct-confirmation-line-")
+                             for s in node["labels"]]
+                    require(any(str(source) in s for s in lines) and any(str(quarantine) in s for s in lines),
+                            "Actual confirmation does not display both fixture roots")
+                    event("visible_confirmation", label=label, lines=lines)
+                    return lines
+                def rescan():
+                    invoke("rescan-after-cleanup")
+                    invoke("nav-scan")
+                    wait("scan-phase", "扫描完成")
+                    invoke("nav-cleanup")
+                def review():
+                    invoke("review-direct-recovery")
+                    dual_picker(True)
+                    confirm("确认位置复核")
+                    invoke("approve-direct-cleanup", "确认位置复核")
+
+                wait("overview-choose-directory", enabled=True)
+                activation = json.loads(command("activate-window"))
+                receipt["window_activation"] = activation
+                require(activation["after"]["frontmost_pid"] == proc.pid and activation["after"]["window_focused"],
+                        "Could not focus default application")
+                focused = True
+                invoke("nav-cleanup")
+                wait("direct-store-path", str(store))
+                require(not store.exists(), "Reading UI unexpectedly initialized history")
+                invoke("nav-overview")
+                invoke("overview-choose-directory")
+                select(source, "选择扫描目录")
+                wait("overview-choose-directory", str(source), True)
+                invoke("overview-start-scan")
+                wait("overview-start-scan", "重新只读扫描", True)
+                cleanup_ready()
+                reviewed_selection()
+
+                # First explicit decline; no actual operation journal or file move.
+                invoke("execute-cleanup")
+                dual_picker()
+                confirm("确认隔离移动")
+                invoke("decline-direct-cleanup")
+                wait("rescan-after-cleanup", enabled=True)
+                require(contents(source) == before and not list(quarantine.iterdir()), "Decline changed fixture")
+                require(not list((store / "active").glob("*.journal-v1")), "Decline created move receipt")
+                event("declined_without_mutation")
+                rescan()
+                reviewed_selection()
+
+                # Real quarantine and durable move history.
+                invoke("execute-cleanup")
+                dual_picker()
+                lines = confirm("确认隔离移动")
+                identifiers = {m.group(0) for line in lines for m in re.finditer(
+                    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", line)}
+                require(len(identifiers) == 1, "Missing exact operation UUID in confirmation")
+                operation = str(uuid.UUID(identifiers.pop()))
+                for relative in objects:
+                    require(any(f"原位置：{source / relative}" in line for line in lines),
+                            f"Exact candidate path absent from confirmation: {relative}")
+                for index in (0, 1):
+                    require(any(f"隔离位置：{quarantine / operation / str(index) / 'target'}" in line
+                                for line in lines), f"Exact quarantine path absent for item {index}")
+                invoke("approve-direct-cleanup", "确认隔离移动")
+                wait("cleanup-execution-status", "隔离完成")
+                wait("rescan-after-cleanup", enabled=True)
+                require(not list(source.glob("*/target")), "Original candidate remains after successful isolation")
+                retained = {name: value for name, value in before.items()
+                            if not any(name == relative or name.startswith(relative + "/") for relative in objects)}
+                require(contents(source) == retained, "Isolation changed noncandidate source data")
+                moved = list((quarantine / operation).glob("*/target"))
+                require(len(moved) == 2, "Quarantine entry count mismatch")
+                require(sorted(p.stat().st_ino for p in moved) == sorted(objects.values()), "Directory inode changed")
+                require(sorted(digest(p / "artifact") for p in moved) ==
+                        sorted(value for name, value in before.items() if name.endswith("/artifact")), "Artifact changed")
+                log_path = store / "active" / f"{operation}.journal-v1"
+                move_records = records(log_path)
+                event("durable_move", operation=operation, frames=len(move_records), receipt_sha256=digest(log_path))
+                rescan()
+                invoke("load-direct-history")
+                wait(f"inspect-direct-{operation}", enabled=True)
+                invoke(f"inspect-direct-{operation}")
+                wait("cleanup-execution-status", f"历史操作 {operation}")
+
+                # Real V1, then a fresh V2 recovery review and execution.
+                for index in (0, 1):
+                    review()
+                    invoke(f"prepare-direct-restore-{index}")
+                    dual_picker(True)
+                    lines = confirm("确认恢复这一项")
+                    target = quarantine / operation / str(index) / "target"
+                    expected_inode = target.stat().st_ino
+                    original = source / next(relative for relative, inode in objects.items()
+                                             if inode == expected_inode)
+                    require(any(str(target) in line for line in lines) and
+                            any(str(original) in line for line in lines),
+                            "Restore confirmation does not bind exact original and quarantine paths")
+                    invoke("approve-direct-cleanup", "确认恢复这一项")
+                    wait("cleanup-execution-status", "已验证恢复")
+                    wait("rescan-after-cleanup", enabled=True)
+                    suffix = ".restore-v1" if index == 0 else ".restore-next-v2-01"
+                    restored = store / "active" / f"{operation}{suffix}"
+                    event("durable_restore", index=index, frames=len(records(restored)), receipt_sha256=digest(restored))
+                require(contents(source) == before, "Restored fixture contents mismatch")
+                require({str(p.relative_to(source)): p.stat().st_ino for p in source.glob("*/target")} == objects,
+                        "Restored directory identities changed")
+                require(not list(quarantine.rglob("artifact")), "Artifact remains in quarantine")
+                require(digest(log_path) == next(e["receipt_sha256"] for e in receipt["events"]
+                                                    if e["kind"] == "durable_move"), "Original move receipt changed")
+                rescan()
+                wait("cleanup-item-0", "加入预览", True)
+                wait("cleanup-item-1", "加入预览", True)
+                receipt["status"] = "passed"
+                receipt["restored_exactly"] = True
+            except Exception as exc:
+                receipt["error"] = str(exc)
+                raise
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=10)
+                receipt["final_source_contents_match"] = contents(source) == before
+                save()
+    require(receipt["status"] == "passed", "Native cleanup acceptance failed")
+    print(json.dumps(receipt, ensure_ascii=True))
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    for name in ("binary", "helper", "picker", "output"):
+        p.add_argument("--" + name, type=pathlib.Path, required=True)
+    a = p.parse_args()
+    run(a.binary.resolve(strict=True), a.helper.resolve(strict=True),
+        a.picker.resolve(strict=True), a.output.resolve())
