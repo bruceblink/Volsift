@@ -234,8 +234,8 @@ impl DiskloomApp {
             Button::new("rescan-after-cleanup")
                 .primary()
                 .label("重新扫描已清理目录")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.request_cleanup_rescan(cx);
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.request_cleanup_rescan(window, cx);
                 }))
         } else {
             Button::new("execute-cleanup")

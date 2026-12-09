@@ -1,4 +1,4 @@
-//! Diskloom 的 GPUI Kit 桌面界面。
+//! Volsift 的 GPUI Kit 桌面界面。
 
 #[cfg(all(feature = "mas-sandbox", not(target_os = "macos")))]
 compile_error!("mas-sandbox requires the macOS target");
@@ -52,6 +52,12 @@ use usage_browser::UsageBrowser;
 use usage_snapshot::SnapshotSlot;
 pub use usage_snapshot::UsageSnapshot;
 pub use visual::configure_theme;
+
+/// Public product name shared by the native window and sidebar.
+pub const PRODUCT_NAME: &str = "Volsift";
+
+/// Development application identity, not proof of Apple App ID registration.
+pub const PRODUCT_APP_ID: &str = "io.github.bruceblink.volsift";
 use visual::{border, brand_cyan, canvas, muted, success, surface, surface_raised, warning};
 use volume::{
     VolumeInfo, discover_volumes, format_bytes, refreshed_volume_selection, volume_for_path,
@@ -117,7 +123,7 @@ fn confidence_label(confidence: Confidence) -> &'static str {
     }
 }
 
-/// Diskloom 的桌面状态和界面。
+/// Volsift 的桌面状态和界面。
 pub struct DiskloomApp {
     acceptance_fixture: bool,
     acceptance_real_scan: bool,

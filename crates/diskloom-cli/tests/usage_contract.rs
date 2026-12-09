@@ -28,7 +28,7 @@ fn cli_json_remains_legacy_candidate_only() {
     fs::write(fixture.0.join(".cache/file"), b"abcd").unwrap();
     fs::write(fixture.0.join("ordinary"), b"123456").unwrap();
     let root = fixture.0.canonicalize().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_diskloom-cli"))
+    let output = Command::new(env!("CARGO_BIN_EXE_volsift"))
         .arg("scan")
         .arg("--json")
         .arg(&root)

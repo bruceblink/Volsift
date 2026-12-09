@@ -12,7 +12,7 @@ use diskloom_core::{
 use diskloom_scanner::{ScanControl, scan_with_tree};
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
 use gpui_kit::AppContext as _;
-use gpui_kit::Context;
+use gpui_kit::{AnyWindowHandle, AsyncApp, Context, Window};
 
 use super::{DiskloomApp, completion_status, path_text, timing::ScanTiming, volume_for_path};
 
@@ -84,6 +84,38 @@ impl ScanPhase {
             Self::Cancelling | Self::Partial | Self::Cancelled | Self::Failed
         )
     }
+}
+
+// Close event delivery explicitly after the scanner returns, even if an
+// executor retains its completed future or an extra sender. Buffered events
+// remain readable. The consumer still awaits the worker before finalizing.
+pub(super) fn close_scan_events<T, R>(sender: async_channel::Sender<T>, result: R) -> R {
+    sender.close();
+    drop(sender);
+    result
+}
+
+// Publish the actual final frame, not a fabricated accessibility snapshot.
+// Run after the entity update has returned, through the same window that
+// initiated the scan. This covers background completion outside pointer/AX
+// dispatch; ordinary frame scheduling remains responsible for presentation.
+pub(super) fn publish_scan_finished_frame(window: AnyWindowHandle, cx: &mut AsyncApp) {
+    let _ = window.update(cx, |_, window, cx| {
+        window.defer(cx, |window, _cx| {
+            window.refresh();
+            #[cfg(target_os = "macos")]
+            if window.is_a11y_active() {
+                window.draw(_cx).clear(_cx);
+            }
+            #[cfg(feature = "ui-acceptance")]
+            if super::semantic_button::trace_enabled() {
+                eprintln!(
+                    "P1_S4_SCAN_COMPLETION stage=frame_refreshed window_active={}",
+                    window.is_window_active()
+                );
+            }
+        });
+    });
 }
 
 impl DiskloomApp {
@@ -287,19 +319,20 @@ impl DiskloomApp {
     }
 
     #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    pub(super) fn start_scan(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_scan(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some((request, control)) = self.prepare_scan() else {
             return;
         };
         self.start_scan_clock(cx);
         let token = self.usage_snapshot.token();
+        let window = window.window_handle();
         let worker_control = control.clone();
         let ui_control = control.clone();
         let (sender, receiver) = async_channel::bounded(64);
         let worker = cx.background_spawn(async move {
             // A Rust unwind must not leave the desktop permanently busy.
             // This does not catch process aborts or forcibly interrupt I/O.
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 scan_with_tree(&request, &worker_control, TreeLimits::default(), |event| {
                     if sender.send_blocking(event).is_err() {
                         worker_control.cancel();
@@ -313,7 +346,12 @@ impl DiskloomApp {
                     diskloom_scanner::ScanError::EmptyRoots => error.to_string(),
                 })
             }))
-            .unwrap_or_else(|_| Err("扫描后台任务异常退出".to_owned()))
+            .unwrap_or_else(|_| Err("扫描后台任务异常退出".to_owned()));
+            #[cfg(feature = "ui-acceptance")]
+            if super::semantic_button::trace_enabled() {
+                eprintln!("P1_S4_SCAN_COMPLETION stage=worker_returned");
+            }
+            close_scan_events(sender, result)
         });
         cx.spawn(async move |this, cx| {
             while let Ok(event) = receiver.recv().await {
@@ -344,11 +382,26 @@ impl DiskloomApp {
                     .timer(Duration::from_millis(1))
                     .await;
             }
+            #[cfg(feature = "ui-acceptance")]
+            if super::semantic_button::trace_enabled() {
+                eprintln!("P1_S4_SCAN_COMPLETION stage=events_drained");
+            }
             let result = worker.await;
-            let _ = this.update(cx, |this, cx| {
-                this.finish_scan_with_tree(token, result);
-                cx.notify();
-            });
+            let finalized = this
+                .update(cx, |this, cx| {
+                    let was_scanning = this.scanning;
+                    this.finish_scan_with_tree(token, result);
+                    cx.notify();
+                    was_scanning && !this.scanning
+                })
+                .unwrap_or(false);
+            if finalized {
+                #[cfg(feature = "ui-acceptance")]
+                if super::semantic_button::trace_enabled() {
+                    eprintln!("P1_S4_SCAN_COMPLETION stage=state_finalized");
+                }
+                publish_scan_finished_frame(window, cx);
+            }
         })
         .detach();
         cx.notify();
@@ -442,5 +495,26 @@ impl DiskloomApp {
                 self.record_activity(self.status.clone());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod event_stream_tests {
+    use super::close_scan_events;
+
+    #[test]
+    fn explicit_close_preserves_order_and_eof_with_a_retained_sender() {
+        let (sender, receiver) = async_channel::bounded(2);
+        let retained = sender.clone();
+        sender.try_send(10).unwrap();
+        sender.try_send(20).unwrap();
+        assert_eq!(close_scan_events(sender, "worker result"), "worker result");
+        assert_eq!(receiver.try_recv().unwrap(), 10);
+        assert_eq!(receiver.try_recv().unwrap(), 20);
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(async_channel::TryRecvError::Closed)
+        ));
+        assert!(retained.try_send(30).is_err());
     }
 }

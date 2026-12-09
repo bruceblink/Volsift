@@ -1,16 +1,23 @@
 [package]
 name = "diskloom-desktop"
-description = "Diskloom's GPUI Kit native desktop shell."
+description = "Volsift's GPUI Kit native desktop application."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+autobins = false
+default-run = "volsift-desktop"
 
 [features]
 # 仅用于原生窗口验收；正常构建不加载任何合成报告。
 ui-acceptance = []
 # Mac App Store candidate: explicit native bookmark authorization only.
 mas-sandbox = ["dep:diskloom-access", "dep:diskloom-access-macos"]
+
+[[bin]]
+name = "volsift-desktop"
+path = "src/main.rs"
 
 [dependencies]
 async-channel.workspace = true

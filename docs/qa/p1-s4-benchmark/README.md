@@ -64,7 +64,7 @@ Reproduce the real scan with the acceptance build in an isolated Linux test envi
 
 ```bash
 cargo build --locked -p diskloom-desktop --features ui-acceptance
-dbus-run-session -- python3 docs/qa/p1-s4-benchmark/capture-real-scan.py --binary target/debug/diskloom-desktop --output /tmp/diskloom-real-scan
+dbus-run-session -- python3 docs/qa/p1-s4-benchmark/capture-real-scan.py --binary target/debug/volsift-desktop --output /tmp/diskloom-real-scan
 ```
 
 ## Remaining stage acceptance

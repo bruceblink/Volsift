@@ -30,7 +30,7 @@ Mac App Store 候选版本的扫描域通过用户明确选择的目录访问开
 
 ## 持久记录
 
-- Native NSFileManager 获取用户 Application Support URL；固定子目录 com.diskloom.app.mas.authorization-v1，与未来 Developer ID 路径型存储隔离，不拼接 HOME。
+- Native NSFileManager 获取用户 Application Support URL；固定子目录 io.github.bruceblink.volsift.mas.authorization-v1（旧开发身份的书签不迁移），与未来 Developer ID 路径型存储隔离，不拼接 HOME。
 - 私有 Unix FileStore：目录 0700、文件 0600，拒绝符号链接、非普通文件、多硬链接及过宽权限。grants.lock 的独占文件锁持续到最后一个 Broker 引用释放，避免多个实例覆盖。假定上级目录来自可信平台 API；不承诺抵抗恶意同 UID 进程或外部回滚。
 - grants.json：schema_version=1，namespace=macos-app-scoped-read-only-v1；随机 UUID GrantId、generation、原生路径单元、created_at、updated_at、opaque bookmark。路径仅用于显示和与实际解析结果对照，永远不能作为授权或扫描入口。列表不返回 bookmark。授权记录不导出、不上传。
 - 最大 64 条记录、单书签 256 KiB、目录记录整体编码 8 MiB、单路径 32768 原生单元。拒绝错误 schema/namespace、重复/空 ID、零世代、无效路径、空或超限书签、未知字段及损坏记录。状态不持久化为“已验证”；每次扫描重新验证。
@@ -187,7 +187,7 @@ Reviewed -> SelectingSource -> SelectingDestination -> AwaitingConfirmation -> A
 - 在确认和每次移动/恢复前检查源根、隔离根、候选及目标父目录的真实目录身份（Unix device/inode 等），拒绝符号链接、挂载跨越、真实路径越界、重复身份及重叠候选。确认清单应显示实时检查的对象；无法确认对象仍符合清理规则时拒绝或要求重新只读扫描。
 - 使用平台支持的目录句柄相对操作及禁止覆盖的原子重命名。不能只依靠 starts_with、canonicalize、exists 或最后一段 symlink_metadata。目标根和操作子目录须在首次创建及每次写入前验证；跨卷、目标冲突及无安全原语时失败关闭。残余并发竞态与威胁模型需在实现验收中明确记录。
 - 恢复仅针对可信收据中实际移动的条目，重新选择隔离范围和原始目标范围，并独立确认；验证两个根身份、目标父目录、收据路径与对象身份，拒绝越界、冲突或覆盖。收据不是授权。首个写授权增量若恢复安全门槛未满足，不得宣告 P4 完整验收。
-- 收据存入清理进程 Application Support 私有命名空间 com.diskloom.app.cleanup-receipts-v1，不通过 HOME 或用户可控环境变量回退。按可信平台目录、0700/0600、拒绝链接、原子持久化及互斥访问策略实现。主进程通过有限 IPC 获取状态/收据，不共享扫描授权库或扩大 App Group 权限。
+- 收据存入清理进程 Application Support 拟定私有命名空间 io.github.bruceblink.volsift.cleanup-receipts-v1（尚未实现），不通过 HOME 或用户可控环境变量回退。按可信平台目录、0700/0600、拒绝链接、原子持久化及互斥访问策略实现。主进程通过有限 IPC 获取状态/收据，不共享扫描授权库或扩大 App Group 权限。
 - 持久记录仅包含操作 ID、版本、原生路径、文件身份、逐项状态和必要错误原因，不含书签、凭据或文件内容，不上传。首次外部修改前持久化准备收据；逐项记录结果；保存失败立即停止后续操作。现有执行器可能在 rename 成功后保存失败；必须区分未执行、已执行、部分执行、结果待核对（OutcomeUncertain）。退出/通信失败或记录不确定时根据真实源/目标及收据人工核对，禁止自动重试、覆盖或删除，不把不确定结果显示为未执行。清理后原扫描报告失效，重新扫描使用原只读授权，逻辑长度不等于物理释放空间。
 
 ### 最小增量与文件边界
@@ -213,7 +213,7 @@ Reviewed -> SelectingSource -> SelectingDestination -> AwaitingConfirmation -> A
 
 ### B1-b1：句柄相对文件系统预检及原子禁止覆盖夹具验证（2026-12-08）
 
-B1-a 已通过 [专项 CI 47959178932](https://github.com/bruceblink/diskloom/actions/runs/47959178932)（Linux、macOS、Windows 各 13 项），并按 [PR #28](https://github.com/bruceblink/diskloom/pull/28) 合并至主线。现有扫描器、执行器和 Entitlement 不变。
+B1-a 已通过 [专项 CI 47959178932](https://github.com/bruceblink/Volsift/actions/runs/47959178932)（Linux、macOS、Windows 各 13 项），并按 [PR #28](https://github.com/bruceblink/Volsift/pull/28) 合并至主线。现有扫描器、执行器和 Entitlement 不变。
 
 新增 `diskloom-cleanup::filesystem::PreparedDirectoryMove`，仅 Linux/macOS 编译，无 Windows 普通路径回退。此 API 不是执行授权，也不调用原有执行器。复用锁文件中 rustix 1.1.6 的安全接口；workspace 仍禁止 unsafe。实施边界：
 
@@ -227,7 +227,7 @@ B1-a 已通过 [专项 CI 47959178932](https://github.com/bruceblink/diskloom/ac
 
 ### B1-b2：计划级只读身份、规则与清单预检（2026-12-08）
 
-B1-b1 已随 [PR #29](https://github.com/bruceblink/diskloom/pull/29) 合并到 4489cbab224cf4782bd5d2d584f62bb52950a627；[原生 CI 47972448564](https://github.com/bruceblink/diskloom/actions/runs/47972448564) 与 [专项 CI 47972448621](https://github.com/bruceblink/diskloom/actions/runs/47972448621) 全部通过，前述 macOS AX 自动化阻塞已取得实际成功证据。保留真实签名生产应用授权、原生性能与视觉待办。
+B1-b1 已随 [PR #29](https://github.com/bruceblink/Volsift/pull/29) 合并到 4489cbab224cf4782bd5d2d584f62bb52950a627；[原生 CI 47972448564](https://github.com/bruceblink/Volsift/actions/runs/47972448564) 与 [专项 CI 47972448621](https://github.com/bruceblink/Volsift/actions/runs/47972448621) 全部通过，前述 macOS AX 自动化阻塞已取得实际成功证据。保留真实签名生产应用授权、原生性能与视觉待办。
 
 新增 `diskloom-cleanup::filesystem::PreparedCleanupPlan`，仅在 Linux/macOS 编译；复用已锁定的规则层和 rustix。输入为完整冻结的 Quarantine CleanupPlan 与已存在的隔离根目录、资源限制及取消令牌。路径、报告和返回对象均不是 OS 写权限；不创建隔离子目录，不生成执行确认，不开放生产移动方法，也不改变现有执行器、扫描器、规则、CLI 或 Entitlement。
 
@@ -240,7 +240,7 @@ B1-b1 已随 [PR #29](https://github.com/bruceblink/diskloom/pull/29) 合并到 
 
 ### B1-b2 实际挂载及别名补充（2026-12-08）
 
-[PR #30](https://github.com/bruceblink/diskloom/pull/30) 已通过 [专项 CI 47985220228](https://github.com/bruceblink/diskloom/actions/runs/47985220228)（Linux 14 项、macOS 13 项计划测试）和 [原生 CI 47985220161](https://github.com/bruceblink/diskloom/actions/runs/47985220161)，合并树 aa3b5a33ba398527745cc5386e1f59519d7a0f98 一致。原有 105 项本地回归证据保持有效。
+[PR #30](https://github.com/bruceblink/Volsift/pull/30) 已通过 [专项 CI 47985220228](https://github.com/bruceblink/Volsift/actions/runs/47985220228)（Linux 14 项、macOS 13 项计划测试）和 [原生 CI 47985220161](https://github.com/bruceblink/Volsift/actions/runs/47985220161)，合并树 aa3b5a33ba398527745cc5386e1f59519d7a0f98 一致。原有 105 项本地回归证据保持有效。
 
 新增只读 QA 探针 p4_b1_mount_probe 与 [挂载验收脚本](qa/p4-b1/check-plan-mounts.py)。探针先由真实 scanner 生成完整冻结报告并准备计划，保留原准备对象及目录句柄，然后等待夹具控制器插入挂载，分别调用原计划重新校验与相同冻结计划重新准备。两种调用均须明确返回 MountBoundary；清洁对照须两种均成功。不能通过其他错误伪装挂载识别，也不执行文件移动。实际夹具中的同字节数替代对象用于排除仅依靠统计差异而拒绝的解释。
 
@@ -248,11 +248,11 @@ B1-b1 已随 [PR #29](https://github.com/bruceblink/diskloom/pull/29) 合并到 
 - macOS：新增真实非 root HFS+ 只读映像嵌套挂载场景，实际挂载设备必须不同，验证探针前后拒绝、成功卸载及夹具完整性。另增真实大小写路径别名测试；若实际文件系统支持该别名，确认设备/inode 相同且不同词法计划路径被拒绝；若文件系统大小写敏感，记录该场景不适用，不声称取得别名拒绝实证。当前仅 macOS ARM64 交叉类型检查通过，原生结果待 CI。该测试不能替代全部 APFS/firmlink 或同设备挂载别名验证。
 - 专项 CI 保留既有所有门槛，新增 macOS 真实挂载必测步骤；Linux 仅在 runner 允许私有用户/挂载命名空间时重复实际挂载。拒绝命名空间时记录 not_run_environment 及原因，不能解释为实际挂载通过；已有 Linux 实证仍可独立复跑。真实探针运行后任一断言失败均使任务失败。没有改变生产权限、授权、扫描器或执行器；不修改现有 P1-S4 工作流。
 - 本次本地工程验证：105 项相关 Rust 回归（含 3 项非特权 scanner 权限回归）、3 项 Python 回执判定测试、Linux 真实目录/文件绑定挂载及清洁对照、严格 cleanup Clippy、macOS ARM64 测试和 example 交叉类型检查、格式、Entitlement、YAML/Shell 语法均通过。没有 macOS 原生映像或大小写别名通过证据，待新 CI。复跑命令见 [QA 说明](qa/p4-b1/README.md)。
-- 威胁模型边界：插入挂载之后、再次检查之前的变化已验证拒绝；最后一次身份检查与 rename syscall 之间的恶意/并发替换仍不能被原子源身份条件约束。不能把扫描完成、无其他 Diskloom worker 或用户声明目录静止当成 OS 排他锁。将目标禁止覆盖、结果待核对及停止后续条目作为必要条件而非充分安全证明。在明确可接受威胁模型、独立写授权与耐久收据完成前，不启用生产移动或把 B1-b 标记为全部通过。
+- 威胁模型边界：插入挂载之后、再次检查之前的变化已验证拒绝；最后一次身份检查与 rename syscall 之间的恶意/并发替换仍不能被原子源身份条件约束。不能把扫描完成、无其他 Volsift worker 或用户声明目录静止当成 OS 排他锁。将目标禁止覆盖、结果待核对及停止后续条目作为必要条件而非充分安全证明。在明确可接受威胁模型、独立写授权与耐久收据完成前，不启用生产移动或把 B1-b 标记为全部通过。
 
 ### B1-c1：耐久移动意图日志与中断后的只读核对（2026-12-08）
 
-[PR #31](https://github.com/bruceblink/diskloom/pull/31) 已合并至 07291a7de9e46168b31d955ebb7295bdfe94ba42；[专项 CI 47988784881](https://github.com/bruceblink/diskloom/actions/runs/47988784881) 及 [原生 CI 47988784903](https://github.com/bruceblink/diskloom/actions/runs/47988784903) 全部通过。macOS 真实只读 HFS+ 异设备映像、同设备/inode 大小写路径别名均已实际验证拒绝，映像卸载及夹具完整性通过。Linux CI 的私有用户/挂载命名空间受限，保留 not_run_environment 回执，独立 Linux 真实目录/文件绑定挂载证据仍有效。最后检查之后的源/祖先竞态没有解决。
+[PR #31](https://github.com/bruceblink/Volsift/pull/31) 已合并至 07291a7de9e46168b31d955ebb7295bdfe94ba42；[专项 CI 47988784881](https://github.com/bruceblink/Volsift/actions/runs/47988784881) 及 [原生 CI 47988784903](https://github.com/bruceblink/Volsift/actions/runs/47988784903) 全部通过。macOS 真实只读 HFS+ 异设备映像、同设备/inode 大小写路径别名均已实际验证拒绝，映像卸载及夹具完整性通过。Linux CI 的私有用户/挂载命名空间受限，保留 not_run_environment 回执，独立 Linux 真实目录/文件绑定挂载证据仍有效。最后检查之后的源/祖先竞态没有解决。
 
 现有 FileReceiptStore 在移动后更新收据，移动与保存之间的进程中断无法由 Pending 区分是否已发生移动。为保留现有兼容边界并避免旧执行器被误接入沙箱，新建 `diskloom-cleanup::filesystem::DurableCleanupJournal`（Linux/macOS），版本 V1 与原有 JSON 收据分离，不迁移、覆盖或重新解释旧收据，不提供生产移动/恢复方法。
 
@@ -266,7 +266,7 @@ B1-b1 已随 [PR #29](https://github.com/bruceblink/diskloom/pull/29) 合并到 
 
 ### B1-c2-a：独立恢复授权预检与只读状态核对（2026-12-08）
 
-[PR #32](https://github.com/bruceblink/diskloom/pull/32) 已合并至 c7cee36255ec9e78d7b3e5b10da17b19d1d0a3e3，专项及跨平台原生 CI 47998327814、47998327769 全部通过。Linux/macOS 各 15 项日志测试，包括真实子进程移动前和移动后未记录结果的中断，均取得 NeedsReconciliation；该证据不是掉电耐久性证明。macOS 原生只读挂载、大小写别名、签名拒绝及 AX，Windows UIA，Linux 性能门槛均通过。Linux CI 私有挂载命名空间不可用，保留实际未运行回执。
+[PR #32](https://github.com/bruceblink/Volsift/pull/32) 已合并至 c7cee36255ec9e78d7b3e5b10da17b19d1d0a3e3，专项及跨平台原生 CI 47998327814、47998327769 全部通过。Linux/macOS 各 15 项日志测试，包括真实子进程移动前和移动后未记录结果的中断，均取得 NeedsReconciliation；该证据不是掉电耐久性证明。macOS 原生只读挂载、大小写别名、签名拒绝及 AX，Windows UIA，Linux 性能门槛均通过。Linux CI 私有挂载命名空间不可用，保留实际未运行回执。
 
 本增量仅增加 Linux/macOS 独立恢复核对路径。V1 历史日志仍只读，原有 FileReceiptStore 和生产执行器保持不变。恢复核对不是恢复执行授权。
 
@@ -280,7 +280,7 @@ B1-b1 已随 [PR #29](https://github.com/bruceblink/diskloom/pull/29) 合并到 
 
 ### B1-c2-a 日志锁生命周期修正（2026-12-08）
 
-[PR #33 首轮专项 CI 48037560342](https://github.com/bruceblink/diskloom/actions/runs/48037560342/job/147378133551)：Linux 日志/恢复测试 27 项通过、1 项失败、1 项内部入口忽略。失败用例在 drop(writer) 之后立即读取历史日志，实际返回 Unavailable。macOS 与 Windows 专项任务及 [跨平台原生 CI 48037560362](https://github.com/bruceblink/diskloom/actions/runs/48037560362) 均通过。日志不能单独证明当时究竟由哪个进程持有复制的描述符。
+[PR #33 首轮专项 CI 48037560342](https://github.com/bruceblink/Volsift/actions/runs/48037560342/job/147378133551)：Linux 日志/恢复测试 27 项通过、1 项失败、1 项内部入口忽略。失败用例在 drop(writer) 之后立即读取历史日志，实际返回 Unavailable。macOS 与 Windows 专项任务及 [跨平台原生 CI 48037560362](https://github.com/bruceblink/Volsift/actions/runs/48037560362) 均通过。日志不能单独证明当时究竟由哪个进程持有复制的描述符。
 
 确定性复现：新增 journal_owner_drop_releases_lock_even_with_duplicated_descriptor，通过 File::try_clone 保留同一打开文件描述的复制句柄，模拟 Unix fork 到 exec 之间的继承窗口。原实现仅依赖关闭描述符，在原日志持有者 drop 后仍无法重新取得锁；本地新增用例实际失败，返回 Unavailable（exit 101）。该证据证明原锁生命周期存在缺陷，并与 CI 并行启动子进程的失败现象一致。
 
@@ -290,7 +290,7 @@ B1-b1 已随 [PR #29](https://github.com/bruceblink/diskloom/pull/29) 合并到 
 
 ### B1-c2-b1：独立单项耐久恢复意图与结果（2026-12-08）
 
-[PR #33](https://github.com/bruceblink/diskloom/pull/33) 已合并至 e71390dba91877e4093fb9d30f769337111edec0，[专项 CI 48041977728](https://github.com/bruceblink/diskloom/actions/runs/48041977728) 与 [原生 CI 48041977577](https://github.com/bruceblink/diskloom/actions/runs/48041977577) 六个任务全部通过。Linux/macOS 各 29 项日志及恢复核对测试，复制描述符锁回归和原进程中断场景均通过；Linux CI 未重复运行实际同设备绑定挂载，独立实证保持有效。
+[PR #33](https://github.com/bruceblink/Volsift/pull/33) 已合并至 e71390dba91877e4093fb9d30f769337111edec0，[专项 CI 48041977728](https://github.com/bruceblink/Volsift/actions/runs/48041977728) 与 [原生 CI 48041977577](https://github.com/bruceblink/Volsift/actions/runs/48041977577) 六个任务全部通过。Linux/macOS 各 29 项日志及恢复核对测试，复制描述符锁回归和原进程中断场景均通过；Linux CI 未重复运行实际同设备绑定挂载，独立实证保持有效。
 
 本增量新增 Linux/macOS 单项恢复尝试契约，沿用 V1 的私有目录、独占文件锁、只读历史文件、有界帧、校验链与文件/目录同步机制，不接入实际生产恢复或原有执行器。
 

@@ -1,6 +1,11 @@
 """P1-S4 native clipboard checks on long and non-Unicode real file names."""
 import argparse, hashlib, json, os, pathlib, subprocess, tempfile, time
 
+# Reuse the exact product-title and launched-process selector.
+import sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from x11_window import visible_product_windows
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--binary", required=True, type=pathlib.Path)
 parser.add_argument("--output", required=True, type=pathlib.Path)
@@ -57,7 +62,7 @@ def launch(scenario):
     p=subprocess.Popen([str(binary)],env=e,stdout=log,stderr=subprocess.STDOUT);children.append(p);log.close()
     for _ in range(60):
         if p.poll() is not None: raise RuntimeError(f"{scenario} exited {p.returncode}")
-        ids=subprocess.run(["xdotool","search","--onlyvisible","--name","Diskloom"],env=env,capture_output=True,text=True).stdout.split()
+        ids=visible_product_windows(p.pid, env)
         for win in ids:
             fields=dict(line.split("=",1) for line in subprocess.run(["xdotool","getwindowgeometry","--shell",win],env=env,capture_output=True,text=True).stdout.splitlines() if "=" in line)
             if int(fields.get("WIDTH","0"))>=900 and int(fields.get("HEIGHT","0"))>=600:

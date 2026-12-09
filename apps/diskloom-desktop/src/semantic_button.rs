@@ -38,7 +38,7 @@ pub(super) trait SemanticClick {
 // This diagnostic is compiled only in the explicit real-scan UI fixture.
 // It records control IDs, not filesystem paths or scan contents.
 #[cfg(feature = "ui-acceptance")]
-fn trace_enabled() -> bool {
+pub(super) fn trace_enabled() -> bool {
     use std::sync::OnceLock;
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {

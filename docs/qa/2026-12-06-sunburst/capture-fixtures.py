@@ -1,6 +1,11 @@
 """Capture real GPUI windows using only explicit synthetic acceptance fixtures."""
 import argparse, json, os, pathlib, subprocess, time
 
+# Reuse the exact product-title and launched-process selector.
+import sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from x11_window import visible_product_windows
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--binary", required=True, type=pathlib.Path)
 parser.add_argument("--output", required=True, type=pathlib.Path)
@@ -57,7 +62,7 @@ try:
                 win=None
                 for _ in range(60):
                     if proc.poll() is not None: raise RuntimeError(f"{scenario} exited {proc.returncode}")
-                    ids=subprocess.run(["xdotool","search","--onlyvisible","--name","Diskloom"],env=env,capture_output=True,text=True).stdout.split()
+                    ids=visible_product_windows(proc.pid, env)
                     for candidate in ids:
                         info=subprocess.run(["xdotool","getwindowgeometry","--shell",candidate],env=env,capture_output=True,text=True).stdout
                         fields=dict(line.split("=",1) for line in info.splitlines() if "=" in line)

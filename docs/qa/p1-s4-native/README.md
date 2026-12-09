@@ -161,11 +161,11 @@ From the candidate checkout on an isolated Linux test machine with Xvfb, Openbox
 cargo build --locked -p diskloom-desktop --features ui-acceptance
 for n in 10000 100000 200000; do
   dbus-run-session -- python3 docs/qa/p1-s4-native/capture-large-tree.py \
-    --binary target/debug/diskloom-desktop --size "$n" --samples 60 \
+    --binary target/debug/volsift-desktop --size "$n" --samples 60 \
     --output "/tmp/diskloom-native-$n"
 done
 dbus-run-session -- python3 docs/qa/p1-s4-native/capture-extreme-paths.py \
-  --binary target/debug/diskloom-desktop --output /tmp/diskloom-native-paths
+  --binary target/debug/volsift-desktop --output /tmp/diskloom-native-paths
 ```
 
 The scripts create and remove only their own generated temporary fixtures; they do not execute application cleanup. Fixed window coordinates are fixture/layout-specific. The screenshot hash, pixel signature and clipboard assertions provide observable evidence, with actual display semantics checked visually. The prior release scanner/layout benchmark remains recorded separately under p1-s4-benchmark.
@@ -189,10 +189,10 @@ Reproduce from a native development session:
 ```bash
 cargo build --locked --release -p diskloom-desktop --features ui-acceptance
 swiftc -swift-version 5 docs/qa/p1-s4-native/native-a11y-macos.swift -o /tmp/diskloom-native-a11y
-python3 docs/qa/p1-s4-native/check-native-window-a11y.py --binary target/release/diskloom-desktop --helper /tmp/diskloom-native-a11y --output /tmp/diskloom-a11y-run
+python3 docs/qa/p1-s4-native/check-native-window-a11y.py --binary target/release/volsift-desktop --helper /tmp/diskloom-native-a11y --output /tmp/diskloom-a11y-run
 ```
 
-On Windows use the same build, `target/release/diskloom-desktop.exe` and `docs/qa/p1-s4-native/native-a11y-windows.ps1` as the helper. Choose a new output directory for each run.
+On Windows use the same build, `target/release/volsift-desktop.exe` and `docs/qa/p1-s4-native/native-a11y-windows.ps1` as the helper. Choose a new output directory for each run.
 
 Local portable harness tests (unique accessible identity and fixture-integrity changes), Python syntax, Rust formatting and diff checks passed. Native Swift/Windows compilation and actual accessibility interaction are pending CI; do not mark the stage complete from this candidate.
 

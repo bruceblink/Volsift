@@ -1,4 +1,4 @@
-//! Diskloom 页面内容和扫描结果组件。
+//! Volsift 页面内容和扫描结果组件。
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement;
@@ -504,7 +504,7 @@ impl DiskloomApp {
                 .label(self.scan_start_label())
                 .semantic_click(
                     self.can_start_scan(),
-                    cx.listener(|this, _, _, cx| this.start_scan(cx)),
+                    cx.listener(|this, _, window, cx| this.start_scan(window, cx)),
                 )
         }
     }

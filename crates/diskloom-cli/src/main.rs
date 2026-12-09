@@ -1,4 +1,4 @@
-//! Diskloom 的最小只读命令行入口。
+//! Volsift 的最小只读命令行入口。
 
 use std::{env, path::PathBuf, process::ExitCode};
 
@@ -51,7 +51,7 @@ fn main() -> ExitCode {
 }
 
 fn print_usage() {
-    eprintln!("用法：diskloom-cli scan [--json] [目录 ...]");
+    eprintln!("用法：volsift scan [--json] [目录 ...]");
 }
 
 fn print_text_event(event: ScanEvent) {
