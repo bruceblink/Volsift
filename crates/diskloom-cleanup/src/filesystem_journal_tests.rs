@@ -1202,3 +1202,225 @@ fn configured_admission_rejects_archive_or_index_inside_any_selected_tree() {
     }
     f.unchanged();
 }
+
+fn binding_anchor(f: &Fixture) -> PathBuf {
+    let anchor = f.store.with_file_name("binding-anchor");
+    stdfs::DirBuilder::new()
+        .mode(0o700)
+        .create(&anchor)
+        .unwrap();
+    anchor
+}
+
+fn enroll_binding(f: &Fixture, anchor: &Path) -> Result<String, JournalError> {
+    ConfiguredJournalStore::enroll(
+        &f.store,
+        &f.store.with_file_name("archive"),
+        &f.store.with_file_name("archive-index"),
+        anchor,
+    )
+}
+
+fn open_bound(
+    f: &Fixture,
+    anchor: &Path,
+    digest: &str,
+) -> Result<ConfiguredJournalStore, JournalError> {
+    ConfiguredJournalStore::open_bound(
+        &f.store,
+        &f.store.with_file_name("archive"),
+        &f.store.with_file_name("archive-index"),
+        anchor,
+        digest,
+    )
+}
+
+#[test]
+fn store_binding_enrollment_is_immutable_and_reopen_requires_independent_digest() {
+    let f = Fixture::new();
+    let anchor = binding_anchor(&f);
+    let path = anchor.join("store-binding-v1");
+    assert!(open_bound(&f, &anchor, &"0".repeat(64)).is_err());
+    assert!(!path.exists());
+    let trusted = enroll_binding(&f, &anchor).unwrap();
+    let bytes = stdfs::read(&path).unwrap();
+    assert_eq!(trusted, digest(&bytes));
+    assert!(bytes.len() <= 2048);
+    assert!(enroll_binding(&f, &anchor).is_err());
+    assert!(open_bound(&f, &anchor, &"0".repeat(64)).is_err());
+    let config = open_bound(&f, &anchor, &trusted).unwrap();
+    assert!(config.revalidate().is_ok());
+    drop(config);
+    let reopened = open_bound(&f, &anchor, &trusted).unwrap();
+    drop(
+        DurableCleanupJournal::create(
+            &reopened,
+            f.id,
+            &f.request,
+            &f.prepared,
+            &CancellationToken::new(),
+        )
+        .unwrap(),
+    );
+    assert_eq!(stdfs::read(&path).unwrap(), bytes);
+    assert!(f.path().exists());
+}
+
+#[test]
+fn store_binding_rejects_root_substitution_across_reopen_and_role_swap() {
+    let f = Fixture::new();
+    let anchor = binding_anchor(&f);
+    let trusted = enroll_binding(&f, &anchor).unwrap();
+    let archive = f.store.with_file_name("archive");
+    let index = f.store.with_file_name("archive-index");
+    assert!(
+        ConfiguredJournalStore::open_bound(&f.store, &index, &archive, &anchor, &trusted).is_err()
+    );
+    for root in [&f.store, &archive, &index, &anchor] {
+        let backup = root.with_extension("original");
+        stdfs::rename(root, &backup).unwrap();
+        stdfs::DirBuilder::new().mode(0o700).create(root).unwrap();
+        if root == &anchor {
+            stdfs::copy(
+                backup.join("store-binding-v1"),
+                root.join("store-binding-v1"),
+            )
+            .unwrap();
+        }
+        assert!(open_bound(&f, &anchor, &trusted).is_err());
+        if root == &anchor {
+            stdfs::remove_file(root.join("store-binding-v1")).unwrap();
+        }
+        stdfs::remove_dir(root).unwrap();
+        stdfs::rename(backup, root).unwrap();
+        assert!(open_bound(&f, &anchor, &trusted).is_ok());
+    }
+    assert!(!f.path().exists());
+}
+
+#[test]
+fn store_binding_loss_corruption_or_link_never_silently_reenrolls() {
+    let f = Fixture::new();
+    let anchor = binding_anchor(&f);
+    let trusted = enroll_binding(&f, &anchor).unwrap();
+    let config = open_bound(&f, &anchor, &trusted).unwrap();
+    let path = anchor.join("store-binding-v1");
+    let bytes = stdfs::read(&path).unwrap();
+    for altered in [vec![], bytes[..bytes.len() - 1].to_vec(), vec![0; 2049]] {
+        stdfs::write(&path, &altered).unwrap();
+        assert!(config.revalidate().is_err());
+        assert!(open_bound(&f, &anchor, &trusted).is_err());
+        assert!(enroll_binding(&f, &anchor).is_err());
+        assert!(
+            DurableCleanupJournal::create(
+                &config,
+                f.id,
+                &f.request,
+                &f.prepared,
+                &CancellationToken::new()
+            )
+            .is_err()
+        );
+        assert_eq!(stdfs::read(&path).unwrap(), altered);
+    }
+    stdfs::write(&path, &bytes).unwrap();
+    let alias = anchor.join("alias");
+    stdfs::hard_link(&path, &alias).unwrap();
+    assert!(open_bound(&f, &anchor, &trusted).is_err());
+    stdfs::remove_file(&alias).unwrap();
+    stdfs::rename(&path, &alias).unwrap();
+    assert!(open_bound(&f, &anchor, &trusted).is_err());
+    assert!(!path.exists());
+    symlink(&alias, &path).unwrap();
+    assert!(open_bound(&f, &anchor, &trusted).is_err());
+    assert!(enroll_binding(&f, &anchor).is_err());
+    stdfs::remove_file(&path).unwrap();
+    stdfs::rename(alias, &path).unwrap();
+    assert!(config.revalidate().is_ok());
+    assert!(!f.path().exists());
+}
+
+#[test]
+fn store_binding_checks_private_anchor_separation_and_lock() {
+    let f = Fixture::new();
+    let anchor = binding_anchor(&f);
+    for root in [
+        &f.store,
+        &f.store.with_file_name("archive"),
+        &f.store.with_file_name("archive-index"),
+    ] {
+        assert!(enroll_binding(&f, root).is_err());
+    }
+    let nested = f.source.join("private-anchor");
+    stdfs::DirBuilder::new()
+        .mode(0o700)
+        .create(&nested)
+        .unwrap();
+    let nested_digest = enroll_binding(&f, &nested).unwrap();
+    let config = open_bound(&f, &nested, &nested_digest).unwrap();
+    assert!(matches!(
+        DurableCleanupJournal::create(
+            &config,
+            f.id,
+            &f.request,
+            &f.prepared,
+            &CancellationToken::new()
+        ),
+        Err(JournalError::InvalidStore)
+    ));
+    let pinned = private_store(&anchor).unwrap();
+    let guard = inventory::StoreAdmission::lock(&pinned).unwrap();
+    assert!(enroll_binding(&f, &anchor).is_err());
+    drop(guard);
+    let trusted = enroll_binding(&f, &anchor).unwrap();
+    let config = open_bound(&f, &anchor, &trusted).unwrap();
+    stdfs::set_permissions(&anchor, stdfs::Permissions::from_mode(0o755)).unwrap();
+    assert!(config.revalidate().is_err());
+    assert!(open_bound(&f, &anchor, &trusted).is_err());
+    stdfs::set_permissions(&anchor, stdfs::Permissions::from_mode(0o700)).unwrap();
+    assert!(config.revalidate().is_ok());
+    assert!(!f.path().exists());
+}
+
+#[test]
+fn store_binding_reopens_in_independent_child_process() {
+    let f = Fixture::new();
+    let anchor = binding_anchor(&f);
+    let trusted = enroll_binding(&f, &anchor).unwrap();
+    let name = "filesystem::plan::journal::tests::store_binding_child";
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", name, "--nocapture"])
+        .env("VOLSIFT_BINDING_TEST_ROOT", f.store.parent().unwrap())
+        .env("VOLSIFT_BINDING_TEST_DIGEST", &trusted)
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().unwrap();
+            let _ = child.wait();
+            panic!("binding child timeout");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert!(status.success());
+}
+
+#[test]
+#[ignore = "internal bound configuration process helper; executed by parent"]
+fn store_binding_child() {
+    let root = PathBuf::from(std::env::var_os("VOLSIFT_BINDING_TEST_ROOT").expect("fixture root"));
+    let trusted = std::env::var("VOLSIFT_BINDING_TEST_DIGEST").expect("trusted test digest");
+    let config = ConfiguredJournalStore::open_bound(
+        &root.join("journal"),
+        &root.join("archive"),
+        &root.join("archive-index"),
+        &root.join("binding-anchor"),
+        &trusted,
+    )
+    .unwrap();
+    config.revalidate().unwrap();
+}

@@ -740,17 +740,18 @@ pub struct ConfiguredJournalStore {
     active: AbsoluteChain,
     archive: AbsoluteChain,
     index: AbsoluteChain,
+    binding: Option<binding::BoundStoreAnchor>,
 }
 
 impl ConfiguredJournalStore {
-    /// Bind three already provisioned, distinct private 0700 directories.
-    /// The caller must supply the same trusted configuration after restart.
-    /// No directory is created or silently replaced by this constructor.
-    pub fn open(active: &Path, archive: &Path, index: &Path) -> Result<Self, JournalError> {
+    // This unbound intermediate is never returned by a public constructor.
+    // Existing fixture tests use it to exercise the pre-binding contracts.
+    fn open(active: &Path, archive: &Path, index: &Path) -> Result<Self, JournalError> {
         let config = Self {
             active: private_store(active)?,
             archive: private_store(archive)?,
             index: private_store(index)?,
+            binding: None,
         };
         if chain_overlaps(&config.active, &config.archive)
             || chain_overlaps(&config.active, &config.index)
@@ -770,6 +771,9 @@ impl ConfiguredJournalStore {
                 return Err(JournalError::InvalidStore);
             }
         }
+        if let Some(binding) = &self.binding {
+            binding.revalidate()?;
+        }
         Ok(())
     }
 
@@ -783,7 +787,10 @@ impl ConfiguredJournalStore {
 
     fn check_plan(&self, prepared: &PreparedCleanupPlan) -> Result<(), JournalError> {
         self.revalidate()?;
-        for pinned in [&self.active, &self.archive, &self.index] {
+        for pinned in [&self.active, &self.archive, &self.index]
+            .into_iter()
+            .chain(self.binding.iter().map(|binding| &binding.root))
+        {
             if chain_overlaps(pinned, &prepared.source)
                 || chain_overlaps(pinned, &prepared.quarantine)
             {
@@ -975,6 +982,9 @@ impl FileSink {
         replay(&self.read_bytes()?, operation_id)
     }
 }
+
+#[path = "filesystem_store_binding.rs"]
+mod binding;
 
 #[path = "filesystem_store_inventory.rs"]
 mod inventory;
