@@ -924,12 +924,13 @@ pub use inventory::{JournalStoreEntry, JournalStoreInventory, JournalStoreReceip
 #[path = "filesystem_recovery.rs"]
 mod recovery;
 pub use recovery::{
-    DurableReconciliationReceipt, DurableRestoreReport, DurableRetentionSeal,
-    ReconciliationAccessBackend, ReconciliationRequest, RecoveryAccessBackend, RecoveryContext,
-    RecoveryCoordination, RecoveryDisposition, RecoveryEntryReview, RecoveryError,
-    RecoveryLocation, RecoveryRequest, RecoveryReview, RestoreAccessBackend, RestoreAttempt,
-    RestoreError, RestoreHistory, RestoreInFlight, RestoreOutcome, RestorePreview, RestoreRequest,
-    RestoreState, RetentionAccessBackend, RetentionRequest, UncertainRestoreObservation,
+    DurableJournalArchive, DurableReconciliationReceipt, DurableRestoreReport,
+    DurableRetentionSeal, ReconciliationAccessBackend, ReconciliationRequest,
+    RecoveryAccessBackend, RecoveryContext, RecoveryCoordination, RecoveryDisposition,
+    RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
+    RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreHistory, RestoreInFlight,
+    RestoreOutcome, RestorePreview, RestoreRequest, RestoreState, RetentionAccessBackend,
+    RetentionRequest, UncertainRestoreObservation,
 };
 
 #[cfg(test)]

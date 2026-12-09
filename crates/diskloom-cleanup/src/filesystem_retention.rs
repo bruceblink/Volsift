@@ -131,7 +131,7 @@ struct SealRecord {
 
 fn terminal_digests(
     historical: &JournalReport,
-    history: &LockedRestoreHistory,
+    attempts: &[&super::RestoreHistory],
 ) -> Result<Vec<RestoreDigest>, RecoveryError> {
     if !historical.reopened
         || !matches!(
@@ -145,11 +145,6 @@ fn terminal_digests(
         .entries()
         .filter_map(|(index, _, _, state)| (state == JournalItemState::Moved).then_some(index))
         .collect();
-    let attempts: Vec<_> = history
-        .history
-        .iter()
-        .chain(&history.continuations)
-        .collect();
     if moved.len() != attempts.len()
         || attempts
             .iter()
@@ -161,7 +156,7 @@ fn terminal_digests(
         return Err(RecoveryError::InvalidRequest);
     }
     Ok(attempts
-        .into_iter()
+        .iter()
         .map(|h| RestoreDigest {
             source_index: h.source_index,
             sha256: h.sha256.clone(),
@@ -175,18 +170,29 @@ impl SealRecord {
         historical: &JournalReport,
         history: &LockedRestoreHistory,
     ) -> Result<(), RecoveryError> {
+        let attempts: Vec<_> = history
+            .history
+            .iter()
+            .chain(&history.continuations)
+            .collect();
+        self.validate_evidence(historical, &attempts)
+    }
+
+    fn validate_evidence(
+        &self,
+        historical: &JournalReport,
+        attempts: &[&super::RestoreHistory],
+    ) -> Result<(), RecoveryError> {
         let used = |id: Uuid| {
             id == historical.manifest.request_id
-                || history
-                    .history
+                || attempts
                     .iter()
-                    .chain(&history.continuations)
                     .any(|h| id == h.request_id || id == h.review_request_id)
         };
         if self.version != 1
             || self.operation_id != historical.operation_id()
             || historical.historical_sha256.as_deref() != Some(self.move_sha256.as_str())
-            || self.restore_digests != terminal_digests(historical, history)?
+            || self.restore_digests != terminal_digests(historical, attempts)?
             || self.item_count != historical.manifest.items.len()
             || self.session_id.is_nil()
             || self.request_id.is_nil()
@@ -209,7 +215,14 @@ impl SealRecord {
             version: 1,
             operation_id: historical.operation_id(),
             move_sha256: request.authorization.journal_sha256.clone(),
-            restore_digests: terminal_digests(historical, history)?,
+            restore_digests: terminal_digests(
+                historical,
+                &history
+                    .history
+                    .iter()
+                    .chain(&history.continuations)
+                    .collect::<Vec<_>>(),
+            )?,
             item_count: historical.manifest.items.len(),
             prior_review_request_id: request.prior.request.key.request_id,
             session_id: request.authorization.key.session_id,
@@ -412,3 +425,7 @@ impl CleanupSession {
         result
     }
 }
+
+#[path = "filesystem_archive.rs"]
+mod archive;
+pub use archive::DurableJournalArchive;
