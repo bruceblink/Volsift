@@ -17,7 +17,7 @@
 
 新应用包使用新的 Bundle ID；macOS 只读扫描授权目录使用 io.github.bruceblink.volsift.mas.authorization-v1。不得复制、解析或自动恢复旧身份的 com.diskloom.app.mas.authorization-v1 书签。旧开发身份的数据保留原位。用户必须在新身份下重新明确选择授权目录。
 
-保持原有最小 App Sandbox Entitlements，不扩展写权限或将沙箱构建与合成 UI 验收构建混用。独立清理进程尚未实现，拟采用独立新命名空间；现有历史清理收据不得仅因更名而移动、覆盖或删除。
+2026-12-09 确定独立分发、不上架 Mac App Store。保留原有只读 App Sandbox Entitlements 及兼容命名空间，不将沙箱构建与合成 UI 验收混用；取消专用独立沙箱清理进程计划，普通权限安全执行器保持私有收据命名空间。历史收据不得仅因更名或发行策略变化而移动、覆盖或删除。
 
 ## 发行边界
 
