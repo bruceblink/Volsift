@@ -60,6 +60,7 @@ struct Backend {
     cancel: CancellationToken,
     audit: Rc<Audit>,
     after_review: Option<Box<dyn FnOnce()>>,
+    expected_restore_index: usize,
 }
 
 impl Backend {
@@ -84,6 +85,7 @@ impl Backend {
             cancel: CancellationToken::new(),
             audit: Rc::new(Audit::default()),
             after_review: None,
+            expected_restore_index: 0,
         }
     }
 

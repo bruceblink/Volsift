@@ -11,7 +11,10 @@ impl RestoreAccessBackend for Backend {
     ) -> Result<FinalDecision, CleanupAccessError> {
         assert_eq!(preview.request().authorization(), &self.request);
         assert_eq!(self.audit.active.get(), 2);
-        assert_eq!(preview.request().source_index(), 0);
+        assert_eq!(
+            preview.request().source_index(),
+            self.expected_restore_index
+        );
         assert_eq!(preview.metadata_sha256().len(), 64);
         assert!(matches!(
             DurableCleanupJournal::inspect_existing(&self.store, self.request.operation_id()),
@@ -1075,4 +1078,509 @@ fn reconciliation_rejects_reused_restore_request_and_non_uncertain_review() {
     assert!(reconcile(&f, &mut session, &req, &mut backend).is_err());
     assert!(backend.events().is_empty());
     assert!(!reconciliation_path(&f).exists());
+}
+
+fn move_all(f: &Fixture) -> Vec<(usize, PathBuf, PathBuf, JournalItemState)> {
+    let mut writer = f.create().unwrap();
+    let entries: Vec<_> = writer.report().unwrap().entries().collect();
+    for (index, source, quarantine, _) in &entries {
+        writer.begin_move(*index).unwrap();
+        stdfs::create_dir_all(quarantine.parent().unwrap()).unwrap();
+        let from = AbsoluteChain::open(source.parent().unwrap()).unwrap();
+        let to = AbsoluteChain::open(quarantine.parent().unwrap()).unwrap();
+        fs::renameat_with(
+            &from.root().file,
+            source.file_name().unwrap(),
+            &to.root().file,
+            quarantine.file_name().unwrap(),
+            fs::RenameFlags::NOREPLACE,
+        )
+        .unwrap();
+        writer
+            .record_move_result(*index, MoveOutcome::VerifiedMoved)
+            .unwrap();
+    }
+    drop(writer);
+    entries
+}
+
+fn complete_first(f: &Fixture, entries: &[(usize, PathBuf, PathBuf, JournalItemState)]) {
+    let review = reviewed(f);
+    let req = restore_request(&review);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(f, req.authorization());
+    let pending = session
+        .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+        .unwrap()
+        .begin()
+        .unwrap();
+    move_back(&entries[0].1, &entries[0].2);
+    assert_eq!(pending.finish().unwrap(), RestoreOutcome::ObservedRestored);
+}
+
+fn continuation_path(f: &Fixture, seq: u8) -> PathBuf {
+    f.store.join(format!("{}.restore-next-v2-{seq:02}", f.id))
+}
+
+fn next_request(review: &RecoveryReview, index: usize) -> RestoreRequest {
+    RestoreRequest::continuation(
+        RequestKey {
+            session_id: Uuid::new_v4(),
+            request_id: Uuid::new_v4(),
+        },
+        review,
+        index,
+    )
+    .unwrap()
+}
+
+#[test]
+fn three_candidates_restore_separately_with_durable_contiguous_prefix() {
+    let f = Fixture::with_count(3);
+    let entries = move_all(&f);
+    let original = stdfs::read(f.path()).unwrap();
+    complete_first(&f, &entries);
+    let first = stdfs::read(side(&f)).unwrap();
+    // Selection order is explicit, not forced or inferred from the display queue.
+    let mut previous = first.clone();
+    for (seq, index) in [(1, 2), (2, 1)] {
+        let prior = reviewed(&f);
+        let req = next_request(&prior, index);
+        assert_eq!(req.continuation_sequence(), Some(seq));
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        backend.expected_restore_index = index;
+        let prior_log = if seq == 1 {
+            side(&f)
+        } else {
+            continuation_path(&f, seq - 1)
+        };
+        let attempt = session
+            .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+            .unwrap();
+        assert_eq!(attempt.report().continuation_sequence(), Some(seq));
+        assert_eq!(attempt.report().state(), RestoreState::Prepared);
+        assert!(matches!(
+            DurableRestoreReport::inspect_existing(&f.store, f.id),
+            Err(RestoreError::Journal(JournalError::Unavailable))
+        ));
+        let pending = attempt.begin().unwrap();
+        move_back(&entries[index].1, &entries[index].2);
+        assert_eq!(pending.finish().unwrap(), RestoreOutcome::ObservedRestored);
+        assert_eq!(
+            backend.released(),
+            vec![ScopeRole::Destination, ScopeRole::Source]
+        );
+        assert_eq!(stdfs::read(prior_log).unwrap(), previous);
+        previous = stdfs::read(continuation_path(&f, seq)).unwrap();
+        let report = DurableRestoreReport::inspect_continuation(&f.store, f.id, seq).unwrap();
+        assert_eq!(report.state(), RestoreState::Restored);
+        assert_eq!(report.source_index(), index);
+        assert_eq!(report.request_key(), req.authorization().key());
+        let after = reviewed(&f);
+        assert_eq!(after.continuation_history().len(), seq as usize);
+        assert_eq!(
+            after.continuation_history().last().unwrap().sha256(),
+            digest(&previous)
+        );
+        assert_eq!(
+            after.entries()[index].disposition,
+            RecoveryDisposition::ObservedRestored
+        );
+        assert!(
+            RestoreRequest::new(
+                RequestKey {
+                    session_id: Uuid::new_v4(),
+                    request_id: Uuid::new_v4()
+                },
+                &after,
+                index
+            )
+            .is_err()
+        );
+    }
+    let final_review = reviewed(&f);
+    assert!(final_review.continuation_indices().next().is_none());
+    assert!(final_review.observed_quarantine_indices().next().is_none());
+    assert_eq!(stdfs::read(f.path()).unwrap(), original);
+    assert_eq!(stdfs::read(side(&f)).unwrap(), first);
+    assert_eq!(inspect(&f).continuation_sequence(), None);
+    assert_eq!(inspect(&f).state(), RestoreState::Restored);
+}
+
+#[test]
+fn interrupted_or_failed_continuation_blocks_every_later_candidate() {
+    for mode in 0..4 {
+        let f = Fixture::with_count(3);
+        let entries = move_all(&f);
+        complete_first(&f, &entries);
+        let review = reviewed(&f);
+        let req = next_request(&review, 1);
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        backend.expected_restore_index = 1;
+        let attempt = session
+            .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+            .unwrap();
+        match mode {
+            0 => drop(attempt),
+            1 => drop(attempt.begin().unwrap()),
+            2 => {
+                let pending = attempt.begin().unwrap();
+                move_back(&entries[1].1, &entries[1].2);
+                drop(pending);
+            }
+            _ => assert_eq!(
+                attempt.begin().unwrap().finish().unwrap(),
+                RestoreOutcome::ObservedNotRestored
+            ),
+        }
+        let later = reviewed(&f);
+        assert_eq!(later.continuation_history().len(), 1);
+        assert_eq!(
+            later.continuation_history()[0].state(),
+            match mode {
+                0 => RestoreState::InterruptedBeforeIntent,
+                1 | 2 => RestoreState::Uncertain,
+                _ => RestoreState::NotRestored,
+            }
+        );
+        assert!(later.continuation_indices().next().is_none());
+        assert!(
+            RestoreRequest::continuation(
+                RequestKey {
+                    session_id: Uuid::new_v4(),
+                    request_id: Uuid::new_v4()
+                },
+                &later,
+                2
+            )
+            .is_err()
+        );
+        assert!(entries[2].2.is_dir() && !entries[2].1.exists());
+        assert!(!continuation_path(&f, 2).exists());
+        assert!(
+            ReconciliationRequest::new(
+                RequestKey {
+                    session_id: Uuid::new_v4(),
+                    request_id: Uuid::new_v4()
+                },
+                &later
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn continuation_rejects_denied_stale_conflicting_and_replayed_selection() {
+    let f = Fixture::with_count(3);
+    let entries = move_all(&f);
+    complete_first(&f, &entries);
+    let review = reviewed(&f);
+    assert_eq!(
+        review.continuation_indices().collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    let reused = inspect(&f).request_key();
+    assert!(RestoreRequest::continuation(reused, &review, 1).is_err());
+    let req = next_request(&review, 1);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    backend.expected_restore_index = 1;
+    backend.fault = Fault::Decline;
+    assert!(
+        session
+            .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+            .is_err()
+    );
+    assert!(!continuation_path(&f, 1).exists());
+    assert_eq!(backend.audit.active.get(), 0);
+    backend.fault = Fault::None;
+    assert!(
+        session
+            .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+            .is_err()
+    );
+    let stale = next_request(&review, 1);
+    // A prior restored endpoint no longer agrees with the history.
+    stdfs::rename(&entries[0].1, &entries[0].2).unwrap();
+    let mut session = CleanupSession::new(stale.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, stale.authorization());
+    backend.expected_restore_index = 1;
+    assert!(
+        session
+            .prepare_restore(&f.store, &stale, &mut backend, &CancellationToken::new())
+            .is_err()
+    );
+    assert!(!continuation_path(&f, 1).exists());
+    assert!(reviewed(&f).continuation_indices().next().is_none());
+}
+
+#[test]
+fn orphan_gap_corruption_and_aliases_never_fall_back_to_first_attempt() {
+    let f = Fixture::with_count(3);
+    let entries = move_all(&f);
+    let orphan = continuation_path(&f, 2);
+    stdfs::write(&orphan, b"orphan").unwrap();
+    let request = request(&f);
+    let mut session = CleanupSession::new(request.key().session_id).unwrap();
+    let mut backend = Backend::new(&f, &request);
+    assert!(probe(&f, &mut session, &request, &mut backend).is_err());
+    assert!(backend.events().is_empty());
+    stdfs::remove_file(&orphan).unwrap();
+    complete_first(&f, &entries);
+    let review = reviewed(&f);
+    let req = next_request(&review, 1);
+    stdfs::write(&orphan, b"gap").unwrap();
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    assert!(
+        session
+            .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+            .is_err()
+    );
+    assert!(backend.events().is_empty());
+    stdfs::remove_file(&orphan).unwrap();
+    let req = next_request(&review, 1);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    backend.expected_restore_index = 1;
+    let pending = session
+        .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+        .unwrap()
+        .begin()
+        .unwrap();
+    move_back(&entries[1].1, &entries[1].2);
+    pending.finish().unwrap();
+    let path = continuation_path(&f, 1);
+    let bytes = stdfs::read(&path).unwrap();
+    stdfs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(DurableRestoreReport::inspect_continuation(&f.store, f.id, 1).is_err());
+    stdfs::write(&path, &bytes).unwrap();
+    let alias = path.with_extension("alias");
+    stdfs::hard_link(&path, &alias).unwrap();
+    assert!(DurableRestoreReport::inspect_continuation(&f.store, f.id, 1).is_err());
+    stdfs::remove_file(&alias).unwrap();
+    stdfs::rename(&path, &orphan).unwrap();
+    assert!(DurableRestoreReport::inspect_continuation(&f.store, f.id, 2).is_err());
+    stdfs::rename(&orphan, &path).unwrap();
+    assert_eq!(
+        DurableRestoreReport::inspect_continuation(&f.store, f.id, 1)
+            .unwrap()
+            .state(),
+        RestoreState::Restored
+    );
+}
+
+#[test]
+fn continuation_prefix_tampering_during_confirmation_prevents_creation() {
+    let f = Fixture::with_count(3);
+    let entries = move_all(&f);
+    complete_first(&f, &entries);
+    let review = reviewed(&f);
+    let req = next_request(&review, 1);
+    let prior = side(&f);
+    let original = stdfs::read(&prior).unwrap();
+    let altered = prior.clone();
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    backend.expected_restore_index = 1;
+    backend.after_review = Some(Box::new(move || {
+        let mut bytes = stdfs::read(&altered).unwrap();
+        bytes[0] ^= 1;
+        stdfs::write(&altered, bytes).unwrap();
+    }));
+    assert!(
+        session
+            .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+            .is_err()
+    );
+    assert!(!continuation_path(&f, 1).exists());
+    assert_eq!(backend.audit.active.get(), 0);
+    stdfs::write(&prior, original).unwrap();
+    assert_eq!(
+        reviewed(&f).continuation_indices().collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+}
+
+#[test]
+fn live_continuation_rejects_same_length_receipt_mutation_before_intent() {
+    let f = Fixture::with_count(3);
+    let entries = move_all(&f);
+    complete_first(&f, &entries);
+    let review = reviewed(&f);
+    let req = next_request(&review, 1);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    backend.expected_restore_index = 1;
+    let attempt = session
+        .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+        .unwrap();
+    let path = continuation_path(&f, 1);
+    let mut bytes = stdfs::read(&path).unwrap();
+    bytes[0] ^= 1;
+    stdfs::write(&path, &bytes).unwrap();
+    assert!(attempt.begin().is_err());
+    assert_eq!(stdfs::read(&path).unwrap(), bytes);
+    assert!(DurableRestoreReport::inspect_continuation(&f.store, f.id, 1).is_err());
+    assert!(entries[1].2.exists() && !entries[1].1.exists());
+}
+
+#[test]
+fn continuation_attempt_count_is_bounded_without_retrying_or_discarding_history() {
+    let f = Fixture::with_count(18);
+    let entries = move_all(&f);
+    complete_first(&f, &entries);
+    let first = stdfs::read(side(&f)).unwrap();
+    for (index, entry) in entries.iter().enumerate().take(17).skip(1) {
+        let review = reviewed(&f);
+        let req = next_request(&review, index);
+        assert_eq!(req.continuation_sequence(), Some(index as u8));
+        let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+        let mut backend = Backend::new(&f, req.authorization());
+        backend.expected_restore_index = index;
+        let pending = session
+            .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+            .unwrap()
+            .begin()
+            .unwrap();
+        move_back(&entry.1, &entry.2);
+        assert_eq!(pending.finish().unwrap(), RestoreOutcome::ObservedRestored);
+    }
+    let review = reviewed(&f);
+    assert_eq!(review.continuation_history().len(), 16);
+    assert_eq!(
+        review.observed_quarantine_indices().collect::<Vec<_>>(),
+        vec![17]
+    );
+    assert!(review.continuation_indices().next().is_none());
+    assert!(
+        RestoreRequest::continuation(
+            RequestKey {
+                session_id: Uuid::new_v4(),
+                request_id: Uuid::new_v4()
+            },
+            &review,
+            17
+        )
+        .is_err()
+    );
+    assert!(!continuation_path(&f, 17).exists());
+    assert_eq!(stdfs::read(side(&f)).unwrap(), first);
+    assert!(entries[17].2.exists() && !entries[17].1.exists());
+}
+
+#[test]
+fn live_continuation_does_not_append_to_a_mutated_inflight_receipt() {
+    let f = Fixture::with_count(3);
+    let entries = move_all(&f);
+    complete_first(&f, &entries);
+    let review = reviewed(&f);
+    let req = next_request(&review, 1);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    backend.expected_restore_index = 1;
+    let pending = session
+        .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+        .unwrap()
+        .begin()
+        .unwrap();
+    let path = continuation_path(&f, 1);
+    let mut bytes = stdfs::read(&path).unwrap();
+    bytes[0] ^= 1;
+    stdfs::write(&path, &bytes).unwrap();
+    assert!(pending.finish().is_err());
+    assert_eq!(stdfs::read(&path).unwrap(), bytes);
+    assert!(DurableRestoreReport::inspect_continuation(&f.store, f.id, 1).is_err());
+    assert!(entries[1].2.exists() && !entries[1].1.exists());
+    assert!(entries[2].2.exists() && !entries[2].1.exists());
+}
+
+#[test]
+fn abrupt_continuation_process_exit_preserves_uncertain_history() {
+    for after_move in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().canonicalize().unwrap();
+        let output = parent.join("continuation-child.json");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "filesystem::plan::journal::tests::recovery_tests::restore_tests::continuation_interruption_child", "--nocapture"])
+            .env("VOLSIFT_TEST_CONTINUATION_PARENT", &parent)
+            .env("VOLSIFT_TEST_CONTINUATION_HANDOFF", &output)
+            .env("VOLSIFT_TEST_CONTINUATION_AFTER_MOVE", if after_move { "1" } else { "0" })
+            .spawn().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                child.kill().unwrap();
+                let _ = child.wait();
+                panic!("continuation interruption child timeout");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(status.code(), Some(75));
+        let handoff: serde_json::Value =
+            serde_json::from_slice(&stdfs::read(&output).unwrap()).unwrap();
+        let store = PathBuf::from(handoff["store"].as_str().unwrap());
+        let id: Uuid = handoff["id"].as_str().unwrap().parse().unwrap();
+        let root = store.parent().unwrap();
+        assert_eq!(root.parent(), Some(parent.as_path()));
+        assert_eq!(store.file_name().unwrap(), "journal");
+        assert_eq!(
+            DurableRestoreReport::inspect_existing(&store, id)
+                .unwrap()
+                .state(),
+            RestoreState::Restored
+        );
+        let report = DurableRestoreReport::inspect_continuation(&store, id, 1).unwrap();
+        assert_eq!(report.state(), RestoreState::Uncertain);
+        let (source, destination) = report.paths();
+        assert!(
+            source.starts_with(root.join("source"))
+                && destination.starts_with(root.join("quarantine"))
+        );
+        assert_eq!(source.exists(), after_move);
+        assert_eq!(destination.exists(), !after_move);
+        assert!(!store.join(format!("{id}.restore-next-v2-02")).exists());
+        eprintln!(
+            "P4_B1_CONTINUATION_INTERRUPTION after_fixture_move={after_move} status=uncertain"
+        );
+    }
+}
+
+#[test]
+#[ignore = "internal continuation interruption helper; executed by parent test"]
+fn continuation_interruption_child() {
+    let parent = PathBuf::from(
+        std::env::var_os("VOLSIFT_TEST_CONTINUATION_PARENT").expect("parent fixture"),
+    );
+    let output = PathBuf::from(
+        std::env::var_os("VOLSIFT_TEST_CONTINUATION_HANDOFF").expect("parent handoff"),
+    );
+    let f = Fixture::from_temp_count(tempfile::tempdir_in(parent).unwrap(), 3);
+    let entries = move_all(&f);
+    complete_first(&f, &entries);
+    let review = reviewed(&f);
+    let req = next_request(&review, 1);
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    backend.expected_restore_index = 1;
+    let _pending = session
+        .prepare_restore(&f.store, &req, &mut backend, &CancellationToken::new())
+        .unwrap()
+        .begin()
+        .unwrap();
+    if std::env::var("VOLSIFT_TEST_CONTINUATION_AFTER_MOVE").as_deref() == Ok("1") {
+        move_back(&entries[1].1, &entries[1].2);
+    }
+    stdfs::write(
+        &output,
+        serde_json::to_vec(&serde_json::json!({"store": f.store, "id": f.id})).unwrap(),
+    )
+    .unwrap();
+    std::process::exit(75);
 }

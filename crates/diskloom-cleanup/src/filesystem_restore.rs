@@ -16,6 +16,7 @@ use super::super::{
     private_store,
 };
 use super::{
+    LockedRestoreHistory, MAX_CONTINUATION_ATTEMPTS, MAX_RESTORE_HISTORY_BYTES,
     RecoveryAccessBackend, RecoveryDisposition, RecoveryError, RecoveryRequest, RecoveryReview,
     check_active, check_cancel, component_budget, context, observe,
 };
@@ -38,9 +39,10 @@ use uuid::Uuid;
 /// The previously approved reconciliation does not authorize restoration.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RestoreRequest {
-    authorization: RecoveryRequest,
-    reviewed: RecoveryReview,
+    pub(super) authorization: RecoveryRequest,
+    pub(super) reviewed: RecoveryReview,
     index: usize,
+    pub(super) continuation: Option<ContinuationBinding>,
 }
 
 impl RestoreRequest {
@@ -74,7 +76,56 @@ impl RestoreRequest {
             authorization,
             reviewed: reviewed.clone(),
             index,
+            continuation: None,
         })
+    }
+
+    /// Explicitly select one additional candidate after a fresh, conflict-free
+    /// review of an entirely successful historical restore prefix. The fixed
+    /// V1 attempt is immutable; this request does not authorize a move.
+    pub fn continuation(
+        key: RequestKey,
+        reviewed: &RecoveryReview,
+        index: usize,
+    ) -> Result<Self, RestoreError> {
+        if key.session_id.is_nil()
+            || key.request_id.is_nil()
+            || key.request_id == reviewed.request.key.request_id
+            || !reviewed
+                .continuation_indices()
+                .any(|candidate| candidate == index)
+        {
+            return Err(RestoreError::InvalidRequest);
+        }
+        let previous = reviewed
+            .continuations
+            .last()
+            .or(reviewed.restore_history.as_ref())
+            .ok_or(RestoreError::InvalidRequest)?;
+        let sequence = u8::try_from(reviewed.continuations.len() + 1)
+            .map_err(|_| RestoreError::InvalidRequest)?;
+        if reviewed
+            .restore_ids()
+            .any(|id| id == key.request_id || id == reviewed.request.key.request_id)
+        {
+            return Err(RestoreError::InvalidRequest);
+        }
+        let mut authorization = reviewed.request.clone();
+        authorization.key = key;
+        Ok(Self {
+            authorization,
+            reviewed: reviewed.clone(),
+            index,
+            continuation: Some(ContinuationBinding {
+                sequence,
+                previous_sha256: previous.sha256().to_owned(),
+            }),
+        })
+    }
+
+    /// Sequence of the separately approved continuation; None is the original V1 attempt.
+    pub fn continuation_sequence(&self) -> Option<u8> {
+        self.continuation.as_ref().map(|binding| binding.sequence)
     }
 
     /// Fresh root-selection request; not an OS write grant.
@@ -199,6 +250,13 @@ pub enum RestoreError {
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct ContinuationBinding {
+    pub(super) sequence: u8,
+    pub(super) previous_sha256: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RestoreManifest {
     operation_id: Uuid,
     journal_sha256: String,
@@ -207,9 +265,15 @@ struct RestoreManifest {
     request_id: Uuid,
     item: ItemRecord,
     metadata_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    continuation: Option<ContinuationBinding>,
 }
 
 impl RestoreManifest {
+    fn version(&self) -> u32 {
+        if self.continuation.is_some() { 2 } else { 1 }
+    }
+
     fn validate(&self, historical: &JournalReport) -> Result<(), JournalError> {
         let hash = |s: &str| {
             s.len() == 64
@@ -226,6 +290,11 @@ impl RestoreManifest {
             || historical.historical_sha256.as_deref() != Some(self.journal_sha256.as_str())
             || !hash(&self.journal_sha256)
             || !hash(&self.metadata_sha256)
+            || self.continuation.as_ref().is_some_and(|binding| {
+                binding.sequence == 0
+                    || binding.sequence > MAX_CONTINUATION_ATTEMPTS
+                    || !hash(&binding.previous_sha256)
+            })
             || self.review_request_id.is_nil()
             || self.session_id.is_nil()
             || self.request_id.is_nil()
@@ -289,6 +358,13 @@ impl DurableRestoreReport {
     pub(super) fn review_request_id(&self) -> Uuid {
         self.manifest.review_request_id
     }
+    /// Sequence of a continuation, or None for the unchanged V1 format.
+    pub fn continuation_sequence(&self) -> Option<u8> {
+        self.manifest
+            .continuation
+            .as_ref()
+            .map(|binding| binding.sequence)
+    }
     /// Exact historical journal digest.
     pub fn journal_sha256(&self) -> &str {
         &self.manifest.journal_sha256
@@ -322,6 +398,23 @@ pub(super) fn read_restore(
     bytes: &[u8],
     historical: &JournalReport,
 ) -> Result<DurableRestoreReport, JournalError> {
+    read_restore_bound(bytes, historical, None)
+}
+
+pub(super) fn read_continuation(
+    bytes: &[u8],
+    historical: &JournalReport,
+    binding: &ContinuationBinding,
+) -> Result<DurableRestoreReport, JournalError> {
+    read_restore_bound(bytes, historical, Some(binding))
+}
+
+fn read_restore_bound(
+    bytes: &[u8],
+    historical: &JournalReport,
+    binding: Option<&ContinuationBinding>,
+) -> Result<DurableRestoreReport, JournalError> {
+    let version = if binding.is_some() { 2 } else { 1 };
     if bytes.is_empty() || bytes.len() > MAX_JOURNAL_BYTES || !bytes.ends_with(b"\n") {
         return Err(JournalError::InvalidLog);
     }
@@ -338,7 +431,7 @@ pub(super) fn read_restore(
         }
         let rec: RestoreRecord =
             serde_json::from_slice(payload).map_err(|_| JournalError::InvalidLog)?;
-        if rec.version != 1
+        if rec.version != version
             || rec.sequence != seq as u64
             || rec.previous != previous
             || serde_json::to_vec(&rec).map_err(|_| JournalError::InvalidLog)? != payload
@@ -348,6 +441,9 @@ pub(super) fn read_restore(
         match (report.as_mut(), rec.event) {
             (None, RestoreEvent::Create { manifest }) if seq == 0 => {
                 manifest.validate(historical)?;
+                if manifest.continuation.as_ref() != binding {
+                    return Err(JournalError::InvalidLog);
+                }
                 report = Some(DurableRestoreReport {
                     manifest: *manifest,
                     state: RestoreState::Prepared,
@@ -376,6 +472,7 @@ struct RestoreRecorder<S: Sink> {
     sink: S,
     report: DurableRestoreReport,
     previous: String,
+    expected_bytes: Sha256,
     poisoned: bool,
 }
 
@@ -387,7 +484,7 @@ impl<S: Sink> RestoreRecorder<S> {
     ) -> Result<Self, JournalError> {
         manifest.validate(historical)?;
         let (bytes, previous) = frame(&RestoreRecord {
-            version: 1,
+            version: manifest.version(),
             sequence: 0,
             previous: None,
             event: RestoreEvent::Create {
@@ -405,6 +502,7 @@ impl<S: Sink> RestoreRecorder<S> {
                 state: RestoreState::Prepared,
             },
             previous,
+            expected_bytes: Sha256::new_with_prefix(&bytes),
             poisoned: false,
         })
     }
@@ -421,7 +519,7 @@ impl<S: Sink> RestoreRecorder<S> {
             _ => return Err(JournalError::InvalidTransition),
         };
         let (bytes, checksum) = frame(&RestoreRecord {
-            version: 1,
+            version: self.report.manifest.version(),
             sequence,
             previous: Some(self.previous.clone()),
             event,
@@ -431,6 +529,7 @@ impl<S: Sink> RestoreRecorder<S> {
             return Err(JournalError::PersistenceUncertain);
         }
         self.previous = checksum;
+        self.expected_bytes.update(&bytes);
         self.report.state = state;
         Ok(())
     }
@@ -438,6 +537,10 @@ impl<S: Sink> RestoreRecorder<S> {
 
 pub(super) fn restore_filename(id: Uuid) -> String {
     format!("{id}.restore-v1")
+}
+
+pub(super) fn continuation_filename(id: Uuid, sequence: u8) -> String {
+    format!("{id}.restore-next-v2-{sequence:02}")
 }
 
 fn metadata_inventory(
@@ -705,13 +808,15 @@ impl Snapshot {
 /// leases remain owned until this value (or its in-flight successor) drops.
 /// It does not expose a file-move method or a native capability.
 pub struct RestoreAttempt<'a, B: RestoreAccessBackend> {
-    recorder: RestoreRecorder<FileSink>,
-    locked: FileSink,
-    historical: JournalReport,
+    // Release filesystem handles and both scopes before the operation lock.
     snapshot: Snapshot,
-    request: RestoreRequest,
     right: B::Lease,
     left: B::Lease,
+    recorder: RestoreRecorder<FileSink>,
+    prior_history: LockedRestoreHistory,
+    locked: FileSink,
+    historical: JournalReport,
+    request: RestoreRequest,
     session: &'a mut CleanupSession,
     backend: &'a mut B,
     cancellation: CancellationToken,
@@ -735,12 +840,13 @@ fn close_on_disconnect(session: &mut CleanupSession, error: &RestoreError) {
 }
 
 struct Prepared<L> {
-    recorder: RestoreRecorder<FileSink>,
-    locked: FileSink,
-    historical: JournalReport,
     snapshot: Snapshot,
     right: L,
     left: L,
+    recorder: RestoreRecorder<FileSink>,
+    prior_history: LockedRestoreHistory,
+    locked: FileSink,
+    historical: JournalReport,
 }
 
 fn prepare<B: RestoreAccessBackend>(
@@ -758,9 +864,11 @@ fn prepare<B: RestoreAccessBackend>(
     if auth.key.request_id == historical.manifest.request_id {
         return Err(RestoreError::InvalidRequest);
     }
-    let name = restore_filename(auth.operation_id);
-    // No existing attempt, even a corrupted/empty file or dangling link,
-    // may be treated as retry permission.
+    let name = match &request.continuation {
+        Some(binding) => continuation_filename(auth.operation_id, binding.sequence),
+        None => restore_filename(auth.operation_id),
+    };
+    // Any existing target, even an empty file or dangling link, blocks reuse.
     match fs::statat(
         &locked.store.root().file,
         name.as_str(),
@@ -769,6 +877,17 @@ fn prepare<B: RestoreAccessBackend>(
         Ok(_) => return Err(RestoreError::AlreadyAttempted),
         Err(rustix::io::Errno::NOENT) => {}
         Err(_) => return Err(JournalError::Unavailable.into()),
+    }
+    let prior_history = LockedRestoreHistory::open(&locked, &historical)?;
+    prior_history.verify_request(request)?;
+    LockedRestoreHistory::check_handle_budget(
+        &locked,
+        prior_history.continuations.len() + usize::from(prior_history.history.is_some()) + 1,
+    )?;
+    if request.continuation.is_some()
+        && super::sidecar_present(&locked, &super::reconciliation::filename(auth.operation_id))?
+    {
+        return Err(JournalError::InvalidLog.into());
     }
     let left = backend.select(auth, ScopeRole::Source)?;
     if backend.inspect_selection(&left)? != auth.scope(ScopeRole::Source) {
@@ -800,8 +919,18 @@ fn prepare<B: RestoreAccessBackend>(
     if chain_overlaps(&locked.store, &source) || chain_overlaps(&locked.store, &quarantine) {
         return Err(JournalError::InvalidStore.into());
     }
-    let observed = observe(auth, &historical, &source, &quarantine, cancellation)?;
-    if observed.review.entries != request.reviewed.entries {
+    prior_history.revalidate(&locked, &historical)?;
+    let observed = prior_history.annotate(observe(
+        auth,
+        &historical,
+        &source,
+        &quarantine,
+        cancellation,
+    )?)?;
+    if observed.review.entries != request.reviewed.entries
+        || observed.review.restore_history != request.reviewed.restore_history
+        || observed.review.continuations != request.reviewed.continuations
+    {
         return Err(RestoreError::ObservationChanged);
     }
     let item = historical
@@ -826,13 +955,14 @@ fn prepare<B: RestoreAccessBackend>(
     }
     context(auth, backend, cancellation)?;
     check_active(auth, backend, &left, &right)?;
-    if observe(
+    prior_history.revalidate(&locked, &historical)?;
+    if prior_history.annotate(observe(
         auth,
         &historical,
         &snapshot.source,
         &snapshot.quarantine,
         cancellation,
-    )? != observed
+    )?)? != observed
     {
         return Err(RestoreError::ObservationChanged);
     }
@@ -850,14 +980,38 @@ fn prepare<B: RestoreAccessBackend>(
         request_id: auth.key.request_id,
         item: item.clone(),
         metadata_sha256: preview.metadata_sha256,
+        continuation: request.continuation.clone(),
     };
     manifest.validate(&historical)?;
     context(auth, backend, cancellation)?;
     check_active(auth, backend, &left, &right)?;
+    prior_history.revalidate(&locked, &historical)?;
+    // Reserve the complete create frame and maximum remaining two frames.
+    let initial = frame(&RestoreRecord {
+        version: manifest.version(),
+        sequence: 0,
+        previous: None,
+        event: RestoreEvent::Create {
+            manifest: Box::new(manifest.clone()),
+        },
+    })?
+    .0
+    .len();
+    if initial > MAX_JOURNAL_BYTES - 1024
+        || prior_history.total_bytes + initial + 1024 > MAX_RESTORE_HISTORY_BYTES
+    {
+        return Err(JournalError::Budget.into());
+    }
+    if request.continuation.is_some()
+        && super::sidecar_present(&locked, &super::reconciliation::filename(auth.operation_id))?
+    {
+        return Err(JournalError::InvalidLog.into());
+    }
     let sink = create_file_sink(new_store, name)?;
     let recorder = RestoreRecorder::create(sink, manifest, &historical)?;
     Ok(Prepared {
         recorder,
+        prior_history,
         locked,
         historical,
         snapshot,
@@ -868,8 +1022,9 @@ fn prepare<B: RestoreAccessBackend>(
 
 impl CleanupSession {
     /// Prepare a single, separately confirmed restore journal. A new request
-    /// is consumed before any interaction. An existing sidecar blocks another
-    /// attempt, regardless of its state. No file is moved.
+    /// is consumed before any interaction. The legacy entry point still has
+    /// one attempt; an explicit V2 continuation is allowed only after a
+    /// fully successful and freshly reviewed prefix. No file is moved.
     pub fn prepare_restore<'a, B: RestoreAccessBackend>(
         &'a mut self,
         store: &Path,
@@ -887,6 +1042,7 @@ impl CleanupSession {
         };
         Ok(RestoreAttempt {
             recorder: prepared.recorder,
+            prior_history: prepared.prior_history,
             locked: prepared.locked,
             historical: prepared.historical,
             snapshot: prepared.snapshot,
@@ -911,21 +1067,42 @@ impl<'a, B: RestoreAccessBackend> RestoreAttempt<'a, B> {
         context(auth, self.backend, &self.cancellation)?;
         check_active(auth, self.backend, &self.left, &self.right)?;
         auth.verify_report(&self.locked.read_report(auth.operation_id)?)?;
-        self.recorder.sink.check_live()?;
+        self.prior_history.revalidate_except(
+            &self.locked,
+            &self.historical,
+            self.request.continuation_sequence(),
+        )?;
+        self.verify_live_receipt()
+    }
+
+    fn verify_live_receipt(&self) -> Result<(), RestoreError> {
+        let bytes = self.recorder.sink.read_bytes()?;
+        if Sha256::digest(&bytes) != self.recorder.expected_bytes.clone().finalize() {
+            return Err(JournalError::InvalidLog.into());
+        }
         Ok(())
+    }
+
+    fn append_checked(&mut self, event: RestoreEvent) -> Result<(), RestoreError> {
+        self.verify_live_receipt()?;
+        self.recorder.append(event)?;
+        self.verify_live_receipt()
+            .map_err(|_| JournalError::PersistenceUncertain.into())
     }
 
     fn before_intent(&mut self) -> Result<(), RestoreError> {
         self.live()?;
-        if observe(
-            &self.request.authorization,
-            &self.historical,
-            &self.snapshot.source,
-            &self.snapshot.quarantine,
-            &self.cancellation,
-        )?
-        .review
-        .entries
+        if self
+            .prior_history
+            .annotate(observe(
+                &self.request.authorization,
+                &self.historical,
+                &self.snapshot.source,
+                &self.snapshot.quarantine,
+                &self.cancellation,
+            )?)?
+            .review
+            .entries
             != self.request.reviewed.entries
         {
             return Err(RestoreError::ObservationChanged);
@@ -937,7 +1114,7 @@ impl<'a, B: RestoreAccessBackend> RestoreAttempt<'a, B> {
             &self.cancellation,
         )?;
         self.live()?;
-        self.recorder.append(RestoreEvent::Intent)?;
+        self.append_checked(RestoreEvent::Intent)?;
         Ok(())
     }
 
@@ -1003,16 +1180,19 @@ impl<B: RestoreAccessBackend> RestoreInFlight<'_, B> {
 
     /// Observe the outcome without performing a move. On failed observation
     /// record Unknown when the private log is available, then return the error.
-    /// No result can cause another attempt to be admitted.
+    /// No result alone authorizes another attempt. A separate V2 request
+    /// requires a fresh, consistent review of the complete successful prefix.
     pub fn finish(mut self) -> Result<RestoreOutcome, RestoreError> {
         match self.observe_result() {
             Ok(outcome) => {
-                self.0.recorder.append(RestoreEvent::Result { outcome })?;
+                self.0.append_checked(RestoreEvent::Result { outcome })?;
                 Ok(outcome)
             }
             Err(error) => {
                 close_on_disconnect(self.0.session, &error);
-                self.0.recorder.append(RestoreEvent::Result {
+                // Never append even Unknown to a receipt that no longer
+                // matches the live writer's exact prefix.
+                self.0.append_checked(RestoreEvent::Result {
                     outcome: RestoreOutcome::Unknown,
                 })?;
                 Err(error)
@@ -1022,6 +1202,24 @@ impl<B: RestoreAccessBackend> RestoreInFlight<'_, B> {
 }
 
 impl DurableRestoreReport {
+    /// Inspect a continuation in the validated, contiguous historical prefix.
+    /// This never reopens a journal for writing.
+    pub fn inspect_continuation(
+        store: &Path,
+        operation_id: Uuid,
+        sequence: u8,
+    ) -> Result<Self, RestoreError> {
+        let locked = open_historical(operation_id, store)?;
+        let historical = locked.read_report(operation_id)?;
+        let history = LockedRestoreHistory::open(&locked, &historical)?;
+        let report = history.read_continuation(&historical, sequence)?;
+        history.revalidate(&locked, &historical)?;
+        if locked.read_report(operation_id)?.historical_sha256 != historical.historical_sha256 {
+            return Err(RecoveryError::JournalChanged.into());
+        }
+        Ok(report)
+    }
+
     /// Inspect the existing sidecar under its exclusive read-only lock and
     /// the historical journal's lock. Never repair, resume or move a file.
     pub fn inspect_existing(store: &Path, operation_id: Uuid) -> Result<Self, RestoreError> {
@@ -1079,6 +1277,7 @@ mod recorder_tests {
             request_id: Uuid::new_v4(),
             item: historical.manifest.items[0].clone(),
             metadata_sha256: "a".repeat(64),
+            continuation: None,
         };
         (f, historical, manifest)
     }

@@ -27,6 +27,13 @@ use uuid::Uuid;
 
 // Bound the total path-component observations per pass, not total RSS.
 const MAX_RECOVERY_COMPONENTS: usize = 16_384;
+// The first attempt remains the existing V1 file. A small, fixed V2
+// namespace bounds discovery and concurrent locked descriptors.
+const MAX_CONTINUATION_ATTEMPTS: u8 = 16;
+const MAX_RESTORE_HISTORY_BYTES: usize = 16 * 1024 * 1024;
+// Includes each retained private-store ancestor chain and its log handle.
+// Separate from filesystem inventory/lease budgets.
+const MAX_RESTORE_HISTORY_HANDLES: usize = 512;
 
 /// A new review request bound to exact validated historical journal bytes.
 /// Neither the old scan grant nor this descriptive object is write authority.
@@ -220,6 +227,8 @@ pub struct RestoreHistory {
     source_index: usize,
     state: RestoreState,
     sha256: String,
+    request_id: Uuid,
+    review_request_id: Uuid,
 }
 
 impl RestoreHistory {
@@ -244,7 +253,7 @@ pub enum RecoveryCoordination {
     NeedsInvestigation,
     /// Unresolved restore intent requires separate reconciliation.
     NeedsReconciliation,
-    /// A single-entry V1 attempt already exists; no further attempt admitted.
+    /// A historical attempt exists; the legacy V1 entry point remains closed.
     ExistingAttempt,
     /// At least one quarantined candidate needs separate selection/consent.
     AwaitingSelection,
@@ -260,6 +269,7 @@ pub struct RecoveryReview {
     request: RecoveryRequest,
     entries: Vec<RecoveryEntryReview>,
     restore_history: Option<RestoreHistory>,
+    continuations: Vec<RestoreHistory>,
 }
 
 impl RecoveryReview {
@@ -277,6 +287,53 @@ impl RecoveryReview {
         self.restore_history.as_ref()
     }
 
+    /// Ordered, validated V2 follow-up receipts after the immutable V1 attempt.
+    pub fn continuation_history(&self) -> &[RestoreHistory] {
+        &self.continuations
+    }
+
+    fn restore_ids(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.restore_history
+            .iter()
+            .chain(&self.continuations)
+            .flat_map(|h| [h.request_id, h.review_request_id])
+    }
+
+    /// Descriptive eligibility for a new explicitly selected V2 attempt.
+    /// Only a fully successful, currently consistent prefix admits another
+    /// candidate, and every candidate still needs a new dual-scope confirmation.
+    pub fn continuation_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        let eligible = self.restore_history.is_some()
+            && self.continuations.len() < MAX_CONTINUATION_ATTEMPTS as usize
+            && self
+                .restore_history
+                .iter()
+                .chain(&self.continuations)
+                .all(|h| {
+                    h.state == RestoreState::Restored
+                        && self.entries.iter().any(|entry| {
+                            entry.source_index == h.source_index
+                                && entry.disposition == RecoveryDisposition::ObservedRestored
+                        })
+                })
+            && !self.entries.iter().any(|e| {
+                matches!(
+                    e.disposition,
+                    RecoveryDisposition::Missing
+                        | RecoveryDisposition::Conflict
+                        | RecoveryDisposition::RestoreUncertain
+                )
+            });
+        self.entries
+            .iter()
+            .filter(move |e| {
+                eligible
+                    && e.disposition == RecoveryDisposition::ObservedInQuarantine
+                    && e.recorded_restore.is_none()
+            })
+            .map(|e| e.source_index)
+    }
+
     /// Conservative aggregate across all entries, with conflicts and
     /// unresolved intents taking priority over any quarantined candidates.
     pub fn coordination(&self) -> RecoveryCoordination {
@@ -289,8 +346,9 @@ impl RecoveryReview {
             RecoveryCoordination::NeedsInvestigation
         } else if self
             .restore_history
-            .as_ref()
-            .is_some_and(|h| h.state == RestoreState::Uncertain)
+            .iter()
+            .chain(&self.continuations)
+            .any(|h| h.state == RestoreState::Uncertain)
         {
             RecoveryCoordination::NeedsReconciliation
         } else if self.restore_history.is_some() {
@@ -340,7 +398,7 @@ pub enum RecoveryError {
     /// Endpoint evidence changed during the review.
     #[error("recovery endpoint observations changed")]
     ObservationChanged,
-    /// Too many path component observations.
+    /// Recovery path observation or retained history handle budget exceeded.
     #[error("recovery observation budget exceeded")]
     Budget,
     /// Journal was missing, invalid or unavailable.
@@ -555,6 +613,7 @@ fn observe(
             request: request.clone(),
             entries,
             restore_history: None,
+            continuations: Vec::new(),
         },
         evidence,
     })
@@ -564,45 +623,167 @@ fn observe(
 // optional sidecar lock through final review and lease release. Absence is
 // also evidence and must be checked again (no-follow, no silent fallback).
 struct LockedRestoreHistory {
+    // Drop all sidecar locks before the caller drops the operation lock.
+    continuation_files: Vec<FileSink>,
+    continuations: Vec<RestoreHistory>,
     file: Option<FileSink>,
     history: Option<RestoreHistory>,
     name: String,
+    total_bytes: usize,
+}
+
+fn sidecar_present(locked: &FileSink, name: &str) -> Result<bool, RecoveryError> {
+    locked.check_live()?;
+    match fs::statat(
+        &locked.store.root().file,
+        name,
+        fs::AtFlags::SYMLINK_NOFOLLOW,
+    ) {
+        Ok(_) => Ok(true),
+        Err(rustix::io::Errno::NOENT) => Ok(false),
+        Err(error) => Err(FilesystemError::Inspect(error).into()),
+    }
+}
+
+fn open_sidecar(locked: &FileSink, name: &str) -> Result<FileSink, RecoveryError> {
+    let store = private_store(&locked.store.path)?;
+    if store.root().identity != locked.store.root().identity {
+        return Err(JournalError::InvalidStore.into());
+    }
+    Ok(open_file_sink(store, name.to_owned())?)
+}
+
+fn restore_evidence(report: &DurableRestoreReport, bytes: &[u8]) -> RestoreHistory {
+    RestoreHistory {
+        source_index: report.source_index(),
+        state: report.state(),
+        sha256: digest(bytes),
+        request_id: report.request_key().request_id,
+        review_request_id: report.review_request_id(),
+    }
 }
 
 impl LockedRestoreHistory {
+    fn check_handle_budget(locked: &FileSink, sidecars: usize) -> Result<(), RecoveryError> {
+        if (locked.store.dirs.len() + 1).saturating_mul(sidecars + 1) > MAX_RESTORE_HISTORY_HANDLES
+        {
+            return Err(RecoveryError::Budget);
+        }
+        Ok(())
+    }
+
     fn open(locked: &FileSink, historical: &JournalReport) -> Result<Self, RecoveryError> {
-        let name = restore::restore_filename(historical.operation_id());
-        locked.check_live()?;
-        match fs::statat(
-            &locked.store.root().file,
-            name.as_str(),
-            fs::AtFlags::SYMLINK_NOFOLLOW,
-        ) {
-            Ok(_) => {
-                let store = private_store(&locked.store.path)?;
-                if store.root().identity != locked.store.root().identity {
-                    return Err(JournalError::InvalidStore.into());
-                }
-                let file = open_file_sink(store, name.clone())?;
-                let bytes = file.read_bytes()?;
-                let report = restore::read_restore(&bytes, historical)?;
-                let history = RestoreHistory {
-                    source_index: report.source_index(),
-                    state: report.state(),
-                    sha256: digest(&bytes),
-                };
-                Ok(Self {
-                    file: Some(file),
-                    history: Some(history),
-                    name,
-                })
+        let id = historical.operation_id();
+        let name = restore::restore_filename(id);
+        let mut result = Self {
+            continuation_files: Vec::new(),
+            continuations: Vec::new(),
+            file: None,
+            history: None,
+            name,
+            total_bytes: 0,
+        };
+        let mut ids = HashSet::from([historical.manifest.request_id]);
+        let mut indices = HashSet::new();
+        if sidecar_present(locked, &result.name)? {
+            Self::check_handle_budget(locked, 1)?;
+            let file = open_sidecar(locked, &result.name)?;
+            let bytes = file.read_bytes()?;
+            let report = restore::read_restore(&bytes, historical)?;
+            let evidence = restore_evidence(&report, &bytes);
+            ids.insert(evidence.request_id);
+            ids.insert(evidence.review_request_id);
+            indices.insert(evidence.source_index);
+            result.total_bytes = bytes.len();
+            result.file = Some(file);
+            result.history = Some(evidence);
+        }
+        let mut gap = result.history.is_none();
+        for sequence in 1..=MAX_CONTINUATION_ATTEMPTS {
+            let name = restore::continuation_filename(id, sequence);
+            if !sidecar_present(locked, &name)? {
+                gap = true;
+                continue;
             }
-            Err(rustix::io::Errno::NOENT) => Ok(Self {
-                file: None,
-                history: None,
-                name,
-            }),
-            Err(error) => Err(FilesystemError::Inspect(error).into()),
+            let previous = result
+                .continuations
+                .last()
+                .or(result.history.as_ref())
+                .ok_or(JournalError::InvalidLog)?;
+            if gap || previous.state != RestoreState::Restored {
+                return Err(JournalError::InvalidLog.into());
+            }
+            Self::check_handle_budget(locked, result.continuations.len() + 2)?;
+            let file = open_sidecar(locked, &name)?;
+            let size = file
+                .file
+                .metadata()
+                .map_err(|_| JournalError::InvalidLog)?
+                .len();
+            if size > (MAX_RESTORE_HISTORY_BYTES - result.total_bytes) as u64 {
+                return Err(JournalError::Budget.into());
+            }
+            let bytes = file.read_bytes()?;
+            if bytes.len() > MAX_RESTORE_HISTORY_BYTES - result.total_bytes {
+                return Err(JournalError::Budget.into());
+            }
+            let binding = restore::ContinuationBinding {
+                sequence,
+                previous_sha256: previous.sha256.clone(),
+            };
+            let report = restore::read_continuation(&bytes, historical, &binding)?;
+            let evidence = restore_evidence(&report, &bytes);
+            if !ids.insert(evidence.request_id)
+                || !ids.insert(evidence.review_request_id)
+                || !indices.insert(evidence.source_index)
+            {
+                return Err(JournalError::InvalidLog.into());
+            }
+            result.total_bytes += bytes.len();
+            result.continuations.push(evidence);
+            result.continuation_files.push(file);
+        }
+        // A reconciliation observation belongs only to an uncertain V1
+        // attempt. It is never evidence to advance a successful prefix.
+        if !result.continuations.is_empty()
+            && sidecar_present(locked, &reconciliation::filename(id))?
+        {
+            return Err(JournalError::InvalidLog.into());
+        }
+        result.revalidate(locked, historical)?;
+        Ok(result)
+    }
+
+    fn verify_request(&self, request: &RestoreRequest) -> Result<(), RestoreError> {
+        if self.history != request.reviewed.restore_history
+            || self.continuations != request.reviewed.continuations
+        {
+            return Err(RestoreError::ObservationChanged);
+        }
+        match &request.continuation {
+            None if self.history.is_none() => Ok(()),
+            Some(binding) => {
+                let previous = self
+                    .continuations
+                    .last()
+                    .or(self.history.as_ref())
+                    .ok_or(RestoreError::InvalidRequest)?;
+                if binding.sequence as usize != self.continuations.len() + 1
+                    || binding.previous_sha256 != previous.sha256
+                    || !request
+                        .reviewed
+                        .continuation_indices()
+                        .any(|index| index == request.source_index())
+                    || request.reviewed.restore_ids().any(|id| {
+                        id == request.authorization.key.request_id
+                            || id == request.reviewed.request.key.request_id
+                    })
+                {
+                    return Err(RestoreError::InvalidRequest);
+                }
+                Ok(())
+            }
+            _ => Err(RestoreError::AlreadyAttempted),
         }
     }
 
@@ -611,35 +792,99 @@ impl LockedRestoreHistory {
         locked: &FileSink,
         historical: &JournalReport,
     ) -> Result<(), RecoveryError> {
+        self.revalidate_inner(locked, historical, None)
+    }
+
+    // The live writer owns its new slot exclusively. Do not treat that
+    // specific name as an unexpected file, but validate every other slot.
+    fn revalidate_except(
+        &self,
+        locked: &FileSink,
+        historical: &JournalReport,
+        sequence: Option<u8>,
+    ) -> Result<(), RecoveryError> {
+        self.revalidate_inner(locked, historical, Some(sequence))
+    }
+
+    fn revalidate_inner(
+        &self,
+        locked: &FileSink,
+        historical: &JournalReport,
+        live: Option<Option<u8>>,
+    ) -> Result<(), RecoveryError> {
         locked.check_live()?;
         match (&self.file, &self.history) {
             (Some(file), Some(history)) => {
-                let bytes = file.read_bytes()?;
-                if digest(&bytes) != history.sha256 {
-                    return Err(RecoveryError::RestoreJournalChanged);
-                }
-                let report = restore::read_restore(&bytes, historical)?;
-                if report.source_index() != history.source_index || report.state() != history.state
-                {
+                if digest(&file.read_bytes()?) != history.sha256 {
                     return Err(RecoveryError::RestoreJournalChanged);
                 }
             }
-            (None, None) => match fs::statat(
-                &locked.store.root().file,
-                self.name.as_str(),
-                fs::AtFlags::SYMLINK_NOFOLLOW,
-            ) {
-                Err(rustix::io::Errno::NOENT) => {}
-                Ok(_) => return Err(RecoveryError::RestoreJournalChanged),
-                Err(error) => return Err(FilesystemError::Inspect(error).into()),
-            },
+            (None, None) => {
+                if live != Some(None) && sidecar_present(locked, &self.name)? {
+                    return Err(RecoveryError::RestoreJournalChanged);
+                }
+            }
             _ => return Err(JournalError::InvalidLog.into()),
+        }
+        for sequence in 1..=MAX_CONTINUATION_ATTEMPTS {
+            let position = sequence as usize - 1;
+            if let Some(evidence) = self.continuations.get(position) {
+                if digest(&self.continuation_files[position].read_bytes()?) != evidence.sha256 {
+                    return Err(RecoveryError::RestoreJournalChanged);
+                }
+            } else if live != Some(Some(sequence))
+                && sidecar_present(
+                    locked,
+                    &restore::continuation_filename(historical.operation_id(), sequence),
+                )?
+            {
+                return Err(RecoveryError::RestoreJournalChanged);
+            }
+        }
+        if (!self.continuations.is_empty() || matches!(live, Some(Some(_))))
+            && sidecar_present(locked, &reconciliation::filename(historical.operation_id()))?
+        {
+            return Err(RecoveryError::RestoreJournalChanged);
         }
         Ok(())
     }
 
+    fn read_continuation(
+        &self,
+        historical: &JournalReport,
+        sequence: u8,
+    ) -> Result<DurableRestoreReport, RecoveryError> {
+        let position = usize::from(
+            sequence
+                .checked_sub(1)
+                .ok_or(RecoveryError::InvalidRequest)?,
+        );
+        let file = self
+            .continuation_files
+            .get(position)
+            .ok_or(RecoveryError::InvalidRequest)?;
+        let previous = if position == 0 {
+            self.history.as_ref()
+        } else {
+            self.continuations.get(position - 1)
+        }
+        .ok_or(JournalError::InvalidLog)?;
+        let bytes = file.read_bytes()?;
+        if digest(&bytes) != self.continuations[position].sha256 {
+            return Err(RecoveryError::RestoreJournalChanged);
+        }
+        Ok(restore::read_continuation(
+            &bytes,
+            historical,
+            &restore::ContinuationBinding {
+                sequence,
+                previous_sha256: previous.sha256.clone(),
+            },
+        )?)
+    }
+
     fn annotate(&self, mut observation: Observation) -> Result<Observation, RecoveryError> {
-        if let Some(history) = &self.history {
+        for history in self.history.iter().chain(&self.continuations) {
             let entry = observation
                 .review
                 .entries
@@ -652,8 +897,9 @@ impl LockedRestoreHistory {
                 entry.source_location,
                 entry.quarantine_location,
             );
-            observation.review.restore_history = Some(history.clone());
         }
+        observation.review.restore_history = self.history.clone();
+        observation.review.continuations = self.continuations.clone();
         Ok(observation)
     }
 }

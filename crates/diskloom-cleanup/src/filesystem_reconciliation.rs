@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 const MAX_RECEIPT_BYTES: usize = 2048;
 
-fn filename(operation_id: Uuid) -> String {
+pub(super) fn filename(operation_id: Uuid) -> String {
     format!("{operation_id}.reconcile-v1")
 }
 
