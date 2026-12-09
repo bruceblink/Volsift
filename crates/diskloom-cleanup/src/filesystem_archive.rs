@@ -479,6 +479,9 @@ impl DurableJournalArchive {
         let destination = ConfiguredJournalStore::reopen(&config.archive)?;
         check_separation(&locked.store, &destination, &historical)?;
         check_separation(&locked.store, &config.index, &historical)?;
+        if let Some(binding) = &config.binding {
+            check_separation(&locked.store, &binding.root, &historical)?;
+        }
         let bundle = source_bundle(&locked, &history, &seal, expected, cancellation)?;
         history.revalidate_inner(&locked, &historical, None, true)?;
         no_observations(&locked, &historical)?;

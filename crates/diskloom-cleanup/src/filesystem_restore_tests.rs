@@ -3254,3 +3254,44 @@ fn configured_archive_and_index_creation_reject_replaced_directory() {
     stdfs::rename(&saved_index, &index).unwrap();
     assert!(DurableArchiveIndex::register(&config, &bundle, &cancel).is_ok());
 }
+
+#[test]
+fn bound_configuration_controls_archive_and_index_and_preserves_replay_barrier() {
+    let f = Fixture::new();
+    let anchor = binding_anchor(&f);
+    let trusted = enroll_binding(&f, &anchor).unwrap();
+    let config = open_bound(&f, &anchor, &trusted).unwrap();
+    let cancel = CancellationToken::new();
+    let mut writer =
+        DurableCleanupJournal::create(&config, f.id, &f.request, &f.prepared, &cancel).unwrap();
+    writer.stop().unwrap();
+    drop(writer);
+    let req = retention_request(&reviewed(&f));
+    let mut session = CleanupSession::new(req.authorization().key().session_id).unwrap();
+    let mut backend = Backend::new(&f, req.authorization());
+    let seal = seal(&f, &mut session, &req, &mut backend).unwrap();
+    let path = anchor.join("store-binding-v1");
+    let bytes = stdfs::read(&path).unwrap();
+    stdfs::write(&path, b"damaged").unwrap();
+    assert!(DurableJournalArchive::create(&config, &seal, &cancel).is_err());
+    stdfs::write(&path, &bytes).unwrap();
+    let archive = DurableJournalArchive::create(&config, &seal, &cancel).unwrap();
+    stdfs::write(&path, b"damaged").unwrap();
+    assert!(DurableArchiveIndex::register(&config, &archive, &cancel).is_err());
+    stdfs::write(&path, &bytes).unwrap();
+    DurableArchiveIndex::register(&config, &archive, &cancel).unwrap();
+    let offline = f.store.with_file_name("offline-history");
+    stdfs::create_dir(&offline).unwrap();
+    for entry in stdfs::read_dir(&f.store).unwrap() {
+        let entry = entry.unwrap();
+        stdfs::rename(entry.path(), offline.join(entry.file_name())).unwrap();
+    }
+    drop(config);
+    let reopened = open_bound(&f, &anchor, &trusted).unwrap();
+    assert!(matches!(
+        DurableCleanupJournal::create(&reopened, f.id, &f.request, &f.prepared, &cancel),
+        Err(JournalError::Unavailable)
+    ));
+    assert!(!f.path().exists());
+    assert_eq!(stdfs::read(&path).unwrap(), bytes);
+}

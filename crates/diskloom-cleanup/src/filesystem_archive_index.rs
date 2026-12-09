@@ -185,6 +185,9 @@ impl DurableArchiveIndex {
             return Err(invalid());
         }
         check_separation(&active_store, &index_store, &historical)?;
+        if let Some(binding) = &config.binding {
+            check_separation(&active_store, &binding.root, &historical)?;
+        }
         check_separation(&active_store, &archive_store, &historical)?;
         check_directory(&active_store)?;
         let record = IndexRecord::from_archive(expected)?;
