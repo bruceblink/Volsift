@@ -483,6 +483,27 @@ impl DiskloomApp {
     }
 
     fn settings_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let editable = self.settings_editable();
+        let can_default = editable && self.settings.saved.is_some() && self.root_path.is_some();
+        let can_clear_default =
+            editable && self.settings.saved.is_some() && self.settings.default_scope.is_some();
+        let can_save = editable && self.settings_dirty();
+        let can_reload = editable && !cfg!(feature = "ui-acceptance");
+        let status = format!(
+            "{}{}",
+            self.settings.notice,
+            if self.settings_dirty() {
+                " · 有待保存的设置"
+            } else {
+                ""
+            }
+        );
+        let default = self
+            .settings
+            .default_scope
+            .as_ref()
+            .map(|scope| scope.label())
+            .unwrap_or_else(|| "未设置默认目录".into());
         let body = v_flex()
             .gap(px(16.0))
             .child(
@@ -498,6 +519,7 @@ impl DiskloomApp {
                     ))
                     .child(
                         Button::new("settings-choose-directory")
+                            .accessibility_id("settings-choose-directory")
                             .ghost()
                             .disabled(!self.can_choose_directory())
                             .label(if cfg!(feature = "mas-sandbox") {
@@ -505,8 +527,25 @@ impl DiskloomApp {
                             } else {
                                 "选择扫描目录"
                             })
-                            .on_click(cx.listener(|this, _, _, cx| this.choose_directory(cx))),
-                    ),
+                            .semantic_click(self.can_choose_directory(), cx.listener(|this, _, _, cx| this.choose_directory(cx))),
+                    )
+                    .child(activity_detail_line("settings-default-scope", format!("默认范围：{default}")))
+                    .child(h_flex().flex_wrap().gap(px(8.0))
+                        .child(Button::new("settings-set-default").accessibility_id("settings-set-default")
+                            .ghost().label("将当前目录设为默认范围").disabled(!can_default)
+                            .semantic_click(can_default, cx.listener(|this, _, _, cx| { this.choose_default_scope(); cx.notify(); })))
+                        .child(Button::new("settings-clear-default").accessibility_id("settings-clear-default")
+                            .ghost().label("取消默认范围").disabled(!can_clear_default)
+                            .semantic_click(can_clear_default, cx.listener(|this, _, _, cx| { this.clear_default_scope(); cx.notify(); }))))
+                    .child(activity_detail_line("settings-hidden-policy", super::settings::hidden_label(self.include_hidden).to_owned()))
+                    .child(h_flex().flex_wrap().gap(px(8.0))
+                        .children([true, false].map(|include| {
+                            let id = if include { "settings-include-hidden" } else { "settings-exclude-hidden" };
+                            Button::new(id).accessibility_id(id).ghost().selected(self.include_hidden == include)
+                                .disabled(!editable).label(super::settings::hidden_label(include))
+                                .semantic_click(editable, cx.listener(move |this, _, _, cx| { this.set_hidden_policy(include); cx.notify(); }))
+                        })))
+                    .child(div().whitespace_normal().text_color(muted()).child("排除隐藏子目录（点号开头及 macOS/Windows 系统隐藏标记）；显式根目录始终读取，隐藏文件仍统计。实际跳过目录时报告不完整，不能用于清理。")),
             )
             .child(self.scan_limits(cx))
             .child(
@@ -525,74 +564,103 @@ impl DiskloomApp {
                     .child(
                         div()
                             .text_color(success())
-                            .child("只读扫描 · 清理执行器尚未启用"),
-                    ),
+                            .child("设置与持久清理收据独立保存；清除会话活动不删除收据。"),
+                    )
+                    .child(Button::new("settings-open-activity").accessibility_id("settings-open-activity")
+                        .ghost().label("查看或清除会话活动")
+                        .semantic_click(true, cx.listener(|this, _, _, cx| {
+                            this.active_page = "activity".to_owned();
+                            this.set_activity_filter(super::ActivityFilter::All);
+                            cx.notify();
+                        }))),
             );
+        let controls = v_flex().flex_shrink_0().gap(px(6.0))
+            .child(activity_detail_line("settings-status", status))
+            .child(h_flex().flex_wrap().gap(px(8.0))
+                .child(Button::new("settings-save").accessibility_id("settings-save").primary().label("保存设置").disabled(!can_save)
+                    .semantic_click(can_save, cx.listener(|this, _, _, cx| this.save_settings(cx))))
+                .child(Button::new("settings-reload").accessibility_id("settings-reload").ghost().label("重新读取已保存设置").disabled(!can_reload)
+                    .semantic_click(can_reload, cx.listener(|this, _, _, cx| this.load_settings(cx)))))
+            .child(div().whitespace_normal().text_color(muted()).child("调整参数立即用于下一次手动扫描；显式保存后重启保留。重新读取会放弃未保存的设置。默认范围不自动启动扫描。"));
         #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
         let body = body.child(self.authorization_panel(cx));
         self.panel(
             "设置",
-            "调整下一次扫描的资源上限。扫描进行期间不能修改。",
+            "调整下一次扫描参数并显式保存。任务运行、目录选择或保存期间不能修改。",
             body,
-            None,
+            Some(controls.into_any_element()),
         )
     }
 
     fn scan_limits(&self, cx: &mut Context<Self>) -> AnyElement {
+        let depth_down = self.settings_editable() && self.scan_depth > 1;
+        let depth_up = self.settings_editable() && self.scan_depth < 64;
+        let entries_down = self.settings_editable() && self.scan_entry_limit > 10_000;
+        let entries_up = self.settings_editable() && self.scan_entry_limit < 1_000_000;
         v_flex()
-            .gap(px(14.0))
+            .gap(px(12.0))
             .p(px(18.0))
             .rounded(px(12.0))
             .bg(surface_raised())
             .child("扫描限制")
+            .child(activity_detail_line(
+                "settings-depth",
+                format!("最大深度 {}", self.scan_depth),
+            ))
             .child(
                 h_flex()
                     .flex_wrap()
                     .gap(px(8.0))
                     .child(
-                        div()
-                            .flex_1()
-                            .child(format!("最大深度  {}", self.scan_depth)),
-                    )
-                    .child(
                         Button::new("depth-down")
+                            .accessibility_id("depth-down")
                             .ghost()
-                            .disabled(self.scanning || self.scan_depth <= 1)
+                            .disabled(!depth_down)
                             .label("减少深度")
-                            .on_click(cx.listener(|this, _, _, cx| this.adjust_scan_depth(-1, cx))),
+                            .semantic_click(
+                                depth_down,
+                                cx.listener(|this, _, _, cx| this.adjust_scan_depth(-1, cx)),
+                            ),
                     )
                     .child(
                         Button::new("depth-up")
+                            .accessibility_id("depth-up")
                             .ghost()
-                            .disabled(self.scanning || self.scan_depth >= 64)
+                            .disabled(!depth_up)
                             .label("增加深度")
-                            .on_click(cx.listener(|this, _, _, cx| this.adjust_scan_depth(1, cx))),
+                            .semantic_click(
+                                depth_up,
+                                cx.listener(|this, _, _, cx| this.adjust_scan_depth(1, cx)),
+                            ),
                     ),
             )
+            .child(activity_detail_line(
+                "settings-entries",
+                format!("最大目录项数 {}", self.scan_entry_limit),
+            ))
             .child(
                 h_flex()
                     .flex_wrap()
                     .gap(px(8.0))
                     .child(
-                        div()
-                            .flex_1()
-                            .child(format!("最大目录项数  {}", self.scan_entry_limit)),
-                    )
-                    .child(
                         Button::new("entries-down")
+                            .accessibility_id("entries-down")
                             .ghost()
-                            .disabled(self.scanning || self.scan_entry_limit <= 10_000)
+                            .disabled(!entries_down)
                             .label("减少 10,000")
-                            .on_click(
+                            .semantic_click(
+                                entries_down,
                                 cx.listener(|this, _, _, cx| this.adjust_entry_limit(-10_000, cx)),
                             ),
                     )
                     .child(
                         Button::new("entries-up")
+                            .accessibility_id("entries-up")
                             .ghost()
-                            .disabled(self.scanning || self.scan_entry_limit >= 1_000_000)
+                            .disabled(!entries_up)
                             .label("增加 10,000")
-                            .on_click(
+                            .semantic_click(
+                                entries_up,
                                 cx.listener(|this, _, _, cx| this.adjust_entry_limit(10_000, cx)),
                             ),
                     ),

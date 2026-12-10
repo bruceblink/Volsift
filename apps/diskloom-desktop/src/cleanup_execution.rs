@@ -307,6 +307,7 @@ impl DiskloomApp {
             && !self.scanning
             && !self.choosing_directory
             && !self.cleanup_execution.running
+            && !self.settings.busy
             && self.cleanup_execution.direct.home.is_some()
     }
 

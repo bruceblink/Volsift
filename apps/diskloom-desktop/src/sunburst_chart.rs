@@ -27,6 +27,7 @@ pub(super) fn completeness_reason(reason: TreeReason) -> &'static str {
         TreeReason::NodeLimit => "树节点达到上限",
         TreeReason::IndexLimit => "树索引达到上限",
         TreeReason::MountBoundary => "文件系统设备边界",
+        TreeReason::HiddenDirectoryExcluded => "按设置跳过隐藏目录",
     }
 }
 

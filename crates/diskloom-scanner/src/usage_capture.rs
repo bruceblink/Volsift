@@ -89,6 +89,7 @@ impl Capture {
             IncompleteReason::DepthLimit => TreeReason::DepthLimit,
             IncompleteReason::IoError => TreeReason::IoError,
             IncompleteReason::Cancelled => TreeReason::Cancelled,
+            IncompleteReason::HiddenDirectoryExcluded => TreeReason::HiddenDirectoryExcluded,
             // Path-based metric does not require file identity deduplication.
             IncompleteReason::IdentityUnavailable => return,
         };

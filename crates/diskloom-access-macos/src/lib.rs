@@ -199,6 +199,23 @@ pub fn begin_pick_directory(
     })
 }
 
+/// Resolve the user Application Support directory for private preferences.
+/// This is separate from the bookmark catalog and grants no file access.
+pub fn settings_parent() -> Result<PathBuf, AccessError> {
+    autoreleasepool(|_| {
+        let manager = NSFileManager::defaultManager();
+        let url = manager
+            .URLForDirectory_inDomain_appropriateForURL_create_error(
+                NSSearchPathDirectory::ApplicationSupportDirectory,
+                NSSearchPathDomainMask::UserDomainMask,
+                None,
+                true,
+            )
+            .map_err(|_| AccessError::PersistenceFailed)?;
+        native_path(&url).map_err(|_| AccessError::PersistenceFailed)
+    })
+}
+
 /// Open the private app-scoped bookmark catalog using Foundation's user
 /// Application Support directory. Call on a worker in the Mac App Store
 /// build configuration only. The fixed namespace separates this catalog from

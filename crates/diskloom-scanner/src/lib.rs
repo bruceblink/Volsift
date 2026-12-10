@@ -300,6 +300,12 @@ where
                     continue;
                 }
             };
+            if !self.request.include_hidden && hidden_directory(&child, &metadata) {
+                self.completeness
+                    .mark(IncompleteReason::HiddenDirectoryExcluded);
+                self.tree_mark(node, IncompleteReason::HiddenDirectoryExcluded);
+                continue;
+            }
             let child_node = self.observe(node, &child, Some(&metadata));
             if is_link(&metadata) || !metadata.is_dir() {
                 continue;
@@ -389,6 +395,15 @@ where
                         continue;
                     }
                 };
+                if !self.request.include_hidden && hidden_directory(&child, &metadata) {
+                    self.completeness
+                        .mark(IncompleteReason::HiddenDirectoryExcluded);
+                    measurement
+                        .completeness
+                        .mark(IncompleteReason::HiddenDirectoryExcluded);
+                    self.tree_mark(node, IncompleteReason::HiddenDirectoryExcluded);
+                    continue;
+                }
                 let child_node = self.observe(node, &child, Some(&metadata));
                 if is_link(&metadata) {
                     continue;
@@ -419,6 +434,37 @@ where
             self.completeness.mark(IncompleteReason::Cancelled);
         }
         measurement
+    }
+}
+
+// Directory-only policy: native leading dot and platform hidden flag.
+// The root is selected explicitly and does not pass through this predicate.
+// Hidden files are still counted; links retain the existing no-follow policy.
+fn hidden_directory(path: &Path, metadata: &fs::Metadata) -> bool {
+    if !metadata.is_dir() || is_link(metadata) {
+        return false;
+    }
+    if path
+        .file_name()
+        .is_some_and(|name| name.as_encoded_bytes().first() == Some(&b'.'))
+    {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_HIDDEN
+        metadata.file_attributes() & 0x2 != 0
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        // UF_HIDDEN from sys/stat.h
+        metadata.st_flags() & 0x0000_8000 != 0
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        false
     }
 }
 

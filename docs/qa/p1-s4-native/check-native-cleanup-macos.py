@@ -414,6 +414,83 @@ def run(binary, helper, picker, output, system_trash=False):
                 event("activity_clear_verified", operation=operation, cancelled_clear_preserved=True,
                       confirmed_clear_preserved_receipts=True, source_unchanged=True)
                 receipt["activity_audit_verified"] = True
+                # Reuse the real default build and private HOME. Test settings
+                # after all P4/P5 fixtures; no mutation to their source/receipts.
+                if not system_trash:
+                    settings_root = root / "settings-source"
+                    (settings_root / "project/target/.hidden").mkdir(parents=True)
+                    (settings_root / "project/Cargo.toml").write_bytes(b"[package]")
+                    (settings_root / "project/target/artifact").write_bytes(b"visible")
+                    (settings_root / "project/target/.hidden/artifact").write_bytes(b"excluded")
+                    settings_before = contents(settings_root)
+                    settings_file = home / ".volsift-settings-v1/settings.json"
+                    require(not settings_file.exists(), "Reading settings created persistent file")
+                    invoke("nav-settings")
+                    wait("settings-status", "已读取本地设置")
+                    invoke("settings-choose-directory")
+                    select(settings_root, "选择扫描目录")
+                    wait("settings-set-default", enabled=True)
+                    invoke("settings-set-default")
+                    wait("settings-default-scope", str(settings_root))
+                    invoke("settings-exclude-hidden")
+                    wait("settings-hidden-policy", "排除隐藏子目录")
+                    invoke("depth-down")
+                    wait("settings-depth", "最大深度 31")
+                    invoke("entries-down")
+                    wait("settings-entries", "最大目录项数 190000")
+                    invoke("settings-save")
+                    wait("settings-status", "设置已保存并回读验证")
+                    saved = json.loads(settings_file.read_bytes())
+                    require(saved["version"] == 1 and saved["max_depth"] == 31
+                            and saved["max_entries"] == 190000 and saved["include_hidden"] is False,
+                            "Saved preferences do not match actual UI")
+                    scope = saved["default_scope"]
+                    require(scope["kind"] == "path" and scope["native"]["platform"] == "unix"
+                            and Path(os.fsdecode(bytes(scope["native"]["units"]))) == settings_root,
+                            "Saved default scope does not match native picker")
+                    saved_digest = digest(settings_file)
+                    event("settings_saved", depth=31, entries=190000, include_hidden=False, default_scope=str(settings_root),
+                          settings_sha256=saved_digest)
+                    # Unsaved draft must not silently persist.
+                    invoke("settings-include-hidden")
+                    wait("settings-status", "有待保存的设置")
+                    require(digest(settings_file) == saved_digest, "Unsaved settings modified storage")
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=10)
+                    focused = False
+                    proc = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=subprocess.STDOUT)
+                    wait("overview-choose-directory", str(settings_root), True)
+                    activation = json.loads(command("activate-window"))
+                    require(activation["after"]["frontmost_pid"] == proc.pid and activation["after"]["window_focused"],
+                            "Could not focus restarted application")
+                    focused = True
+                    wait("overview-start-scan", "开始只读扫描", True)
+                    invoke("nav-settings")
+                    wait("settings-hidden-policy", "排除隐藏子目录")
+                    wait("settings-depth", "最大深度 31")
+                    wait("settings-entries", "最大目录项数 190000")
+                    wait("settings-default-scope", str(settings_root))
+                    wait("settings-save", enabled=False)
+                    require(digest(settings_file) == saved_digest, "Startup modified settings")
+                    invoke("nav-overview")
+                    invoke("overview-start-scan")
+                    invoke("nav-scan")
+                    wait("scan-phase", "部分完成")
+                    invoke("nav-cleanup")
+                    wait("cleanup-item-0", "加入预览", True)
+                    invoke("cleanup-item-0")
+                    wait("execute-cleanup", enabled=False)
+                    require(contents(settings_root) == settings_before, "Hidden policy modified files")
+                    require(contents(source) == expected_final, "Settings modified previous source")
+                    require({p.name: digest(p) for p in (store / "active").iterdir() if p.is_file()} == receipt_digests,
+                            "Settings modified existing cleanup receipts")
+                    event("settings_restart_verified", no_automatic_scan=True, frozen_hidden_exclusion=True,
+                          partial_report_blocks_cleanup=True, receipts_unchanged=True, settings_sha256=saved_digest)
+                    receipt["settings_verified"] = True
                 receipt["status"] = "passed"
                 if not system_trash:
                     receipt["restored_exactly"] = True

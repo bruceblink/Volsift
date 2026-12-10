@@ -28,6 +28,8 @@ mod path_text;
 mod render;
 mod scan_state;
 mod semantic_button;
+mod settings;
+mod settings_ui;
 pub mod sunburst;
 mod sunburst_chart;
 mod timing;
@@ -93,6 +95,7 @@ fn incomplete_reason_label(reason: &IncompleteReason) -> &'static str {
         IncompleteReason::IoError => "路径读取失败",
         IncompleteReason::IdentityUnavailable => "文件身份不可用",
         IncompleteReason::Cancelled => "用户取消",
+        IncompleteReason::HiddenDirectoryExcluded => "按设置跳过隐藏目录",
     }
 }
 
@@ -174,6 +177,8 @@ pub struct DiskloomApp {
     volume_snapshot_at: Option<SystemTime>,
     scan_depth: usize,
     scan_entry_limit: usize,
+    include_hidden: bool,
+    settings: settings::SettingsState,
     clear_activity_confirm: Option<Uuid>,
 }
 
@@ -225,6 +230,8 @@ impl DiskloomApp {
             volume_snapshot_at: None,
             scan_depth: 32,
             scan_entry_limit: 200_000,
+            include_hidden: true,
+            settings: settings::SettingsState::default(),
             clear_activity_confirm: None,
         };
         #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]
@@ -260,7 +267,10 @@ impl DiskloomApp {
     }
 
     fn can_choose_directory(&self) -> bool {
-        let idle = !self.scanning && !self.choosing_directory && !self.cleanup_execution.running;
+        let idle = !self.scanning
+            && !self.choosing_directory
+            && !self.cleanup_execution.running
+            && !self.settings.busy;
         #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
         {
             idle && self.mas.can_choose()
@@ -528,6 +538,9 @@ impl DiskloomApp {
 
     /// 调整扫描深度，下一次扫描使用新的有界参数。
     fn adjust_scan_depth(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if !self.settings_editable() {
+            return;
+        }
         let next = (self.scan_depth as isize + delta).clamp(1, 64) as usize;
         self.scan_depth = next;
         cx.notify();
@@ -535,6 +548,9 @@ impl DiskloomApp {
 
     /// 调整目录项预算，避免扫描任务使用无界资源。
     fn adjust_entry_limit(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if !self.settings_editable() {
+            return;
+        }
         let next = (self.scan_entry_limit as isize + delta).clamp(10_000, 1_000_000) as usize;
         self.scan_entry_limit = next;
         cx.notify();

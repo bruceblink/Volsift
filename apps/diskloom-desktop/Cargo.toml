@@ -21,6 +21,9 @@ path = "src/main.rs"
 
 [dependencies]
 async-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
 gpui-kit.workspace = true
 sysinfo.workspace = true
 # Reuse the already locked timestamp library for explicit UTC labels.
@@ -29,6 +32,10 @@ diskloom-core.workspace = true
 diskloom-cleanup.workspace = true
 diskloom-scanner.workspace = true
 uuid = { version = "1", features = ["v4", "serde"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "=1.1.6", features = ["process"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 diskloom-access = { path = "../../crates/diskloom-access", optional = true }

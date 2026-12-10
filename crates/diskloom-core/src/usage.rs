@@ -77,6 +77,8 @@ pub enum TreeReason {
     IndexLimit = 64,
     /// Entry is outside the root's filesystem device.
     MountBoundary = 128,
+    /// Hidden descendant directories were deliberately excluded.
+    HiddenDirectoryExcluded = 256,
 }
 
 /// Compact set of completeness reasons; no per-node heap allocation.
@@ -105,6 +107,7 @@ impl TreeCompleteness {
             TreeReason::NodeLimit,
             TreeReason::IndexLimit,
             TreeReason::MountBoundary,
+            TreeReason::HiddenDirectoryExcluded,
         ]
         .into_iter()
         .filter(move |reason| self.contains(*reason))
