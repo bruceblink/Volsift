@@ -426,7 +426,7 @@ impl DiskloomApp {
             ));
         }
         if !self.findings_browser.filter().query.is_empty() {
-            list = v_flex()
+            v_flex()
                 .w_full()
                 .min_w(px(0.0))
                 .gap(px(8.0))
@@ -440,9 +440,11 @@ impl DiskloomApp {
                     "applied-query".to_owned(),
                     self.findings_browser.filter().query.clone(),
                 ))
-                .child(list);
+                .child(list)
+                .into_any_element()
+        } else {
+            list.into_any_element()
         }
-        list.into_any_element()
     }
 
     pub(super) fn select_finding_for_detail(
