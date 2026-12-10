@@ -72,6 +72,9 @@ impl DiskloomApp {
         }
         if window.has_active_sheet(cx) {
             window.close_sheet(cx);
+        } else if self.active_page == "activity" && self.clear_activity_confirm.is_some() {
+            self.clear_activity_confirm = None;
+            cx.notify();
         } else if self.cleanup_execution_is_active() {
             self.cancel_cleanup_execution();
             cx.notify();
@@ -225,7 +228,7 @@ fn nav_button(
                     eprintln!("P1_S4_NAV from={} to={key}", app.active_page);
                 }
                 app.active_page = key.to_owned();
-                app.clear_activity_confirm = false;
+                app.clear_activity_confirm = None;
                 cx.notify();
             }),
         )

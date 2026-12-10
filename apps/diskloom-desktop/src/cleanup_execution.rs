@@ -5,7 +5,7 @@ use diskloom_cleanup::CancellationToken;
 use gpui_kit::Context;
 use uuid::Uuid;
 
-use super::DiskloomApp;
+use super::{ActivityKind, DiskloomApp};
 
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),
@@ -34,6 +34,8 @@ pub(super) struct DirectUi {
     opened: bool,
     rescan_root: Option<PathBuf>,
     pub(super) job: Option<Uuid>,
+    audit_action: Option<&'static str>,
+    audit_operation: Option<Uuid>,
     pub(super) confirmation: Option<Confirmation>,
     pub(super) receipt: Option<JournalReport>,
     pub(super) review: Option<RecoveryReview>,
@@ -84,6 +86,8 @@ impl CleanupExecution {
                 opened: false,
                 rescan_root: None,
                 job: None,
+                audit_action: None,
+                audit_operation: None,
                 confirmation: None,
                 receipt: None,
                 review: None,
@@ -231,7 +235,24 @@ impl DiskloomApp {
             self.cleanup_execution.cancel_pending();
             self.cleanup_execution.status =
                 Some("正在取消；等待后台任务退出，已尝试条目仍需核对".to_owned());
-            self.record_activity("用户请求取消清理或恢复".to_owned());
+            #[cfg(all(
+                any(target_os = "linux", target_os = "macos"),
+                not(feature = "mas-sandbox")
+            ))]
+            self.record_direct_activity(
+                ActivityKind::CleanupCancelRequested,
+                "用户请求取消；等待后台退出，不代表未修改文件".to_owned(),
+            );
+            #[cfg(not(all(
+                any(target_os = "linux", target_os = "macos"),
+                not(feature = "mas-sandbox")
+            )))]
+            self.record_activity(
+                ActivityKind::CleanupCancelRequested,
+                "用户请求取消".to_owned(),
+                None,
+                None,
+            );
         }
     }
 
@@ -260,8 +281,16 @@ impl DiskloomApp {
                 self.choose_directory(_cx);
                 return;
             }
-            self.record_activity("清理或恢复结束，开始重新只读扫描".to_owned());
+            let operation = self.cleanup_execution.operation_id;
             self.start_scan(_window, _cx);
+            if self.scanning {
+                self.record_activity(
+                    ActivityKind::CleanupRescan,
+                    "清理或恢复后已启动只读扫描".to_owned(),
+                    self.scan_activity_id,
+                    operation,
+                );
+            }
         }
         _cx.notify();
     }
@@ -359,6 +388,17 @@ impl DiskloomApp {
         }
     }
 
+    fn record_direct_activity(&mut self, kind: ActivityKind, message: String) {
+        let state = &self.cleanup_execution.direct;
+        let action = state.audit_action.unwrap_or("清理相关任务");
+        self.record_activity(
+            kind,
+            format!("{action} · {message}"),
+            state.job,
+            state.audit_operation,
+        );
+    }
+
     fn direct_job_current(&self, job: Uuid) -> bool {
         self.cleanup_execution.running && self.cleanup_execution.direct.job == Some(job)
     }
@@ -380,7 +420,21 @@ impl DiskloomApp {
             .cancellation
             .as_ref()
             .is_none_or(CancellationToken::is_cancelled);
-        let _ = prompt.answer.try_send(approved && !cancelled);
+        let sent = prompt.answer.try_send(approved && !cancelled).is_ok();
+        if sent {
+            self.record_direct_activity(
+                if approved && !cancelled {
+                    ActivityKind::CleanupConfirmation
+                } else {
+                    ActivityKind::CleanupDeclined
+                },
+                if approved && !cancelled {
+                    "独立确认已提交；仍须实时检查，不代表已执行".to_owned()
+                } else {
+                    "已拒绝独立确认；等待后台退出".to_owned()
+                },
+            );
+        }
         self.cleanup_execution.status = Some(if approved && !cancelled {
             "确认已提交；正在重新检查并处理".to_owned()
         } else {
@@ -408,6 +462,18 @@ impl DiskloomApp {
         self.cleanup_execution.running = true;
         self.cleanup_execution.cancellation = Some(cancel);
         self.cleanup_execution.direct.job = Some(token);
+        self.cleanup_execution.direct.audit_action = Some(job.audit_action());
+        self.cleanup_execution.direct.audit_operation = operation;
+        let detail = job.mutation_root().map_or_else(
+            || "任务已受理；未开始文件写入".to_owned(),
+            |root| {
+                format!(
+                    "任务已受理；等待独立确认 · 原扫描目录：{}",
+                    super::path_text::PathText::new(&root).text
+                )
+            },
+        );
+        self.record_direct_activity(ActivityKind::CleanupStarted, detail);
         self.cleanup_execution.direct.confirmation = None;
         self.cleanup_execution.direct.review = None;
         if mutates {
@@ -494,6 +560,7 @@ impl DiskloomApp {
                             .update(cx, |this, cx| {
                                 if this.direct_job_current(token) && !ui_cancel.is_cancelled() {
                                     this.active_page = "cleanup".to_owned();
+                                    this.clear_activity_confirm = None;
                                     this.cleanup_execution.status = Some("等待独立确认".to_owned());
                                     this.cleanup_execution.direct.confirmation = Some(prompt);
                                     cx.notify();
@@ -533,9 +600,21 @@ impl DiskloomApp {
         if !self.direct_job_current(token) {
             return;
         }
+        self.record_direct_activity(
+            ActivityKind::CleanupResult(
+                output.audit_outcome,
+                self.cleanup_execution
+                    .direct
+                    .audit_action
+                    .unwrap_or("清理相关任务"),
+            ),
+            output.status.clone(),
+        );
         self.cleanup_execution.running = false;
         self.cleanup_execution.cancellation = None;
         self.cleanup_execution.direct.job = None;
+        self.cleanup_execution.direct.audit_action = None;
+        self.cleanup_execution.direct.audit_operation = None;
         self.cleanup_execution.direct.confirmation = None;
         self.cleanup_execution.direct.opened |= output.opened;
         if let Some(receipt) = output.receipt {
@@ -566,8 +645,7 @@ impl DiskloomApp {
             self.usage_snapshot.invalidate();
             self.invalidate_cleanup_review();
         }
-        self.cleanup_execution.status = Some(output.status.clone());
-        self.record_activity(output.status);
+        self.cleanup_execution.status = Some(output.status);
     }
 }
 
@@ -615,5 +693,36 @@ mod tests {
         assert!(app.prepare_scan().is_some());
         assert!(!app.cleanup_execution.rescan_required);
         assert!(app.cleanup_execution.direct.rescan_root.is_none());
+    }
+    #[test]
+    fn audit_uses_live_job_id_and_does_not_infer_success_from_message() {
+        use super::super::activity::AuditOutcome;
+        let mut app = DiskloomApp::new();
+        let job = Uuid::new_v4();
+        let op = Uuid::new_v4();
+        app.cleanup_execution.running = true;
+        app.cleanup_execution.direct.job = Some(job);
+        app.cleanup_execution.direct.audit_action = Some("同卷隔离");
+        app.cleanup_execution.direct.audit_operation = Some(op);
+        app.finish_direct_job(Uuid::new_v4(), true, WorkerOutput::default());
+        assert!(app.activity.is_empty());
+        app.finish_direct_job(
+            job,
+            true,
+            WorkerOutput {
+                status: "fixture uncertain".into(),
+                ..WorkerOutput::default()
+            },
+        );
+        let event = app.activity.last().unwrap();
+        assert_eq!(
+            event.kind,
+            ActivityKind::CleanupResult(AuditOutcome::Uncertain, "同卷隔离")
+        );
+        assert_eq!(event.task, Some(job));
+        assert_eq!(event.operation, Some(op));
+        assert!(app.cleanup_execution.rescan_required);
+        app.clear_activity_history();
+        assert!(app.cleanup_execution.rescan_required);
     }
 }

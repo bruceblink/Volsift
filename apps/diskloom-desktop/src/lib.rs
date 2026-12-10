@@ -7,6 +7,7 @@ compile_error!("mas-sandbox cannot be combined with synthetic UI acceptance fixt
 
 #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]
 mod acceptance;
+mod activity;
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),
     not(feature = "mas-sandbox")
@@ -36,11 +37,9 @@ mod usage_snapshot;
 mod visual;
 mod volume;
 
-use std::{
-    path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{path::PathBuf, time::SystemTime};
 
+use activity::{ACTIVITY_LIMIT, ActivityEntry, ActivityFilter, ActivityKind};
 use cleanup_execution::CleanupExecution;
 use cleanup_review::CleanupReview;
 use diskloom_core::{Confidence, Finding, FindingCategory, IncompleteReason, ScanCompleteness};
@@ -56,6 +55,7 @@ use timing::{ScanTiming, wall_label};
 use usage_browser::UsageBrowser;
 use usage_snapshot::SnapshotSlot;
 pub use usage_snapshot::UsageSnapshot;
+use uuid::Uuid;
 pub use visual::configure_theme;
 
 /// Public product name shared by the native window and sidebar.
@@ -155,7 +155,10 @@ pub struct DiskloomApp {
     scan_control: Option<ScanControl>,
     #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
     mas: mas_access::MasAccess,
-    activity: Vec<String>,
+    activity: Vec<ActivityEntry>,
+    activity_filter: ActivityFilter,
+    activity_detail: Option<Uuid>,
+    scan_activity_id: Option<Uuid>,
     warning_log: Vec<String>,
     selected_finding: Option<usize>,
     findings_browser: FindingsBrowser,
@@ -171,7 +174,7 @@ pub struct DiskloomApp {
     volume_snapshot_at: Option<SystemTime>,
     scan_depth: usize,
     scan_entry_limit: usize,
-    clear_activity_confirm: bool,
+    clear_activity_confirm: Option<Uuid>,
 }
 
 impl DiskloomApp {
@@ -204,6 +207,9 @@ impl DiskloomApp {
             #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
             mas: mas_access::MasAccess::default(),
             activity: Vec::new(),
+            activity_filter: ActivityFilter::All,
+            activity_detail: None,
+            scan_activity_id: None,
             warning_log: Vec::new(),
             selected_finding: None,
             findings_browser: FindingsBrowser::default(),
@@ -219,7 +225,7 @@ impl DiskloomApp {
             volume_snapshot_at: None,
             scan_depth: 32,
             scan_entry_limit: 200_000,
-            clear_activity_confirm: false,
+            clear_activity_confirm: None,
         };
         #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]
         let app = acceptance::configure(app);
@@ -288,7 +294,12 @@ impl DiskloomApp {
         self.root_path = Some(path);
         self.reset_report();
         self.status = "已选择目录，可以开始只读扫描".to_owned();
-        self.record_activity(format!("选择扫描目录 · {}", self.root_label()));
+        self.record_activity(
+            ActivityKind::ScopeSelected,
+            format!("选择扫描目录 · {}", self.root_label()),
+            None,
+            None,
+        );
     }
 
     fn reset_report(&mut self) {
@@ -305,6 +316,7 @@ impl DiskloomApp {
         self.warning_log.clear();
         self.scan_completeness = None;
         self.scan_timing = None;
+        self.scan_activity_id = None;
         self.scan_started = false;
         self.scan_terminal = None;
         self.frozen_limits = None;
@@ -528,20 +540,39 @@ impl DiskloomApp {
         cx.notify();
     }
 
-    /// 清除本地活动记录，第二次点击才执行清除。
-    fn clear_activity(&mut self, cx: &mut Context<Self>) {
-        if !self.clear_activity_confirm {
-            self.clear_activity_confirm = true;
-            cx.notify();
-            return;
+    /// Start a distinct clear confirmation for the current in-memory history.
+    fn request_clear_activity(&mut self) {
+        if !self.activity.is_empty() {
+            self.clear_activity_confirm = Some(Uuid::new_v4());
         }
-        self.clear_activity_history();
-        cx.notify();
+    }
+
+    fn confirm_clear_activity(&mut self, token: Uuid) {
+        if self.active_page == "activity" && self.clear_activity_confirm == Some(token) {
+            self.clear_activity_history();
+        }
     }
 
     fn clear_activity_history(&mut self) {
         self.activity.clear();
-        self.clear_activity_confirm = false;
+        self.activity_detail = None;
+        self.clear_activity_confirm = None;
+    }
+
+    fn set_activity_filter(&mut self, filter: ActivityFilter) {
+        self.activity_filter = filter;
+        self.activity_detail = None;
+        self.clear_activity_confirm = None;
+    }
+
+    fn show_activity_detail(&mut self, id: Uuid) {
+        if self
+            .activity
+            .iter()
+            .any(|entry| entry.id == id && self.activity_filter.matches(entry))
+        {
+            self.activity_detail = Some(id);
+        }
     }
 
     /// 切换清理预览中的发现项选择状态。
@@ -562,21 +593,57 @@ impl DiskloomApp {
         }
     }
 
-    /// 保存有限长度的活动记录，避免长时间运行导致界面状态无限增长。
-    fn record_activity(&mut self, message: String) {
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_secs());
-        let seconds = timestamp % 86_400;
-        self.activity.push(format!(
-            "[{:02}:{:02}:{:02} UTC] {message}",
-            seconds / 3_600,
-            (seconds / 60) % 60,
-            seconds % 60
-        ));
-        if self.activity.len() > 24 {
-            self.activity.remove(0);
+    /// Store only bounded local metadata. A new event invalidates any earlier
+    /// clear confirmation; a stale detail ID cannot select an unrelated event.
+    fn record_activity(
+        &mut self,
+        kind: ActivityKind,
+        message: String,
+        task: Option<Uuid>,
+        operation: Option<Uuid>,
+    ) {
+        self.clear_activity_confirm = None;
+        self.activity
+            .push(ActivityEntry::new(kind, message, task, operation));
+        if self.activity.len() > ACTIVITY_LIMIT {
+            let evicted = self.activity.remove(0);
+            if self.activity_detail == Some(evicted.id) {
+                self.activity_detail = None;
+            }
         }
+    }
+
+    fn record_scan_activity(&mut self, kind: ActivityKind, message: String) {
+        self.record_activity(kind, message, self.scan_activity_id, None);
+    }
+
+    fn record_scan_exit(&mut self) {
+        let Some(task) = self.scan_activity_id.take() else {
+            return;
+        };
+        let kind = match self.scan_terminal {
+            Some(ScanTerminal::Completed)
+                if self
+                    .scan_completeness
+                    .as_ref()
+                    .is_some_and(ScanCompleteness::is_complete) =>
+            {
+                ActivityKind::ScanCompleted
+            }
+            Some(ScanTerminal::Completed) => ActivityKind::ScanPartial,
+            Some(ScanTerminal::Cancelled) => ActivityKind::ScanCancelled,
+            None => return,
+        };
+        let detail = format!(
+            "{} · 已检查 {} 项 · 候选 {} 项 · 警告 {} 条 · 根目录：{}\n{}",
+            self.status,
+            self.entries,
+            self.findings.len(),
+            self.warnings,
+            self.root_label(),
+            self.scan_timing_labels().join("\n")
+        );
+        self.record_activity(kind, detail, Some(task), None);
     }
 }
 

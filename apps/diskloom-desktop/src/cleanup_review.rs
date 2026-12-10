@@ -131,9 +131,12 @@ impl DiskloomApp {
             .plan
             .as_ref()
             .map_or(0, |plan| plan.entries().len());
-        self.record_activity(format!(
-            "已确认清单复核 · {count} 项 · 仅预览，未执行文件清理"
-        ));
+        self.record_activity(
+            super::ActivityKind::ReviewConfirmed,
+            format!("已确认清单复核 · {count} 项 · 仅预览，未执行文件清理"),
+            None,
+            None,
+        );
         true
     }
 
@@ -144,7 +147,12 @@ impl DiskloomApp {
         let had_plan = self.cleanup_review.plan.is_some();
         self.invalidate_cleanup_review();
         if had_plan {
-            self.record_activity("已取消清单复核 · 仅预览，未执行文件清理".to_owned());
+            self.record_activity(
+                super::ActivityKind::ReviewCancelled,
+                "已取消清单复核 · 仅预览，未执行文件清理".to_owned(),
+                None,
+                None,
+            );
         }
     }
 
@@ -334,7 +342,13 @@ mod tests {
         assert!(app.confirm_cleanup_review(current_token));
         assert!(app.cleanup_review.confirmed);
         assert_eq!(app.activity.len(), before + 1);
-        assert!(app.activity.last().unwrap().contains("未执行文件清理"));
+        assert!(
+            app.activity
+                .last()
+                .unwrap()
+                .message
+                .contains("未执行文件清理")
+        );
         assert!(!app.confirm_cleanup_review(current_token));
         assert_eq!(app.activity.len(), before + 1);
     }

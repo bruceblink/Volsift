@@ -26,7 +26,7 @@ use diskloom_cleanup::{
 };
 use uuid::Uuid;
 
-use super::path_text::PathText;
+use super::{activity::AuditOutcome, path_text::PathText};
 
 pub(super) struct Confirmation {
     pub(super) title: &'static str,
@@ -429,6 +429,18 @@ impl Job {
             Self::List => None,
         }
     }
+    pub(super) fn audit_action(&self) -> &'static str {
+        match self {
+            Self::Move { .. } => "同卷隔离",
+            #[cfg(target_os = "macos")]
+            Self::Trash { .. } => "系统回收站",
+            Self::List => "读取清理历史",
+            Self::Inspect(_) | Self::InspectTrash(_) => "查看持久收据",
+            Self::Review(_) => "恢复位置复核",
+            Self::Restore(_) => "恢复单项",
+        }
+    }
+
     pub(super) fn mutation_root(&self) -> Option<PathBuf> {
         match self {
             Self::Move { request, .. } => Some(request.plan().root().to_owned()),
@@ -462,6 +474,7 @@ pub(super) struct WorkerOutput {
     pub(super) trash_ids: Option<Vec<Uuid>>,
     pub(super) trash_receipt: Option<SystemTrashReport>,
     pub(super) status: String,
+    pub(super) audit_outcome: AuditOutcome,
 }
 
 pub(super) fn run(
@@ -475,7 +488,11 @@ pub(super) fn run(
         interaction,
         cancel: cancel.clone(),
     };
-    let mut output = WorkerOutput::default();
+    let mut output = WorkerOutput {
+        audit_outcome: AuditOutcome::Verified,
+        ..WorkerOutput::default()
+    };
+    let mutates = job.mutates();
     let result = (|| -> Result<(), String> {
         if cancel.is_cancelled() {
             return Err("操作已取消".to_owned());
@@ -535,6 +552,11 @@ pub(super) fn run(
                 config.revalidate().map_err(|e| e.to_string())?;
                 match (result, &output.trash_receipt) {
                     (Ok(expected), Some(actual)) if expected == *actual => {
+                        output.audit_outcome = match actual.state() {
+                            SystemTrashState::VerifiedMoved => AuditOutcome::Verified,
+                            SystemTrashState::NotAttempted => AuditOutcome::Stopped,
+                            SystemTrashState::Uncertain => AuditOutcome::Uncertain,
+                        };
                         output.status =
                             format!("{} · 请重新只读扫描", trash_status(actual.state()));
                     }
@@ -612,6 +634,7 @@ pub(super) fn run(
                             "已验证恢复 · 请重新扫描；如需恢复下一项，请重新复核".to_owned()
                     }
                     Ok(RestoreOutcome::ObservedNotRestored) => {
+                        output.audit_outcome = AuditOutcome::Stopped;
                         output.status = "验证未恢复，已停止；请核对收据".to_owned()
                     }
                     Ok(RestoreOutcome::Unknown) => {
@@ -624,6 +647,11 @@ pub(super) fn run(
         Ok(())
     })();
     if let Err(error) = result {
+        output.audit_outcome = if mutates {
+            AuditOutcome::Uncertain
+        } else {
+            AuditOutcome::Failed
+        };
         output.status = error;
     }
     output

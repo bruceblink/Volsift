@@ -179,6 +179,7 @@ impl DiskloomApp {
             max_entries,
         });
         self.scan_timing = Some(ScanTiming::start());
+        self.scan_activity_id = Some(uuid::Uuid::new_v4());
     }
 
     pub(super) fn scan_limits_label(&self) -> String {
@@ -205,7 +206,17 @@ impl DiskloomApp {
         self.scan_failed = true;
         self.scan_completeness = None;
         self.status = message;
-        self.record_activity(self.status.clone());
+        let detail = format!(
+            "{} · 已检查 {} 项 · 候选 {} 项 · 警告 {} 条 · 根目录：{}\n{}",
+            self.status,
+            self.entries,
+            self.findings.len(),
+            self.warnings,
+            self.root_label(),
+            self.scan_timing_labels().join("\n")
+        );
+        let task = self.scan_activity_id.take();
+        self.record_activity(super::ActivityKind::ScanFailed, detail, task, None);
     }
 
     pub(super) fn finish_scan_timing(&mut self) {
@@ -271,7 +282,14 @@ impl DiskloomApp {
         self.begin_scan_task(request.max_depth, request.max_entries);
         let control = ScanControl::new();
         self.scan_control = Some(control.clone());
-        self.record_activity("扫描任务已启动".to_owned());
+        self.record_scan_activity(
+            super::ActivityKind::ScanAdmitted,
+            format!(
+                "扫描任务已受理 · {} · {}",
+                self.root_label(),
+                self.scan_limits_label()
+            ),
+        );
         Some((request, control))
     }
 
@@ -286,7 +304,7 @@ impl DiskloomApp {
             Ok(()) if self.scan_terminal.is_none() => {
                 self.fail_scan("扫描失败：后台任务没有返回终止事件".to_owned())
             }
-            Ok(()) => {}
+            Ok(()) => self.record_scan_exit(),
         }
     }
 
@@ -423,7 +441,10 @@ impl DiskloomApp {
             control.cancel();
             self.cancel_requested = true;
             self.status = "正在取消扫描".to_owned();
-            self.record_activity("用户请求取消扫描".to_owned());
+            self.record_scan_activity(
+                super::ActivityKind::ScanCancelRequested,
+                "用户请求取消扫描；等待后台退出".to_owned(),
+            );
             return true;
         }
         false
@@ -445,7 +466,10 @@ impl DiskloomApp {
                 if !self.cancel_requested {
                     self.status = "正在读取与统计目录".to_owned();
                 }
-                self.record_activity(format!("开始扫描 · {}", self.root_label()));
+                self.record_scan_activity(
+                    super::ActivityKind::ScanReading,
+                    format!("开始扫描 · {}", self.root_label()),
+                );
             }
             ScanEvent::Progress { entries, findings } => {
                 self.entries = entries;
@@ -468,7 +492,10 @@ impl DiskloomApp {
                 if self.warning_log.len() > 24 {
                     self.warning_log.remove(0);
                 }
-                self.record_activity(format!("路径警告 · {warning}"));
+                self.record_scan_activity(
+                    super::ActivityKind::Warning,
+                    format!("路径警告 · {warning}"),
+                );
             }
             ScanEvent::Completed {
                 entries,
@@ -479,7 +506,6 @@ impl DiskloomApp {
                 self.scan_terminal = Some(ScanTerminal::Completed);
                 self.status = completion_status("扫描完成", findings, &completeness);
                 self.scan_completeness = Some(completeness);
-                self.record_activity(self.status.clone());
             }
             ScanEvent::Cancelled {
                 entries,
@@ -492,7 +518,6 @@ impl DiskloomApp {
                 completeness.mark(IncompleteReason::Cancelled);
                 self.status = completion_status("扫描已取消，保留", findings, &completeness);
                 self.scan_completeness = Some(completeness);
-                self.record_activity(self.status.clone());
             }
         }
     }
