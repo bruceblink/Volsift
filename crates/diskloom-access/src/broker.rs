@@ -121,6 +121,8 @@ pub struct ScanLimits {
     pub max_depth: usize,
     /// Maximum directory entries, 1 through 1,000,000.
     pub max_entries: usize,
+    /// Include hidden descendant directories.
+    pub include_hidden: bool,
 }
 
 impl Default for ScanLimits {
@@ -128,6 +130,7 @@ impl Default for ScanLimits {
         Self {
             max_depth: 32,
             max_entries: 200_000,
+            include_hidden: true,
         }
     }
 }
@@ -701,6 +704,7 @@ impl<S: CatalogStore> Job<S> {
             let mut request = ScanRequest::new(vec![root]);
             request.max_depth = limits.max_depth;
             request.max_entries = limits.max_entries;
+            request.include_hidden = limits.include_hidden;
             let mut terminal = None;
             let event_handler = |event| {
                 match &event {

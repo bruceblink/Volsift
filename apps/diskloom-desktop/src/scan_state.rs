@@ -26,6 +26,7 @@ pub(super) enum ScanTerminal {
 pub(super) struct FrozenLimits {
     pub(super) max_depth: usize,
     pub(super) max_entries: usize,
+    pub(super) include_hidden: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +178,7 @@ impl DiskloomApp {
         self.frozen_limits = Some(FrozenLimits {
             max_depth,
             max_entries,
+            include_hidden: self.include_hidden,
         });
         self.scan_timing = Some(ScanTiming::start());
         self.scan_activity_id = Some(uuid::Uuid::new_v4());
@@ -185,15 +187,19 @@ impl DiskloomApp {
     pub(super) fn scan_limits_label(&self) -> String {
         if let Some(limits) = self.frozen_limits {
             format!(
-                "本次上限：目录深度 {} · 目录项 {}（不是预计总量）",
-                limits.max_depth, limits.max_entries
+                "本次上限：目录深度 {} · 目录项 {}（不是预计总量） · {}",
+                limits.max_depth,
+                limits.max_entries,
+                super::settings::hidden_label(limits.include_hidden)
             )
         } else if self.acceptance_fixture {
             "合成报告 · 无真实任务资源上限".to_owned()
         } else {
             format!(
-                "下次上限：目录深度 {} · 目录项 {}",
-                self.scan_depth, self.scan_entry_limit
+                "下次上限：目录深度 {} · 目录项 {} · {}",
+                self.scan_depth,
+                self.scan_entry_limit,
+                super::settings::hidden_label(self.include_hidden)
             )
         }
     }
@@ -276,6 +282,7 @@ impl DiskloomApp {
         let mut request = ScanRequest::new(vec![self.root_path.clone()?]);
         request.max_depth = self.scan_depth;
         request.max_entries = self.scan_entry_limit;
+        request.include_hidden = self.include_hidden;
         self.reset_report();
         self.status = "正在准备扫描".to_owned();
         self.scanning = true;

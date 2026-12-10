@@ -272,6 +272,43 @@ fn actual_scanner_runs_with_scope_held_and_finished_follows_release() {
 }
 
 #[test]
+fn scoped_worker_preserves_hidden_policy_and_releases_lease() {
+    use diskloom_core::{IncompleteReason, ScanCompleteness};
+    let (_dir, root) = fixture();
+    fs::create_dir(root.join("node_modules/.hidden")).unwrap();
+    fs::write(root.join("node_modules/.hidden/secret"), b"excluded").unwrap();
+    let (broker, _, grant) = registered(&root);
+    let mut backend = FakeBackend::new(&root);
+    let mut observed = false;
+    let mut partial = false;
+    let limits = ScanLimits {
+        include_hidden: false,
+        ..ScanLimits::default()
+    };
+    let result = broker.admit(grant).unwrap().run(&mut backend, limits, |event| {
+        match event.event {
+            ScanEvent::Finding(finding) => {
+                observed = true;
+                assert_eq!(finding.bytes, 12);
+                assert_eq!(finding.item_count, 1);
+                assert!(matches!(finding.completeness, ScanCompleteness::Partial { reasons } if reasons.contains(&IncompleteReason::HiddenDirectoryExcluded)));
+            }
+            ScanEvent::Completed { completeness: ScanCompleteness::Partial { reasons }, .. } => {
+                partial = reasons.contains(&IncompleteReason::HiddenDirectoryExcluded);
+            }
+            _ => {}
+        }
+    });
+    assert!(observed && partial);
+    assert_eq!(result.result, Ok(ScanTermination::Completed));
+    assert_eq!(
+        backend.trace(),
+        vec!["resolve", "start", "root", "stop", "drop_url"]
+    );
+    assert_eq!(broker.active_job().unwrap(), None);
+}
+
+#[test]
 fn resolve_failure_and_denied_start_never_scan_or_stop_unacquired_scope() {
     let (_dir, root) = fixture();
     let (broker, _, grant) = registered(&root);
@@ -719,14 +756,17 @@ fn invalid_limits_fail_before_native_resolution() {
     let (broker, _, grant) = registered(&root);
     for limits in [
         ScanLimits {
+            include_hidden: true,
             max_depth: 0,
             max_entries: 1,
         },
         ScanLimits {
+            include_hidden: true,
             max_depth: 65,
             max_entries: 1,
         },
         ScanLimits {
+            include_hidden: true,
             max_depth: 32,
             max_entries: 1_000_001,
         },

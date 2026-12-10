@@ -1327,7 +1327,12 @@ dependencies = [
  "diskloom-scanner",
  "gpui-kit",
  "jiff",
+ "libc",
+ "rustix",
+ "serde",
+ "serde_json",
  "sysinfo",
+ "tempfile",
  "uuid",
 ]
 

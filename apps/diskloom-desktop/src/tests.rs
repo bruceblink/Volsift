@@ -446,6 +446,7 @@ fn scan_phase_tracks_admission_events_and_worker_exit() {
     assert_eq!(
         app.frozen_limits,
         Some(FrozenLimits {
+            include_hidden: true,
             max_depth: 9,
             max_entries: 10_000
         })
@@ -471,6 +472,7 @@ fn scan_phase_tracks_admission_events_and_worker_exit() {
     assert_eq!(
         app.frozen_limits,
         Some(FrozenLimits {
+            include_hidden: true,
             max_depth: 20,
             max_entries: 99_999
         })
@@ -783,4 +785,36 @@ fn activity_clear_requires_live_confirmation_and_does_not_remove_new_events() {
     assert_eq!(app.warning_log.len(), 1);
     app.request_clear_activity();
     assert!(app.clear_activity_confirm.is_none());
+}
+
+#[test]
+fn hidden_policy_is_frozen_at_admission_and_partial_report_cannot_clear() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/project"));
+    app.set_hidden_policy(false);
+    let (request, _) = app.prepare_scan().unwrap();
+    assert!(!request.include_hidden);
+    assert!(!app.frozen_limits.unwrap().include_hidden);
+    app.set_hidden_policy(true);
+    assert!(!app.include_hidden);
+    assert!(!app.settings_editable());
+    app.apply_event(ScanEvent::Finding(finding(
+        20,
+        partial(IncompleteReason::HiddenDirectoryExcluded),
+    )));
+    app.apply_event(ScanEvent::Completed {
+        entries: 4,
+        findings: 1,
+        completeness: partial(IncompleteReason::HiddenDirectoryExcluded),
+    });
+    app.finish_scan(Ok(()));
+    app.update_cleanup_selection(0);
+    assert!(!app.cleanup_assessment().can_confirm());
+    assert!(app.scan_limits_label().contains("排除隐藏子目录"));
+    app.set_hidden_policy(true);
+    assert!(app.include_hidden);
+    assert!(!app.cleanup_assessment().can_confirm());
+    let (next, _) = app.prepare_scan().unwrap();
+    assert!(next.include_hidden);
+    assert!(app.frozen_limits.unwrap().include_hidden);
 }

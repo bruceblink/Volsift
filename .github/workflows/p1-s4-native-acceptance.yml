@@ -185,6 +185,8 @@ jobs:
           cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-desktop --no-default-features --lib
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --no-default-features
           shasum -a 256 target/release/volsift-desktop
+      - name: Read-only sandbox compatibility type check
+        run: cargo +"$RUST_TOOLCHAIN" check --locked --release -p diskloom-desktop --features mas-sandbox --lib
       - name: Actual native cleanup and recovery window
         run: |
           swiftc -swift-version 5 docs/qa/p1-s4-native/native-a11y-macos.swift -o "$RUNNER_TEMP/diskloom-native-a11y"
@@ -271,6 +273,9 @@ jobs:
       # coverage and links the normal non-fixture binary in one profile.
       - name: Native desktop Release build (all targets)
         run: cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --all-targets
+      - name: Native settings storage regression
+        run: |
+          cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-desktop --lib settings::tests::
       - name: Native accessibility window interaction
         shell: pwsh
         run: |

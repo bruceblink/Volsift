@@ -294,3 +294,153 @@ fn permission_error_marks_finding_and_scan_partial() {
 fn cancel_during_measurement_marks_partial_finding() {
     permission_fixture(true);
 }
+
+#[test]
+fn hidden_directory_exclusion_is_a_scan_and_candidate_completeness_boundary() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let candidate = root.join("project/target");
+    fs::create_dir_all(candidate.join(".hidden")).unwrap();
+    fs::create_dir_all(root.join(".cache")).unwrap();
+    fs::write(root.join("project/Cargo.toml"), b"[package]").unwrap();
+    fs::write(candidate.join("ordinary"), b"abc").unwrap();
+    fs::write(candidate.join(".dotfile"), b"de").unwrap();
+    fs::write(candidate.join(".hidden/secret"), b"excluded").unwrap();
+    fs::write(root.join(".cache/artifact"), b"cached").unwrap();
+    let mut request = ScanRequest::new(vec![root.clone()]);
+    let complete = collect(&request);
+    assert_eq!(
+        complete
+            .iter()
+            .filter(|e| matches!(e, ScanEvent::Finding(_)))
+            .count(),
+        2
+    );
+    request.include_hidden = false;
+    let events = collect(&request);
+    let found = finding(&events);
+    assert_eq!(found.path, candidate);
+    assert_eq!((found.bytes, found.item_count), (5, 2));
+    assert_eq!(
+        found.completeness,
+        partial(IncompleteReason::HiddenDirectoryExcluded)
+    );
+    assert!(
+        matches!(events.last(), Some(ScanEvent::Completed { findings: 1, completeness, .. })
+        if *completeness == partial(IncompleteReason::HiddenDirectoryExcluded))
+    );
+    assert_eq!(
+        fs::read(candidate.join(".hidden/secret")).unwrap(),
+        b"excluded"
+    );
+    #[cfg(unix)]
+    {
+        let tree = scan_with_tree(&request, &ScanControl::new(), TreeLimits::default(), |_| {})
+            .unwrap()
+            .unwrap();
+        let node = tree.node(tree.root_id()).unwrap();
+        assert!(
+            node.completeness()
+                .contains(diskloom_core::usage::TreeReason::HiddenDirectoryExcluded)
+        );
+        assert!(node.total_bytes().is_none());
+        assert!(
+            !tree
+                .children(tree.root_id())
+                .any(|id| tree.node(id).unwrap().name() == ".cache")
+        );
+    }
+    // Explicit hidden root is still scanned; only hidden descendants are excluded.
+    let mut explicit = ScanRequest::new(vec![root.join(".cache")]);
+    explicit.include_hidden = false;
+    let events = collect(&explicit);
+    assert!(matches!(
+        events.last(),
+        Some(ScanEvent::Completed {
+            entries: 1,
+            completeness: ScanCompleteness::Complete,
+            ..
+        })
+    ));
+    #[cfg(unix)]
+    {
+        let tree = scan_with_tree(
+            &explicit,
+            &ScanControl::new(),
+            TreeLimits::default(),
+            |_| {},
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(tree.node(tree.root_id()).unwrap().total_bytes(), Some(6));
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn native_hidden_directory_flag_is_respected_without_skipping_hidden_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let candidate = root.join("project/target");
+    let flagged = candidate.join("flagged");
+    fs::create_dir_all(&flagged).unwrap();
+    fs::write(root.join("project/Cargo.toml"), b"[package]").unwrap();
+    fs::write(flagged.join("secret"), b"hidden").unwrap();
+    let visible = candidate.join("visible");
+    fs::write(&visible, b"kept").unwrap();
+    #[cfg(windows)]
+    let status = std::process::Command::new("attrib")
+        .arg("+h")
+        .arg(temp.path().join("project/target/flagged"))
+        .status()
+        .unwrap();
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("/usr/bin/chflags")
+        .arg("hidden")
+        .arg(&flagged)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("attrib")
+            .arg("+h")
+            .arg(temp.path().join("project/target/visible"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    #[cfg(target_os = "macos")]
+    assert!(
+        std::process::Command::new("/usr/bin/chflags")
+            .arg("hidden")
+            .arg(&visible)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut request = ScanRequest::new(vec![root]);
+    request.include_hidden = false;
+    let events = collect(&request);
+    let found = finding(&events);
+    assert_eq!((found.bytes, found.item_count), (4, 1));
+    assert_eq!(
+        found.completeness,
+        partial(IncompleteReason::HiddenDirectoryExcluded)
+    );
+    assert!(
+        matches!(events.last(), Some(ScanEvent::Completed { completeness, .. }) if *completeness == partial(IncompleteReason::HiddenDirectoryExcluded))
+    );
+    #[cfg(unix)]
+    {
+        let tree = scan_with_tree(&request, &ScanControl::new(), TreeLimits::default(), |_| {})
+            .unwrap()
+            .unwrap();
+        assert!(
+            tree.node(tree.root_id())
+                .unwrap()
+                .completeness()
+                .contains(diskloom_core::usage::TreeReason::HiddenDirectoryExcluded)
+        );
+    }
+}

@@ -164,6 +164,7 @@ impl DiskloomApp {
                             "已读取 {} 条授权记录，使用时重新验证；不会自动扫描。",
                             this.mas.grants.len()
                         );
+                        this.restore_saved_grant();
                     }
                     Err(error) => {
                         this.mas.broker = None;
@@ -211,6 +212,35 @@ impl DiskloomApp {
             }
         }
         self.mas.grants = views;
+    }
+
+    pub(super) fn restore_saved_grant(&mut self) {
+        if self.mas.selected.is_some() {
+            return;
+        }
+        let Some(super::settings::SavedScope::Grant { id, generation }) = self
+            .settings
+            .saved
+            .as_ref()
+            .and_then(|loaded| loaded.preferences.default_scope.as_ref())
+        else {
+            return;
+        };
+        let matched = self
+            .mas
+            .grants
+            .iter()
+            .find(|view| {
+                view.grant.generation == *generation && view.grant.id.to_string() == id.to_string()
+            })
+            .map(|view| view.grant);
+        if let Some(grant) = matched {
+            self.activate_grant(grant);
+            self.mas.notice = "已恢复默认授权记录；手动扫描时重新验证系统授权。".to_owned();
+        } else {
+            self.mas.notice =
+                "默认授权记录已移除或世代不匹配；请重新选择，不使用普通路径。".to_owned();
+        }
     }
 
     fn activate_grant(&mut self, grant: GrantRef) {
@@ -470,6 +500,7 @@ impl DiskloomApp {
         let limits = ScanLimits {
             max_depth: self.scan_depth,
             max_entries: self.scan_entry_limit,
+            include_hidden: self.include_hidden,
         };
         let id = job.id();
         let cancellation = job.cancellation_handle();

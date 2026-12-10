@@ -19,6 +19,8 @@ pub struct ScanRequest {
     pub max_depth: usize,
     /// 所有根目录及候选目录共享的目录项处理预算。
     pub max_entries: usize,
+    /// Include hidden descendant directories. An explicitly selected root is always scanned.
+    pub include_hidden: bool,
 }
 
 impl ScanRequest {
@@ -28,6 +30,7 @@ impl ScanRequest {
             roots,
             max_depth: 32,
             max_entries: 200_000,
+            include_hidden: true,
         }
     }
 }
@@ -90,6 +93,8 @@ pub enum IncompleteReason {
     IdentityUnavailable,
     /// 扫描被取消。
     Cancelled,
+    /// Hidden descendant directories were deliberately excluded.
+    HiddenDirectoryExcluded,
 }
 
 /// 统计完整性，不代表实际可释放空间。
