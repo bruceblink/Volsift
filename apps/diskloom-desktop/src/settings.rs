@@ -534,7 +534,17 @@ mod tests {
         use std::os::unix::fs::symlink;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        let path = root.join(std::ffi::OsString::from_vec(b"dir-\xff".to_vec()));
+        // APFS can reject arbitrary non-UTF-8 names (EILSEQ). Verify the
+        // lossless encoding independently of whether the volume accepts them.
+        let raw = root.join(std::ffi::OsString::from_vec(b"dir-\xff".to_vec()));
+        let native = NativePath::from_path(&raw).unwrap();
+        let encoded = serde_json::to_vec(&native).unwrap();
+        let decoded: NativePath = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded.to_path().unwrap(), raw);
+        #[cfg(target_os = "linux")]
+        let path = raw;
+        #[cfg(not(target_os = "linux"))]
+        let path = root.join("目录 with spaces");
         fs::create_dir(&path).unwrap();
         let store = Store::in_parent(&root).unwrap();
         let initial = store.load().unwrap();
