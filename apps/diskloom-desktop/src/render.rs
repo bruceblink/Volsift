@@ -43,6 +43,9 @@ impl Render for DiskloomApp {
         let viewport = window.viewport_size();
         let compact = viewport.width < px(1160.0) || viewport.height < px(735.0);
         self.sync_usage_browser(compact, cx);
+        self.detail_focus.begin_frame();
+        let content = self.page_content(compact, cx);
+        self.detail_focus.finish_frame();
         h_flex()
             .size_full()
             .min_w(px(0.0))
@@ -62,7 +65,7 @@ impl Render for DiskloomApp {
                     .h_full()
                     .pt(px(TOP_INSET))
                     .overflow_hidden()
-                    .child(self.page_content(compact, cx))
+                    .child(content)
                     .children((self.active_page != "overview").then(|| status_bar(self))),
             )
     }
@@ -87,8 +90,10 @@ impl DiskloomApp {
         {
             self.cancel_cleanup_review();
             cx.notify();
-        } else {
+        } else if self.can_request_cancel() {
             self.cancel_scan(cx);
+        } else {
+            return;
         }
         window.refresh();
         cx.stop_propagation();

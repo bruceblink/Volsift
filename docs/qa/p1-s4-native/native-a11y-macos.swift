@@ -91,7 +91,31 @@ if args[1] == "activate-window" {
     exit(0)
 }
 
+// Observe actual OS accessibility focus through the app, window and
+// system-wide AX routes, and the individual nodes' AXFocused property.
+// Some AppKit host/window combinations do not forward the app-level
+// attribute to the AccessKit content view. Never set focus from the helper.
+func focusObservation(_ source: AXUIElement) -> [String: Any] {
+    var value: CFTypeRef?
+    let result = AXUIElementCopyAttributeValue(
+        source, kAXFocusedUIElementAttribute as CFString, &value)
+    guard result == .success, let focused = value,
+          CFGetTypeID(focused) == AXUIElementGetTypeID() else {
+        return ["result": Int(result.rawValue), "id": "", "pid": 0, "role": ""]
+    }
+    let element = focused as! AXUIElement
+    var owner: pid_t = 0
+    _ = AXUIElementGetPid(element, &owner)
+    return [
+        "result": Int(result.rawValue),
+        "id": text(element, kAXIdentifierAttribute),
+        "pid": Int(owner),
+        "role": text(element, kAXRoleAttribute),
+    ]
+}
+
 var nodes: [[String: Any]] = []
+var focusedNodes: [String] = []
 var matches: [AXUIElement] = []
 let wanted = args.count == 4 ? args[3] : ""
 var count = 0
@@ -103,7 +127,17 @@ func visit(_ element: AXUIElement, _ depth: Int) {
     if !identifier.isEmpty {
         let names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].map { text(element, $0) }.filter { !$0.isEmpty }
         let enabled = attribute(element, kAXEnabledAttribute) as? Bool
-        nodes.append(["id": identifier, "labels": names, "enabled": enabled ?? true, "role": text(element, kAXRoleAttribute)])
+        let isFocused = attribute(element, kAXFocusedAttribute) as? Bool
+        nodes.append(["id": identifier, "labels": names, "enabled": enabled ?? true,
+                      "role": text(element, kAXRoleAttribute),
+                      "focused": isFocused.map { $0 as Any } ?? NSNull()])
+        if isFocused == true {
+            var owner: pid_t = 0
+            guard AXUIElementGetPid(element, &owner) == .success && owner == pid else {
+                fail("Focused node is not owned by test process")
+            }
+            focusedNodes.append(identifier)
+        }
         if identifier == wanted { matches.append(element) }
     }
     for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
@@ -120,8 +154,29 @@ if args[1] == "invoke" {
     print("invoked")
 } else {
     guard args.count == 3 else { fail("Unexpected argument") }
+    let observations = [
+        "application": focusObservation(app),
+        "window": focusObservation(windows[0]),
+        "system": focusObservation(AXUIElementCreateSystemWide()),
+    ]
+    let known = Set(nodes.compactMap { $0["id"] as? String })
+    let reported = observations.values.compactMap { value -> String? in
+        guard value["pid"] as? Int == Int(pid),
+              let id = value["id"] as? String, known.contains(id) else { return nil }
+        return id
+    }
+    let candidates = Set(reported + focusedNodes)
+    // If routes disagree or no real focused identified control is exposed,
+    // return no match. The driver still requires the precise expected ID.
+    let state = windowState()
+    let focusedId = isFocused(state) && candidates.count == 1 ? candidates.first! : ""
     let data = try JSONSerialization.data(withJSONObject: [
-        "pid": Int(pid), "nodes": nodes, "window_state": windowState(),
+        "pid": Int(pid), "nodes": nodes, "window_state": state,
+        "focused_id": focusedId,
+        "focus_observation": [
+            "routes": observations, "focused_nodes": focusedNodes,
+            "candidates": candidates.sorted(),
+        ],
     ], options: [.sortedKeys])
     print(String(decoding: data, as: UTF8.self))
 }

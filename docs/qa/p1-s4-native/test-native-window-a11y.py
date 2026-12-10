@@ -44,6 +44,13 @@ class HarnessTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             module.require_foreground(activation["after"], 42)
 
+    def test_focus_must_match_native_control(self):
+        module.require_focused({"focused_id": "finding-detail-0"}, "finding-detail-0")
+        for data in ({}, {"focused_id": ""}, {"focused_id": "nav-findings"},
+                     {"focused_id": "finding-detail-1"}):
+            with self.subTest(data=data), self.assertRaises(RuntimeError):
+                module.require_focused(data, "finding-detail-0")
+
     def test_manifest_detects_modified_file_and_created_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

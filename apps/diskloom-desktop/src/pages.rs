@@ -179,14 +179,19 @@ impl DiskloomApp {
                     )
                     .child(
                         Button::new("view-scan-warnings")
+                            .accessibility_id("view-scan-warnings")
+                            .h(px(40.0))
                             .ghost()
                             .disabled(self.warning_log.is_empty())
                             .label("查看当前警告")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_page = "activity".to_owned();
-                                this.set_activity_filter(super::ActivityFilter::Warning);
-                                cx.notify();
-                            })),
+                            .semantic_click(
+                                !self.warning_log.is_empty(),
+                                cx.listener(|this, _, _, cx| {
+                                    this.active_page = "activity".to_owned();
+                                    this.set_activity_filter(super::ActivityFilter::Warning);
+                                    cx.notify();
+                                }),
+                            ),
                     ),
             );
         if self.warning_log.is_empty() {
@@ -221,16 +226,21 @@ impl DiskloomApp {
         if !self.scanning && (self.scan_terminal.is_some() || !self.findings.is_empty()) {
             body = body.child(
                 Button::new("view-scan-results")
+                    .accessibility_id("view-scan-results")
+                    .h(px(40.0))
                     .ghost()
                     .label(if self.scan_failed {
                         "查看已收到的结果"
                     } else {
                         "查看发现项"
                     })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_page = "findings".to_owned();
-                        cx.notify();
-                    })),
+                    .semantic_click(
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.active_page = "findings".to_owned();
+                            cx.notify();
+                        }),
+                    ),
             );
         }
         #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
@@ -696,6 +706,7 @@ impl DiskloomApp {
                     .gap(px(8.0))
                     .child(
                         Button::new("choose-directory")
+                            .accessibility_id("choose-directory")
                             .ghost()
                             .h(px(44.0))
                             .disabled(!self.can_choose_directory())
@@ -706,7 +717,10 @@ impl DiskloomApp {
                             } else {
                                 "选择扫描目录"
                             })
-                            .on_click(cx.listener(|this, _, _, cx| this.choose_directory(cx))),
+                            .semantic_click(
+                                self.can_choose_directory(),
+                                cx.listener(|this, _, _, cx| this.choose_directory(cx)),
+                            ),
                     )
                     .child(self.scan_action(cx).min_w(px(176.0))),
             )
