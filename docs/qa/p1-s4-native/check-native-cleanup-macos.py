@@ -353,6 +353,65 @@ def run(binary, helper, picker, output, system_trash=False):
                     rescan()
                     wait("cleanup-item-0", "加入预览", True)
                     wait("cleanup-item-1", "加入预览", True)
+                # The activity UI must reflect the actual completed worker,
+                # not synthetic events or a separately populated model.
+                receipt_digests = {p.name: digest(p) for p in (store / "active").iterdir() if p.is_file()}
+                invoke("nav-activity")
+                invoke("activity-filter-scan")
+                wait("activity-count")
+                def activity_button(label):
+                    deadline = time.monotonic() + 40
+                    while time.monotonic() < deadline:
+                        nodes = snapshot()
+                        match = next((node for node in nodes
+                                      if re.fullmatch(r"activity-detail-[0-9a-f-]{36}", node["id"])
+                                      and any(label in text for text in node["labels"])
+                                      and node["enabled"]), None)
+                        if match is not None:
+                            return match["id"]
+                        time.sleep(0.15)
+                    raise RuntimeError(f"Missing actual activity detail button: {label}")
+                invoke(activity_button("扫描完整结束"))
+                wait("activity-detail-title", "扫描完整结束")
+                wait("activity-detail-message", "任务结束")
+                wait("activity-detail-message", str(source))
+                wait("activity-detail-task", "任务编号：")
+                require(not any(node["id"] == "activity-detail-operation" for node in snapshot()),
+                        "Scan result confused with cleanup operation")
+                invoke("activity-filter-cleanup")
+                invoke(activity_button("已验证结果"))
+                wait("activity-detail-title", "已验证结果")
+                wait("activity-detail-task", "任务编号：")
+                wait("activity-detail-operation", operation)
+                require(any(node["id"] == "activity-open-cleanup-history" for node in snapshot()),
+                        "Cleanup audit has no navigation to persistent receipts")
+                event("activity_detail_verified", operation=operation, scan_exit=True, typed_cleanup_result=True)
+                invoke("clear-activity")
+                wait("activity-clear-warning", "不删除持久清理收据")
+                invoke("cancel-clear-activity")
+                wait("activity-count")
+                require(not any(node["id"] == "activity-empty" for node in snapshot()),
+                        "Cancel clear erased activity")
+                invoke("clear-activity")
+                invoke("confirm-clear-activity")
+                wait("activity-count", "会话活动共 0 条")
+                wait("activity-empty")
+                require({p.name: digest(p) for p in (store / "active").iterdir() if p.is_file()} == receipt_digests,
+                        "Activity clear changed persistent receipts")
+                require(contents(source) == expected_final, "Activity clear changed source")
+                invoke("nav-cleanup")
+                invoke("load-direct-history")
+                if system_trash:
+                    invoke(f"inspect-trash-{operation}")
+                    wait("cleanup-execution-status", f"历史回收站操作 {operation}")
+                else:
+                    invoke(f"inspect-direct-{operation}")
+                    wait("cleanup-execution-status", f"历史操作 {operation}")
+                require({p.name: digest(p) for p in (store / "active").iterdir() if p.is_file()} == receipt_digests,
+                        "Read-only history changed persistent receipts")
+                event("activity_clear_verified", operation=operation, cancelled_clear_preserved=True,
+                      confirmed_clear_preserved_receipts=True, source_unchanged=True)
+                receipt["activity_audit_verified"] = True
                 receipt["status"] = "passed"
                 if not system_trash:
                     receipt["restored_exactly"] = True

@@ -3,7 +3,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
-    Disableable as _,
+    Disableable as _, Selectable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -15,6 +15,17 @@ use gpui_kit::{
 use super::semantic_button::SemanticClick;
 
 use super::finding_list::selectable_text;
+
+fn activity_detail_line(id: &'static str, text: String) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Label)
+        .accessibility_id(id)
+        .aria_label(text.clone())
+        .aria_value(text.clone())
+        .whitespace_normal()
+        .child(selectable_text(format!("{id}-text"), text))
+}
 use super::{
     DiskloomApp, border, brand_cyan, canvas, completeness_label, muted, success, surface,
     surface_raised, warning,
@@ -173,7 +184,7 @@ impl DiskloomApp {
                             .label("查看当前警告")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.active_page = "activity".to_owned();
-                                this.clear_activity_confirm = false;
+                                this.set_activity_filter(super::ActivityFilter::Warning);
                                 cx.notify();
                             })),
                     ),
@@ -230,87 +241,245 @@ impl DiskloomApp {
     }
 
     fn activity_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut controls = h_flex().flex_wrap().gap(px(10.0)).child(
+        use super::{ActivityFilter, timing::wall_label};
+        let mut actions = h_flex().flex_wrap().gap(px(8.0)).child(
             Button::new("clear-activity")
+                .accessibility_id("clear-activity")
                 .ghost()
-                .label(if self.clear_activity_confirm {
-                    "确认清除操作历史"
-                } else {
-                    "清除操作历史"
-                })
-                .on_click(cx.listener(|this, _, _, cx| this.clear_activity(cx))),
-        );
-        if self.clear_activity_confirm {
-            controls = controls.child(
-                Button::new("cancel-clear-activity")
-                    .ghost()
-                    .label("取消")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.clear_activity_confirm = false;
+                .label("清除会话活动")
+                .disabled(self.activity.is_empty() || self.clear_activity_confirm.is_some())
+                .semantic_click(
+                    !self.activity.is_empty() && self.clear_activity_confirm.is_none(),
+                    cx.listener(|this, _, _, cx| {
+                        this.request_clear_activity();
                         cx.notify();
+                    }),
+                ),
+        );
+        if let Some(token) = self.clear_activity_confirm {
+            actions = actions
+                .child(
+                    Button::new("confirm-clear-activity")
+                        .accessibility_id("confirm-clear-activity")
+                        .primary()
+                        .label("确认清除全部会话活动")
+                        .semantic_click(
+                            true,
+                            cx.listener(move |this, _, _, cx| {
+                                this.confirm_clear_activity(token);
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .child(
+                    Button::new("cancel-clear-activity")
+                        .accessibility_id("cancel-clear-activity")
+                        .ghost()
+                        .label("取消清除")
+                        .semantic_click(
+                            true,
+                            cx.listener(|this, _, _, cx| {
+                                this.clear_activity_confirm = None;
+                                cx.notify();
+                            }),
+                        ),
+                );
+        }
+        let controls = v_flex()
+            .flex_shrink_0()
+            .gap(px(8.0))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(6.0))
+                    .children(ActivityFilter::ALL.map(|filter| {
+                        let id = format!("activity-filter-{}", filter.id());
+                        Button::new(id.clone())
+                            .accessibility_id(id)
+                            .ghost()
+                            .selected(filter == self.activity_filter)
+                            .label(filter.label())
+                            .semantic_click(
+                                true,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.set_activity_filter(filter);
+                                    cx.notify();
+                                }),
+                            )
                     })),
+            )
+            .child(actions)
+            .children(self.clear_activity_confirm.is_some().then(|| {
+                div()
+                    .id("activity-clear-warning")
+                    .role(Role::Label)
+                    .accessibility_id("activity-clear-warning")
+                    .aria_label("仅清除全部会话活动，不删除持久清理收据、当前扫描警告或文件。")
+                    .whitespace_normal()
+                    .text_color(warning())
+                    .child("仅清除全部会话活动，不删除持久清理收据、当前扫描警告或文件。")
+            }));
+        let visible = self
+            .activity
+            .iter()
+            .filter(|entry| self.activity_filter.matches(entry))
+            .count();
+        let summary = format!(
+            "当前筛选 {visible} 条 · 会话活动共 {} 条",
+            self.activity.len()
+        );
+        let mut body = v_flex().w_full().min_w(px(0.0)).gap(px(10.0))
+            .child(div().id("activity-count").role(Role::Label).accessibility_id("activity-count")
+                .aria_label(summary.clone()).aria_value(summary.clone()).whitespace_normal().child(summary))
+            .child(div().text_color(muted()).whitespace_normal()
+                .child("保留最近 24 条会话活动。收据仍由清理页独立保存；历史不是当前权限，也不证明磁盘空间已释放。"));
+        if let Some(entry) = self
+            .activity
+            .iter()
+            .find(|e| Some(e.id) == self.activity_detail && self.activity_filter.matches(e))
+        {
+            let mut detail = v_flex()
+                .w_full()
+                .min_w(px(0.0))
+                .gap(px(8.0))
+                .p(px(12.0))
+                .bg(surface_raised())
+                .rounded(px(8.0))
+                .child(
+                    div()
+                        .id("activity-detail-title")
+                        .role(Role::Label)
+                        .accessibility_id("activity-detail-title")
+                        .aria_label(entry.kind.label())
+                        .text_lg()
+                        .child(entry.kind.label()),
+                )
+                .child(div().text_color(muted()).child(wall_label(entry.at)))
+                .child(activity_detail_line(
+                    "activity-detail-message",
+                    entry.message.clone(),
+                ));
+            if let Some(task) = entry.task {
+                detail = detail.child(activity_detail_line(
+                    "activity-detail-task",
+                    format!("任务编号：{task}"),
+                ));
+            }
+            if let Some(operation) = entry.operation {
+                detail = detail
+                    .child(activity_detail_line(
+                        "activity-detail-operation",
+                        format!("清理操作编号：{operation}"),
+                    ))
+                    .child(
+                        Button::new("activity-open-cleanup-history")
+                            .accessibility_id("activity-open-cleanup-history")
+                            .ghost()
+                            .label("转到清理历史（仅导航）")
+                            .semantic_click(
+                                true,
+                                cx.listener(|this, _, _, cx| {
+                                    this.active_page = "cleanup".to_owned();
+                                    this.clear_activity_confirm = None;
+                                    cx.notify();
+                                }),
+                            ),
+                    );
+            }
+            body = body.child(
+                detail.child(
+                    Button::new("activity-close-detail")
+                        .accessibility_id("activity-close-detail")
+                        .ghost()
+                        .label("关闭详情")
+                        .semantic_click(
+                            true,
+                            cx.listener(|this, _, _, cx| {
+                                this.activity_detail = None;
+                                cx.notify();
+                            }),
+                        ),
+                ),
             );
         }
-        let mut body = v_flex()
-            .gap(px(10.0))
-            .child(div().text_lg().child("操作历史"))
-            .child(
+        if visible == 0 {
+            body = body.child(
                 div()
+                    .id("activity-empty")
+                    .role(Role::Label)
+                    .accessibility_id("activity-empty")
+                    .aria_label("当前筛选无活动记录")
                     .text_color(muted())
-                    .whitespace_normal()
-                    .child("保留最近 24 条操作。清除历史不会改变当前扫描报告与警告。"),
+                    .child("当前筛选无活动记录"),
             );
-        if self.activity.is_empty() {
-            body = body.child(div().text_color(muted()).child("暂无操作历史"));
         } else {
             body = body.children(
                 self.activity
                     .iter()
                     .rev()
-                    .enumerate()
-                    .map(|(index, entry)| {
-                        selectable_text(format!("activity-{index}"), entry.clone())
-                            .p(px(12.0))
+                    .filter(|entry| self.activity_filter.matches(entry))
+                    .map(|entry| {
+                        let id = entry.id;
+                        let label = format!("{} · {}", entry.kind.label(), wall_label(entry.at));
+                        v_flex()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .gap(px(6.0))
+                            .p(px(10.0))
                             .rounded(px(8.0))
                             .bg(surface_raised())
+                            .child(div().whitespace_normal().child(label))
+                            .child(
+                                Button::new(format!("activity-detail-{id}"))
+                                    .accessibility_id(format!("activity-detail-{id}"))
+                                    .ghost()
+                                    .label(format!("查看详情 · {}", entry.kind.label()))
+                                    .semantic_click(
+                                        true,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.show_activity_detail(id);
+                                            cx.notify();
+                                        }),
+                                    ),
+                            )
                     }),
             );
         }
-        body = body.child(
-            div()
-                .mt(px(12.0))
-                .text_lg()
-                .child(format!("当前扫描警告 · {} 条", self.warnings)),
-        );
-        if self.warning_log.is_empty() {
-            body = body.child(div().text_color(muted()).child("暂无路径警告"));
-        } else {
-            body = body
-                .child(
-                    div()
-                        .text_color(muted())
-                        .child("以下保留最近 24 条警告详情。"),
-                )
-                .children(
-                    self.warning_log
-                        .iter()
-                        .rev()
-                        .enumerate()
-                        .map(|(index, entry)| {
-                            selectable_text(format!("warning-{index}"), entry.clone())
-                                .p(px(12.0))
-                                .rounded(px(8.0))
-                                .bg(surface_raised())
-                                .text_color(warning())
-                        }),
-                );
+        if matches!(
+            self.activity_filter,
+            ActivityFilter::All | ActivityFilter::Warning
+        ) {
+            body = body.child(
+                div()
+                    .mt(px(12.0))
+                    .text_lg()
+                    .child(format!("当前扫描警告 · {} 条", self.warnings)),
+            );
+            if self.warning_log.is_empty() {
+                body = body.child(div().text_color(muted()).child("暂无路径警告"));
+            } else {
+                body = body
+                    .child(
+                        div()
+                            .text_color(muted())
+                            .child("保留最近 24 条当前报告警告；不随活动清除。"),
+                    )
+                    .children(
+                        self.warning_log
+                            .iter()
+                            .rev()
+                            .enumerate()
+                            .map(|(index, entry)| {
+                                selectable_text(format!("warning-{index}"), entry.clone())
+                                    .p(px(12.0))
+                                    .rounded(px(8.0))
+                                    .bg(surface_raised())
+                                    .text_color(warning())
+                            }),
+                    );
+            }
         }
-        self.panel(
-            "活动",
-            "查看扫描开始、完成、取消与路径警告。记录不包含文件内容。",
-            body,
-            Some(controls.into_any_element()),
-        )
+        self.panel("活动", "按类型筛选本次会话事件，查看任务状态、失败原因和持久清理收据编号。记录仅保留在本机内存。", body, Some(controls.into_any_element()))
     }
 
     fn settings_page(&self, cx: &mut Context<Self>) -> AnyElement {

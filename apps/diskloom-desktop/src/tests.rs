@@ -167,10 +167,10 @@ fn clearing_history_cannot_erase_current_report_warnings_or_state() {
         completeness: partial(IncompleteReason::IoError),
     });
     let status = app.status.clone();
-    app.clear_activity_confirm = true;
+    app.request_clear_activity();
     app.clear_activity_history();
     assert!(app.activity.is_empty());
-    assert!(!app.clear_activity_confirm);
+    assert!(app.clear_activity_confirm.is_none());
     assert_eq!(app.warnings, 1);
     assert_eq!(app.warning_log.len(), 1);
     assert_eq!(app.status, status);
@@ -246,7 +246,7 @@ fn activity_and_warning_history_stay_bounded_without_losing_total_warning_count(
     assert_eq!(app.activity.len(), 24);
     assert_eq!(app.warning_log.len(), 24);
     assert_eq!(app.warnings, 30);
-    assert!(app.activity[0].contains("/fixture/6"));
+    assert!(app.activity[0].message.contains("/fixture/6"));
 }
 
 #[cfg(unix)]
@@ -673,4 +673,107 @@ fn changing_findings_page_clears_hidden_detail_without_changing_preview() {
     app.refresh_findings_view();
     assert_eq!(app.findings_browser.page_number(), 1);
     assert_eq!(app.cleanup_selected, vec![first]);
+}
+
+#[test]
+fn activity_scan_records_actual_exit_and_superseding_worker_failure() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/root"));
+    app.prepare_scan().unwrap();
+    let first = app.scan_activity_id.unwrap();
+    app.apply_event(ScanEvent::Started {
+        root: PathBuf::from("/fixture/root"),
+    });
+    app.apply_event(ScanEvent::Completed {
+        entries: 7,
+        findings: 0,
+        completeness: ScanCompleteness::Complete,
+    });
+    assert!(
+        !app.activity
+            .iter()
+            .any(|entry| entry.kind == ActivityKind::ScanCompleted)
+    );
+    app.finish_scan(Err("worker error".into()));
+    let event = app.activity.last().unwrap();
+    assert_eq!(event.kind, ActivityKind::ScanFailed);
+    assert_eq!(event.task, Some(first));
+    assert!(event.message.contains("worker error"));
+    assert!(
+        !app.activity
+            .iter()
+            .any(|entry| entry.kind == ActivityKind::ScanCompleted)
+    );
+    app.prepare_scan().unwrap();
+    let second = app.scan_activity_id.unwrap();
+    assert_ne!(first, second);
+    app.apply_event(ScanEvent::Completed {
+        entries: 9,
+        findings: 0,
+        completeness: partial(IncompleteReason::DepthLimit),
+    });
+    app.finish_scan(Ok(()));
+    let event = app.activity.last().unwrap();
+    assert_eq!(event.kind, ActivityKind::ScanPartial);
+    assert_eq!(event.task, Some(second));
+    assert!(event.message.contains("已检查 9 项"));
+    assert!(event.message.contains("任务结束"));
+}
+
+#[test]
+fn activity_filters_and_detail_ids_do_not_change_report_or_select_evicted_event() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/root"));
+    let first = app.activity[0].id;
+    app.show_activity_detail(first);
+    assert_eq!(app.activity_detail, Some(first));
+    app.set_activity_filter(ActivityFilter::Warning);
+    app.show_activity_detail(first);
+    assert!(app.activity_detail.is_none());
+    app.apply_event(ScanEvent::Warning {
+        path: PathBuf::from("/fixture/private"),
+        message: "denied".into(),
+    });
+    let warning = app.activity.last().unwrap().id;
+    app.show_activity_detail(warning);
+    assert_eq!(app.activity_detail, Some(warning));
+    for i in 0..ACTIVITY_LIMIT {
+        app.apply_event(ScanEvent::Warning {
+            path: PathBuf::from(format!("/fixture/{i}")),
+            message: "denied".into(),
+        });
+    }
+    assert!(app.activity_detail.is_none());
+    app.show_activity_detail(warning);
+    assert!(app.activity_detail.is_none());
+    assert_eq!(app.activity.len(), ACTIVITY_LIMIT);
+    assert_eq!(app.warnings, (ACTIVITY_LIMIT + 1) as u64);
+    assert_eq!(
+        app.root_path.as_deref(),
+        Some(std::path::Path::new("/fixture/root"))
+    );
+}
+
+#[test]
+fn activity_clear_requires_live_confirmation_and_does_not_remove_new_events() {
+    let mut app = DiskloomApp::new();
+    app.select_root(PathBuf::from("/fixture/root"));
+    app.request_clear_activity();
+    let expired = app.clear_activity_confirm.unwrap();
+    app.apply_event(ScanEvent::Warning {
+        path: PathBuf::from("/fixture/private"),
+        message: "denied".into(),
+    });
+    app.confirm_clear_activity(expired);
+    assert_eq!(app.activity.len(), 2);
+    app.request_clear_activity();
+    let current = app.clear_activity_confirm.unwrap();
+    app.confirm_clear_activity(expired);
+    assert_eq!(app.activity.len(), 2);
+    app.confirm_clear_activity(current);
+    assert!(app.activity.is_empty());
+    assert_eq!(app.warnings, 1);
+    assert_eq!(app.warning_log.len(), 1);
+    app.request_clear_activity();
+    assert!(app.clear_activity_confirm.is_none());
 }

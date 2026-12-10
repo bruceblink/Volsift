@@ -186,6 +186,12 @@ impl DiskloomApp {
         self.reset_report();
         self.status = "授权记录未确认，禁止启动扫描".to_owned();
         self.mas.notice = format!("{}。不使用旧路径回退；请重试授权存储。", error_label(error));
+        self.record_activity(
+            super::ActivityKind::ScopeFailed,
+            self.mas.notice.clone(),
+            None,
+            None,
+        );
     }
 
     fn replace_grant_views(&mut self, views: Vec<GrantView>) {
@@ -227,7 +233,12 @@ impl DiskloomApp {
         self.reset_report();
         self.status = "已选择授权目录，开始扫描时重新验证书签".to_owned();
         self.mas.notice = "授权记录已选择；当前未持有访问租约。".to_owned();
-        self.record_activity("已选择本地授权记录".to_owned());
+        self.record_activity(
+            super::ActivityKind::ScopeSelected,
+            "已选择本地授权记录".to_owned(),
+            None,
+            None,
+        );
     }
 
     fn select_saved_grant(&mut self, grant: GrantRef, cx: &mut Context<Self>) {
@@ -474,7 +485,10 @@ impl DiskloomApp {
             grant: grant.id,
             cancellation: cancellation.clone(),
         });
-        self.record_activity("授权扫描任务已启动".to_owned());
+        self.record_scan_activity(
+            super::ActivityKind::ScanAdmitted,
+            "授权扫描任务已受理；等待验证目录授权".to_owned(),
+        );
 
         let window = window.window_handle();
         let consumer_cancel = cancellation.clone();
@@ -570,12 +584,23 @@ impl DiskloomApp {
             // A catalog snapshot from the scan worker may predate removal.
             // Apply only the revocation worker's result after both complete.
             self.status = "扫描租约已释放，等待授权移除结果".to_owned();
+            let task = self.scan_activity_id.take();
+            self.record_activity(
+                super::ActivityKind::ScanDiscarded,
+                self.status.clone(),
+                task,
+                None,
+            );
             self.finish_revocation_if_ready();
             return;
         }
         match views {
             Ok(views) => self.replace_grant_views(views),
             Err(error) => {
+                self.fail_scan(format!(
+                    "扫描任务已退出，但无法验证授权记录：{}",
+                    error_label(error)
+                ));
                 self.block_authorization(error);
                 return;
             }
@@ -596,6 +621,7 @@ impl DiskloomApp {
                     self.status =
                         completion_status(prefix, self.findings.len() as u64, completeness);
                     self.mas.notice = "本次访问租约已释放。再次扫描需重新验证书签。".to_owned();
+                    self.record_scan_exit();
                     if let (Some(report_version), Some(snapshot)) = (token, snapshot)
                         && self.mas.selected == Some(snapshot.grant)
                     {
@@ -620,7 +646,7 @@ impl DiskloomApp {
                 self.scan_completeness = Some(completeness);
                 self.status = "已取消目录授权恢复，未启动扫描".to_owned();
                 self.mas.notice = "本次任务已退出，无活动访问租约。".to_owned();
-                self.record_activity(self.status.clone());
+                self.record_scan_exit();
             }
             Err(error) => {
                 self.fail_scan(format!("扫描未完成：{}", error_label(error)));
@@ -639,7 +665,10 @@ impl DiskloomApp {
         if job.cancellation.request_cancel() {
             self.cancel_requested = true;
             self.status = "正在取消，等待当前任务释放访问租约".to_owned();
-            self.record_activity("用户请求取消授权扫描".to_owned());
+            self.record_scan_activity(
+                super::ActivityKind::ScanCancelRequested,
+                "用户请求取消授权扫描；等待释放租约".to_owned(),
+            );
             true
         } else {
             false
