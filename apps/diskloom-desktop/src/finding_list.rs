@@ -15,10 +15,14 @@ use gpui_kit::{
     AnyElement, ClipboardItem, Context, Div, IntoElement, ParentElement, Styled, div, px,
 };
 
-use super::path_text::PathText;
 use super::{
     DiskloomApp, border, brand_cyan, category_label, completeness_label, confidence_label,
     format_bytes, muted, success, surface, surface_raised, warning,
+};
+use super::{
+    detail_focus::{DetailOrigin, DetailTarget},
+    path_text::PathText,
+    semantic_button::SemanticClick,
 };
 
 /// 保留完整文字，允许按可用宽度折行和选择复制。
@@ -38,7 +42,7 @@ pub(super) fn copy_path_button(id: String, finding: &Finding) -> Button {
         .ghost()
         .h(px(40.0))
         .label(label)
-        .on_click(move |_, _, cx| cx.write_to_clipboard(item.clone()))
+        .semantic_click(true, move |_, _, cx| cx.write_to_clipboard(item.clone()))
 }
 
 fn path_clipboard_item(path: &Path) -> (ClipboardItem, &'static str) {
@@ -151,14 +155,18 @@ impl DiskloomApp {
                     )
                     .child(
                         Button::new("open-all-findings")
+                            .accessibility_id("open-all-findings")
                             .link()
                             .compact()
                             .label(format!("查看全部 {} 项", self.findings.len()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.reset_findings_browser();
-                                this.active_page = "findings".to_owned();
-                                cx.notify();
-                            })),
+                            .semantic_click(
+                                true,
+                                cx.listener(|this, _, _, cx| {
+                                    this.reset_findings_browser();
+                                    this.active_page = "findings".to_owned();
+                                    cx.notify();
+                                }),
+                            ),
                     ),
             );
 
@@ -194,7 +202,7 @@ impl DiskloomApp {
                         .enumerate()
                         .map(|(row, (index, finding))| {
                             overview_finding_row(
-                                index,
+                                self.detail_target(DetailOrigin::Overview, index, cx),
                                 finding,
                                 row + 1 < top_indices.len(),
                                 side_by_side,
@@ -223,12 +231,13 @@ impl DiskloomApp {
 
 /// 使用按钮作为整行交互区，支持鼠标、键盘和有明确名称的辅助技术入口。
 fn overview_finding_row(
-    index: usize,
+    target: DetailTarget,
     finding: &Finding,
     show_separator: bool,
     side_by_side: bool,
     cx: &mut Context<DiskloomApp>,
 ) -> Button {
+    let index = target.index();
     let path = PathText::new(&finding.path);
     let name = finding
         .path
@@ -255,6 +264,7 @@ fn overview_finding_row(
     let content = overview_finding_content(finding, side_by_side, name, path_label, path_note);
     let row = Button::new(format!("overview-finding-{index}"))
         .accessibility_id(format!("overview-finding-{index}"))
+        .track_focus(&target.focus)
         .ghost()
         .w_full()
         .min_w(px(0.0))
@@ -270,8 +280,11 @@ fn overview_finding_row(
         })
         .bg(surface_raised())
         .accessibility_label(detail_name)
-        .on_click(
-            cx.listener(move |this, _, window, cx| this.open_finding_detail(index, window, cx)),
+        .semantic_click(
+            true,
+            cx.listener(move |this, _, window, cx| {
+                this.open_finding_detail(target.clone(), window, cx)
+            }),
         );
     row.child(content)
 }

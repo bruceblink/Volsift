@@ -172,7 +172,7 @@ impl DiskloomApp {
                         div()
                             .text_lg()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .truncate()
+                            .whitespace_normal()
                             .child(
                                 volume.map_or_else(
                                     || "未选择卷".to_owned(),
@@ -184,7 +184,7 @@ impl DiskloomApp {
                         div()
                             .text_color(muted())
                             .text_sm()
-                            .truncate()
+                            .whitespace_normal()
                             .child(format!(
                                 "{} · {total}",
                                 volume
@@ -203,7 +203,10 @@ impl DiskloomApp {
                     .icon(Icon::new(IconName::ArrowRightLeft))
                     .accessibility_label("切换容量显示卷")
                     .tooltip("切换容量显示卷")
-                    .on_click(cx.listener(|this, _, _, cx| this.cycle_volume(cx))),
+                    .semantic_click(
+                        self.can_cycle_volume(),
+                        cx.listener(|this, _, _, cx| this.cycle_volume(cx)),
+                    ),
             )
             .child(
                 Button::new("overview-refresh-volumes")
@@ -220,7 +223,10 @@ impl DiskloomApp {
                     } else {
                         "刷新卷容量"
                     })
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh_volumes(cx))),
+                    .semantic_click(
+                        self.can_refresh_volumes(),
+                        cx.listener(|this, _, _, cx| this.refresh_volumes(cx)),
+                    ),
             )
     }
 

@@ -16,6 +16,7 @@ mod cleanup_direct;
 mod cleanup_execution;
 mod cleanup_page;
 mod cleanup_review;
+mod detail_focus;
 mod finding_list;
 mod findings_browser;
 mod findings_page;
@@ -164,6 +165,7 @@ pub struct DiskloomApp {
     scan_activity_id: Option<Uuid>,
     warning_log: Vec<String>,
     selected_finding: Option<usize>,
+    detail_focus: detail_focus::DetailFocus,
     findings_browser: FindingsBrowser,
     findings_search: Option<Entity<InputState>>,
     findings_search_subscription: Option<Subscription>,
@@ -217,6 +219,7 @@ impl DiskloomApp {
             scan_activity_id: None,
             warning_log: Vec::new(),
             selected_finding: None,
+            detail_focus: detail_focus::DetailFocus::default(),
             findings_browser: FindingsBrowser::default(),
             findings_search: None,
             findings_search_subscription: None,

@@ -91,6 +91,12 @@ if args[1] == "activate-window" {
     exit(0)
 }
 
+func focusedIdentifier() -> String {
+    guard let focused = attribute(app, kAXFocusedUIElementAttribute),
+          CFGetTypeID(focused) == AXUIElementGetTypeID() else { return "" }
+    return text(focused as! AXUIElement, kAXIdentifierAttribute)
+}
+
 var nodes: [[String: Any]] = []
 var matches: [AXUIElement] = []
 let wanted = args.count == 4 ? args[3] : ""
@@ -122,6 +128,7 @@ if args[1] == "invoke" {
     guard args.count == 3 else { fail("Unexpected argument") }
     let data = try JSONSerialization.data(withJSONObject: [
         "pid": Int(pid), "nodes": nodes, "window_state": windowState(),
+        "focused_id": focusedIdentifier(),
     ], options: [.sortedKeys])
     print(String(decoding: data, as: UTF8.self))
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native AX/UIA interaction smoke test. No screenshots, latency or sandbox-consent claims."""
+"""Native AX/UIA interaction and focus-return smoke test. No screenshot or sandbox-consent claims."""
 import argparse
 import hashlib
 import json
@@ -40,6 +40,10 @@ def require_foreground(state, pid):
             state.get("application_active") is True and
             state.get("window_focused") is True,
             f"Native test window is not the focused foreground window: {state}")
+
+def require_focused(data, identifier):
+    require(data.get("focused_id") == identifier,
+            f"Expected actual native focused control {identifier}, got {data.get('focused_id')!r}")
 
 def console_receipt(receipt):
     # Windows redirected consoles may use CP1252 even when the receipt is UTF-8.
@@ -107,7 +111,9 @@ def run_test(binary, helper, output):
                     require(r.returncode == 0, f"Native helper failed ({r.returncode}): {r.stderr.strip()}")
                     return r.stdout.strip()
                 foreground_verified = False
+                last_snapshot = {}
                 def snapshot():
+                    nonlocal last_snapshot
                     raw = command("list")
                     if raw is None:
                         return None
@@ -121,6 +127,7 @@ def run_test(binary, helper, output):
                             (output / "last-tree.json").write_text(
                                 json.dumps(data["nodes"], ensure_ascii=False, indent=2), encoding="utf-8")
                             raise
+                    last_snapshot = data
                     return data["nodes"]
                 def wait(identifier, label=None, absent=False, enabled=None):
                     deadline = time.monotonic() + 45
@@ -147,6 +154,18 @@ def run_test(binary, helper, output):
                     require(command("invoke", identifier) == "invoked", f"Missing native action receipt: {identifier}")
                     receipt["events"].append({"invoked": identifier})
                     save()
+                def wait_focus(identifier):
+                    deadline = time.monotonic() + 15
+                    while time.monotonic() < deadline:
+                        nodes = snapshot()
+                        if nodes is not None and last_snapshot.get("focused_id") == identifier:
+                            require_focused(last_snapshot, identifier)
+                            receipt["events"].append({"native_focus_returned": identifier})
+                            save()
+                            return
+                        time.sleep(0.2)
+                    raise RuntimeError(f"Native focus did not return to {identifier}: {last_snapshot.get('focused_id')!r}")
+
                 # Wait for the real fixture window before requesting its
                 # activation. Never re-activate or retry a product action
                 # to make a failed assertion pass.
@@ -199,6 +218,36 @@ def run_test(binary, helper, output):
                 invoke("finding-detail-0")
                 wait("finding-detail-sheet", "发现项详情")
                 wait("sheet-copy-path", enabled=True)
+                invoke("close-finding-detail")
+                wait("finding-detail-sheet", absent=True)
+                wait_focus("finding-detail-0")
+                # Exercise native filter and preview actions on the actual
+                # scanned report, not merely inspect their labels.
+                invoke("filter-confidence")
+                wait("filter-confidence", "高")
+                invoke("reset-findings-filter")
+                wait("filter-confidence", "全部")
+                invoke("finding-preview-0")
+                wait("finding-preview-0", "移出预览")
+                invoke("nav-cleanup")
+                wait("cleanup-item-0", "移出预览", enabled=True)
+                wait("execute-cleanup", enabled=False)
+                invoke("clear-cleanup-selection")
+                wait("cleanup-item-0", "加入预览", enabled=True)
+                invoke("nav-activity")
+                invoke("activity-filter-scan")
+                wait("activity-count")
+                invoke("nav-settings")
+                wait("settings-hidden-policy", "包含隐藏目录")
+                invoke("settings-exclude-hidden")
+                wait("settings-hidden-policy", "排除隐藏子目录")
+                invoke("settings-include-hidden")
+                wait("settings-hidden-policy", "包含隐藏目录")
+                wait("settings-save", enabled=False)
+                invoke("nav-overview")
+                wait("overview-start-scan", "重新只读扫描", enabled=True)
+                receipt["page_navigation_verified"] = True
+                receipt["detail_focus_return_verified"] = True
                 require(manifest(root) == before, "Scan fixture mutated")
                 receipt["fixture_unchanged"] = True
                 receipt["status"] = "passed"

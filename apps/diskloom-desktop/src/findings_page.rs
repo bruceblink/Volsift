@@ -13,7 +13,10 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use super::semantic_button::SemanticClick;
+use super::{
+    detail_focus::{DetailOrigin, DetailTarget},
+    semantic_button::SemanticClick,
+};
 
 use super::finding_list::{copy_path_button, finding_card, selectable_text};
 use super::findings_browser::CATEGORIES;
@@ -81,18 +84,28 @@ impl DiskloomApp {
         search = search
             .child(
                 Button::new("apply-findings-search")
+                    .accessibility_id("apply-findings-search")
+                    .h(px(40.0))
                     .primary()
                     .label("搜索")
-                    .on_click(cx.listener(|this, _, _, cx| this.submit_findings_search(cx))),
+                    .semantic_click(
+                        true,
+                        cx.listener(|this, _, _, cx| this.submit_findings_search(cx)),
+                    ),
             )
             .child(
                 Button::new("reset-findings-filter")
+                    .accessibility_id("reset-findings-filter")
+                    .h(px(40.0))
                     .ghost()
                     .label("重置")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.reset_findings_browser();
-                        cx.notify();
-                    })),
+                    .semantic_click(
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.reset_findings_browser();
+                            cx.notify();
+                        }),
+                    ),
             );
         search.into_any_element()
     }
@@ -103,17 +116,24 @@ impl DiskloomApp {
         let filter = browser.filter();
         let mut categories = h_flex().flex_wrap().gap(px(4.0)).child(
             Button::new("category-all")
+                .accessibility_id("category-all")
+                .h(px(40.0))
                 .ghost()
                 .selected(filter.category.is_none())
                 .label(format!("全部 {}", self.findings.len()))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.findings_browser.set_category(None);
-                    cx.notify();
-                })),
+                .semantic_click(
+                    true,
+                    cx.listener(|this, _, _, cx| {
+                        this.findings_browser.set_category(None);
+                        cx.notify();
+                    }),
+                ),
         );
         for (index, category) in CATEGORIES.into_iter().enumerate() {
             categories = categories.child(
                 Button::new(format!("category-{index}"))
+                    .accessibility_id(format!("category-{index}"))
+                    .h(px(40.0))
                     .ghost()
                     .selected(filter.category == Some(category))
                     .label(format!(
@@ -121,10 +141,13 @@ impl DiskloomApp {
                         category_label(category),
                         browser.category_count(index)
                     ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.findings_browser.set_category(Some(category));
-                        cx.notify();
-                    })),
+                    .semantic_click(
+                        true,
+                        cx.listener(move |this, _, _, cx| {
+                            this.findings_browser.set_category(Some(category));
+                            cx.notify();
+                        }),
+                    ),
             );
         }
         categories.into_any_element()
@@ -139,30 +162,45 @@ impl DiskloomApp {
             .gap(px(4.0))
             .child(
                 Button::new("filter-confidence")
+                    .accessibility_id("filter-confidence")
+                    .h(px(40.0))
                     .ghost()
                     .label(format!("可信度：{}", browser.confidence_label()))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.findings_browser.cycle_confidence();
-                        cx.notify();
-                    })),
+                    .semantic_click(
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.findings_browser.cycle_confidence();
+                            cx.notify();
+                        }),
+                    ),
             )
             .child(
                 Button::new("filter-completeness")
+                    .accessibility_id("filter-completeness")
+                    .h(px(40.0))
                     .ghost()
                     .label(format!("完整性：{}", filter.completeness.label()))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.findings_browser.cycle_completeness();
-                        cx.notify();
-                    })),
+                    .semantic_click(
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.findings_browser.cycle_completeness();
+                            cx.notify();
+                        }),
+                    ),
             )
             .child(
                 Button::new("sort-findings")
+                    .accessibility_id("sort-findings")
+                    .h(px(40.0))
                     .ghost()
                     .label(format!("排序：{}", filter.sort.label()))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.findings_browser.cycle_sort();
-                        cx.notify();
-                    })),
+                    .semantic_click(
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.findings_browser.cycle_sort();
+                            cx.notify();
+                        }),
+                    ),
             )
             .into_any_element()
     }
@@ -190,23 +228,33 @@ impl DiskloomApp {
             )
             .child(
                 Button::new("findings-prev")
+                    .accessibility_id("findings-prev")
+                    .h(px(40.0))
                     .ghost()
                     .label("上一页")
                     .disabled(browser.page_number() == 1)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.findings_browser.move_page(-1);
-                        cx.notify();
-                    })),
+                    .semantic_click(
+                        browser.page_number() != 1,
+                        cx.listener(|this, _, _, cx| {
+                            this.findings_browser.move_page(-1);
+                            cx.notify();
+                        }),
+                    ),
             )
             .child(
                 Button::new("findings-next")
+                    .accessibility_id("findings-next")
+                    .h(px(40.0))
                     .ghost()
                     .label("下一页")
                     .disabled(browser.page_number() == browser.page_count())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.findings_browser.move_page(1);
-                        cx.notify();
-                    })),
+                    .semantic_click(
+                        browser.page_number() != browser.page_count(),
+                        cx.listener(|this, _, _, cx| {
+                            this.findings_browser.move_page(1);
+                            cx.notify();
+                        }),
+                    ),
             )
             .into_any_element()
     }
@@ -236,6 +284,7 @@ impl DiskloomApp {
                 |&index| {
                     let finding = self.findings.get(index)?;
                     let selected = self.cleanup_selected.contains(&index);
+                    let target = self.detail_target(DetailOrigin::Findings, index, cx);
                     Some(
                         finding_card(
                             finding,
@@ -250,6 +299,7 @@ impl DiskloomApp {
                                 .child(
                                     Button::new(format!("finding-{index}"))
                                         .accessibility_id(format!("finding-detail-{index}"))
+                                        .track_focus(&target.focus)
                                         .accessibility_label(format!(
                                             "查看详情：{}",
                                             super::path_text::PathText::new(&finding.path).text
@@ -260,13 +310,15 @@ impl DiskloomApp {
                                         .semantic_click(
                                             true,
                                             cx.listener(move |this, _, window, cx| {
-                                                this.open_finding_detail(index, window, cx)
+                                                this.open_finding_detail(target.clone(), window, cx)
                                             }),
                                         ),
                                 )
                                 .child(copy_path_button(format!("finding-copy-{index}"), finding))
                                 .child(
                                     Button::new(format!("finding-preview-{index}"))
+                                        .accessibility_id(format!("finding-preview-{index}"))
+                                        .disabled(self.cleanup_execution.running)
                                         .ghost()
                                         .h(px(40.0))
                                         .label(if selected {
@@ -274,9 +326,12 @@ impl DiskloomApp {
                                         } else {
                                             "加入预览"
                                         })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.toggle_cleanup_item(index, cx)
-                                        })),
+                                        .semantic_click(
+                                            !self.cleanup_execution.running,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.toggle_cleanup_item(index, cx)
+                                            }),
+                                        ),
                                 ),
                         ),
                     )
@@ -329,10 +384,14 @@ impl DiskloomApp {
 
     pub(super) fn open_finding_detail(
         &mut self,
-        index: usize,
+        target: DetailTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.detail_target_is_current(&target) || window.has_active_sheet(cx) {
+            return;
+        }
+        let index = target.index();
         let Some(revision) = self.usage_snapshot.token() else {
             return;
         };
@@ -358,12 +417,18 @@ impl DiskloomApp {
             let Some(app) = app.upgrade() else {
                 return;
             };
-            if !app
-                .read(cx)
-                .finding_detail_request_is_current(revision, &page, index, &finding)
+            if window.has_active_sheet(cx)
+                || !app.read(cx).detail_target_is_current(&target)
+                || !app
+                    .read(cx)
+                    .finding_detail_request_is_current(revision, &page, index, &finding)
             {
                 return;
             }
+            // GPUI Kit remembers the previously focused handle when opening
+            // a sheet. AX and pointer activation do not necessarily focus the
+            // opener, so explicitly focus the still-live actual control.
+            target.focus.focus(window, cx);
             window.open_sheet(cx, move |sheet, _, _| {
                 sheet
                     .title("发现项详情")
@@ -375,6 +440,24 @@ impl DiskloomApp {
                             .role(Role::Group)
                             .accessibility_id("finding-detail-sheet")
                             .aria_label("发现项详情")
+                            .child(
+                                Button::new("close-finding-detail")
+                                    .accessibility_id("close-finding-detail")
+                                    .ghost()
+                                    .h(px(40.0))
+                                    .label("关闭详情")
+                                    .semantic_click(true, |_, window, cx| {
+                                        // Finish AX dispatch before removing its listener.
+                                        window.defer(cx, |window, cx| {
+                                            window.close_sheet(cx);
+                                            window.refresh();
+                                            #[cfg(target_os = "macos")]
+                                            if window.is_a11y_active() {
+                                                window.draw(cx).clear(cx);
+                                            }
+                                        });
+                                    }),
+                            )
                             .child(copy_path_button("sheet-copy-path".to_owned(), &finding))
                             .child(
                                 div()

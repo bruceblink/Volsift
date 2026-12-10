@@ -647,21 +647,25 @@ impl DiskloomApp {
                         .label(label)
                         .accessibility_label(label)
                         .accessibility_id("usage-copy-path")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let Some(tree) = this.usage_context(token) else {
-                                return;
-                            };
-                            if let Target::Node(id) = target
-                                && let Some(path) = tree.path(id)
-                            {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    PathText::new(&path).text,
-                                ));
-                            }
-                        })),
+                        .semantic_click(
+                            true,
+                            cx.listener(move |this, _, _, cx| {
+                                let Some(tree) = this.usage_context(token) else {
+                                    return;
+                                };
+                                if let Target::Node(id) = target
+                                    && let Some(path) = tree.path(id)
+                                {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        PathText::new(&path).text,
+                                    ));
+                                }
+                            }),
+                        ),
                 );
         }
         if let Some(index) = info.candidate {
+            let opener = self.detail_target(super::detail_focus::DetailOrigin::Usage, index, cx);
             let selected = self.cleanup_selected.contains(&index);
             details = details
                 .child(
@@ -680,6 +684,7 @@ impl DiskloomApp {
                                 .h(px(32.0))
                                 .label("发现项详情")
                                 .accessibility_id("usage-candidate-detail")
+                                .track_focus(&opener.focus)
                                 .semantic_click_deferred(
                                     true,
                                     cx.listener(move |this, _, window, cx| {
@@ -690,7 +695,7 @@ impl DiskloomApp {
                                                 target,
                                             ) == Some(index)
                                         {
-                                            this.open_finding_detail(index, window, cx);
+                                            this.open_finding_detail(opener.clone(), window, cx);
                                         }
                                     }),
                                 ),
@@ -705,18 +710,22 @@ impl DiskloomApp {
                                     "加入清理预览"
                                 })
                                 .accessibility_id("usage-candidate-select")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(tree) = this.usage_context(token)
-                                        && this.usage_browser.candidate_index(
-                                            &tree,
-                                            &this.findings,
-                                            target,
-                                        ) == Some(index)
-                                    {
-                                        this.update_cleanup_selection(index);
-                                        cx.notify();
-                                    }
-                                })),
+                                .disabled(self.cleanup_execution.running)
+                                .semantic_click(
+                                    !self.cleanup_execution.running,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(tree) = this.usage_context(token)
+                                            && this.usage_browser.candidate_index(
+                                                &tree,
+                                                &this.findings,
+                                                target,
+                                            ) == Some(index)
+                                        {
+                                            this.update_cleanup_selection(index);
+                                            cx.notify();
+                                        }
+                                    }),
+                                ),
                         ),
                 );
         }

@@ -118,6 +118,19 @@ jobs:
               --output "$RUNNER_TEMP/diskloom-native-$n" || status=1
           done
           exit "$status"
+      - name: Native P7 page and window-size captures
+        run: |
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" \
+            python3 docs/qa/p1-s4-native/capture-p7-pages.py \
+            --binary target/release/volsift-desktop --output "$RUNNER_TEMP/volsift-p7-pages"
+      - name: Preserve P7 page and window-size evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p7-linux-native-pages
+          path: ${{ runner.temp }}/volsift-p7-pages/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Preserve actual measurement evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -31,5 +31,10 @@ if ($Action -eq "invoke") {
     $pattern.Invoke()
     Write-Output "invoked"
 } else {
-    ConvertTo-Json -InputObject @{pid=$ProcessId;nodes=@($rows)} -Depth 5 -Compress
+    $focusedId = ""
+    $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+    if ($null -ne $focused -and $focused.Current.ProcessId -eq $ProcessId) {
+        $focusedId = $focused.Current.AutomationId
+    }
+    ConvertTo-Json -InputObject @{pid=$ProcessId;nodes=@($rows);focused_id=$focusedId} -Depth 5 -Compress
 }
