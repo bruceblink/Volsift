@@ -34,6 +34,8 @@ const MAX_DISCOVERY_ENTRIES: usize = 1024;
 pub enum JournalStoreReceiptKind {
     /// Original V1 move journal.
     Move,
+    /// Native system Trash intent and observation; never a quarantine restore journal.
+    SystemTrash,
     /// Original V1 restore attempt.
     RestoreV1,
     /// Bounded V2 restore sequence.
@@ -157,6 +159,7 @@ fn parse_name(name: &[u8]) -> Result<(Uuid, JournalStoreReceiptKind), JournalErr
     };
     let kind = match suffix {
         "journal-v1" => Move,
+        "trash-v1" => JournalStoreReceiptKind::SystemTrash,
         "restore-v1" => RestoreV1,
         "reconcile-v1" => ObservationV1,
         "retain-v1" => JournalStoreReceiptKind::RetentionSeal,
@@ -198,6 +201,9 @@ impl OperationNames {
 
     fn consistent(&self) -> bool {
         use JournalStoreReceiptKind::{Move, ObservationV1, ObservationV2, RestoreV1, RestoreV2};
+        if self.kinds.contains(&JournalStoreReceiptKind::SystemTrash) {
+            return self.kinds.len() == 1;
+        }
         if !self.kinds.contains(&Move) || self.restore_bytes > MAX_RESTORE_HISTORY_BYTES as u64 {
             return false;
         }

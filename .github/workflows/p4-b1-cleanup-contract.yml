@@ -74,6 +74,10 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib -- access::tests:: filesystem::tests:: filesystem::plan::tests:: filesystem::plan::journal:: --nocapture
+      - name: Actual native system Trash fixture
+        if: runner.os == 'macOS'
+        run: |
+          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib -- --ignored --exact filesystem::plan::journal::system_trash::execution::tests::actual_native_system_trash_fixture --nocapture
       - name: Windows portable dual-scope preflight
         if: runner.os == 'Windows'
         run: |

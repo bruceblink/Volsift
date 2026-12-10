@@ -20,7 +20,16 @@ use super::{DiskloomApp, border, muted, success, surface, surface_raised, warnin
 
 fn destination_label(destination: CleanupDestination) -> &'static str {
     match destination {
-        CleanupDestination::SystemTrash => "系统回收站（尚未接入）",
+        CleanupDestination::SystemTrash
+            if cfg!(all(
+                target_os = "macos",
+                not(feature = "mas-sandbox"),
+                not(feature = "ui-acceptance")
+            )) =>
+        {
+            "系统回收站（单项）"
+        }
+        CleanupDestination::SystemTrash => "系统回收站（当前构建不可用）",
         CleanupDestination::Quarantine => "同卷隔离区",
     }
 }
@@ -161,8 +170,11 @@ impl DiskloomApp {
                     .child(target_controls)
                     .child(div().whitespace_normal().text_color(muted()).child(
                         match destination {
+                            CleanupDestination::SystemTrash if cfg!(all(target_os = "macos", not(feature = "mas-sandbox"), not(feature = "ui-acceptance"))) => {
+                                "仅支持一项。重新选择源目录并独立确认，系统决定实际回收站位置。不会立即释放空间；应用不自动恢复或清空回收站。"
+                            }
                             CleanupDestination::SystemTrash => {
-                                "原生系统回收站尚未接入。当前仅支持独立选择的同卷隔离区，不使用普通路径模拟回收站。"
+                                "当前构建不支持原生系统回收站，不使用普通路径模拟回收站。"
                             }
                             CleanupDestination::Quarantine => {
                                 "单次最多 17 项。复核后重新选择源目录和独立同卷隔离目录，再单独确认。隔离不会立即释放磁盘空间。"
@@ -295,7 +307,10 @@ impl DiskloomApp {
                 .accessibility_id("execute-cleanup")
                 .primary()
                 .disabled(!self.cleanup_execution_can_start())
-                .label("选择目录并准备隔离")
+                .label(match destination {
+                    CleanupDestination::Quarantine => "选择目录并准备隔离",
+                    CleanupDestination::SystemTrash => "选择目录并准备移入回收站",
+                })
                 .semantic_click(
                     self.cleanup_execution_can_start(),
                     cx.listener(|this, _, window, cx| {
@@ -581,7 +596,7 @@ impl DiskloomApp {
     }
 
     fn direct_history_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        use super::cleanup_direct::{disposition, item_status, journal_status};
+        use super::cleanup_direct::{disposition, item_status, journal_status, trash_status};
         use diskloom_cleanup::filesystem::{RecoveryCoordination, RecoveryDisposition};
         let state = &self.cleanup_execution.direct;
         let available = self.direct_action_available();
@@ -621,6 +636,52 @@ impl DiskloomApp {
                             this.inspect_cleanup_history(id, window, cx)
                         }),
                     ),
+            );
+        }
+        for id in &state.trash_ids {
+            let id = *id;
+            history = history.child(
+                Button::new(format!("inspect-trash-{id}"))
+                    .accessibility_id(format!("inspect-trash-{id}"))
+                    .ghost()
+                    .disabled(!available)
+                    .label(format!("查看回收站操作 {id}"))
+                    .semantic_click(
+                        available,
+                        cx.listener(move |this, _, window, cx| {
+                            this.inspect_trash_history(id, window, cx)
+                        }),
+                    ),
+            );
+        }
+        if let Some(receipt) = &state.trash_receipt {
+            let mut lines = v_flex()
+                .gap(px(4.0))
+                .child(div().whitespace_normal().child(format!(
+                    "回收站操作 {} · {}",
+                    receipt.operation_id(),
+                    trash_status(receipt.state())
+                )))
+                .child(selectable_text(
+                    "trash-history-source".to_owned(),
+                    format!("原位置：{}", PathText::new(&receipt.source()).text),
+                ));
+            if let Some(location) = receipt.reported_location() {
+                lines = lines.child(selectable_text(
+                    "trash-history-location".to_owned(),
+                    format!(
+                        "系统报告的位置（历史记录）：{}",
+                        PathText::new(&location).text
+                    ),
+                ));
+            }
+            history = history.child(
+                lines.child(
+                    div()
+                        .whitespace_normal()
+                        .text_color(muted())
+                        .child("收据仅供核对，不证明当前位置。不提供应用内回收站恢复或永久删除。"),
+                ),
             );
         }
         if let Some(receipt) = &state.receipt {

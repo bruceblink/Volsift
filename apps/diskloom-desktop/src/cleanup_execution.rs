@@ -15,7 +15,10 @@ use {
     super::cleanup_direct::{self, Confirmation, Interaction, Job, WorkerOutput},
     diskloom_cleanup::{
         access::CleanupRequest,
-        filesystem::{JournalReport, MAX_DIRECT_CLEANUP_ITEMS, RecoveryReview, RestoreRequest},
+        filesystem::{
+            JournalReport, MAX_DIRECT_CLEANUP_ITEMS, RecoveryReview, RestoreRequest,
+            SystemTrashReport,
+        },
     },
     diskloom_core::cleanup::CleanupDestination,
     gpui_kit::{AppContext as _, PathPromptOptions},
@@ -35,6 +38,8 @@ pub(super) struct DirectUi {
     pub(super) receipt: Option<JournalReport>,
     pub(super) review: Option<RecoveryReview>,
     pub(super) history_ids: Vec<Uuid>,
+    pub(super) trash_ids: Vec<Uuid>,
+    pub(super) trash_receipt: Option<SystemTrashReport>,
 }
 
 #[cfg(all(
@@ -83,6 +88,8 @@ impl CleanupExecution {
                 receipt: None,
                 review: None,
                 history_ids: Vec::new(),
+                trash_ids: Vec::new(),
+                trash_receipt: None,
             },
         }
     }
@@ -135,10 +142,19 @@ impl DiskloomApp {
                 && !self.cleanup_execution.rescan_required
                 && self.cleanup_review.confirmed
                 && self.cleanup_plan_is_current()
-                && self.cleanup_review.destination == CleanupDestination::Quarantine
-                && self.cleanup_review.plan.as_ref().is_some_and(|plan| {
-                    !plan.entries().is_empty() && plan.entries().len() <= MAX_DIRECT_CLEANUP_ITEMS
-                })
+                && self
+                    .cleanup_review
+                    .plan
+                    .as_ref()
+                    .is_some_and(|plan| match plan.destination() {
+                        CleanupDestination::Quarantine => {
+                            !plan.entries().is_empty()
+                                && plan.entries().len() <= MAX_DIRECT_CLEANUP_ITEMS
+                        }
+                        CleanupDestination::SystemTrash => {
+                            cfg!(target_os = "macos") && plan.entries().len() == 1
+                        }
+                    })
         }
         #[cfg(not(all(
             any(target_os = "linux", target_os = "macos"),
@@ -169,6 +185,29 @@ impl DiskloomApp {
             let Some(plan) = self.cleanup_review.plan.clone() else {
                 return;
             };
+            #[cfg(target_os = "macos")]
+            if plan.destination() == CleanupDestination::SystemTrash {
+                let request = match diskloom_cleanup::filesystem::SystemTrashRequest::new(
+                    cleanup_direct::key(),
+                    plan,
+                ) {
+                    Ok(request) => request,
+                    Err(error) => {
+                        self.cleanup_execution.status = Some(error.to_string());
+                        _cx.notify();
+                        return;
+                    }
+                };
+                self.start_direct_job(
+                    Job::Trash {
+                        id: Uuid::new_v4(),
+                        request: Box::new(request),
+                    },
+                    _window,
+                    _cx,
+                );
+                return;
+            }
             let request = match CleanupRequest::new_local(cleanup_direct::key(), plan) {
                 Ok(request) => request,
                 Err(error) => {
@@ -261,6 +300,17 @@ impl DiskloomApp {
         if self.direct_action_available() && self.cleanup_execution.direct.history_ids.contains(&id)
         {
             self.start_direct_job(Job::Inspect(id), window, cx);
+        }
+    }
+
+    pub(super) fn inspect_trash_history(
+        &mut self,
+        id: Uuid,
+        window: &gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.direct_action_available() && self.cleanup_execution.direct.trash_ids.contains(&id) {
+            self.start_direct_job(Job::InspectTrash(id), window, cx);
         }
     }
 
@@ -372,6 +422,15 @@ impl DiskloomApp {
                 .is_some_and(|receipt| receipt.operation_id() != id)
         }) {
             self.cleanup_execution.direct.receipt = None;
+        }
+        if operation.is_some_and(|id| {
+            self.cleanup_execution
+                .direct
+                .trash_receipt
+                .as_ref()
+                .is_some_and(|r| r.operation_id() != id)
+        }) {
+            self.cleanup_execution.direct.trash_receipt = None;
         }
         self.cleanup_execution.status = Some("正在准备私有收据和实时检查".to_owned());
         let worker = cx.background_spawn(async move {
@@ -485,6 +544,16 @@ impl DiskloomApp {
                 self.cleanup_execution.direct.history_ids.push(id);
             }
             self.cleanup_execution.direct.receipt = Some(receipt);
+        }
+        if let Some(receipt) = output.trash_receipt {
+            let id = receipt.operation_id();
+            if !self.cleanup_execution.direct.trash_ids.contains(&id) {
+                self.cleanup_execution.direct.trash_ids.push(id);
+            }
+            self.cleanup_execution.direct.trash_receipt = Some(receipt);
+        }
+        if let Some(ids) = output.trash_ids {
+            self.cleanup_execution.direct.trash_ids = ids;
         }
         if let Some(ids) = output.ids {
             self.cleanup_execution.direct.history_ids = ids;

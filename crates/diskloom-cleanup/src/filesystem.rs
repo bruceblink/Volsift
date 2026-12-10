@@ -404,8 +404,12 @@ pub use plan::{
     RecoveryContext, RecoveryCoordination, RecoveryDisposition, RecoveryEntryReview, RecoveryError,
     RecoveryLocation, RecoveryRequest, RecoveryReview, RestoreAccessBackend, RestoreAttempt,
     RestoreError, RestoreHistory, RestoreInFlight, RestoreOutcome, RestorePreview, RestoreRequest,
-    RestoreState, RetentionAccessBackend, RetentionRequest, UncertainRestoreObservation,
+    RestoreState, RetentionAccessBackend, RetentionRequest, SystemTrashReport, SystemTrashState,
+    UncertainRestoreObservation,
 };
+
+#[cfg(any(target_os = "macos", test))]
+pub use plan::{SystemTrashBackend, SystemTrashContext, SystemTrashError, SystemTrashRequest};
 
 #[cfg(test)]
 #[path = "filesystem_tests.rs"]

@@ -1004,6 +1004,14 @@ impl FileSink {
     }
 }
 
+#[path = "filesystem_system_trash.rs"]
+mod system_trash;
+#[cfg(any(target_os = "macos", test))]
+pub use system_trash::{
+    SystemTrashBackend, SystemTrashContext, SystemTrashError, SystemTrashRequest,
+};
+pub use system_trash::{SystemTrashReport, SystemTrashState};
+
 #[path = "filesystem_direct_execution.rs"]
 mod direct_execution;
 pub use direct_execution::{

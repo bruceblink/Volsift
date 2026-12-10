@@ -480,9 +480,27 @@ impl PreparedCleanupPlan {
         limits: PlanLimits,
         cancellation: &CancellationToken,
     ) -> Result<Self, PlanPreflightError> {
+        Self::inspect_with_protected_root(
+            plan,
+            quarantine_root,
+            CleanupDestination::Quarantine,
+            limits,
+            cancellation,
+        )
+    }
+
+    // The protected root is never a native Trash destination. This shares
+    // only the read-only observation and same-volume/disjoint-root checks.
+    fn inspect_with_protected_root(
+        plan: CleanupPlan,
+        quarantine_root: &Path,
+        destination: CleanupDestination,
+        limits: PlanLimits,
+        cancellation: &CancellationToken,
+    ) -> Result<Self, PlanPreflightError> {
         limits.validate()?;
         cancelled(cancellation)?;
-        if plan.destination() != CleanupDestination::Quarantine
+        if plan.destination() != destination
             || !plan.assessment().can_confirm()
             || plan.entries().len() > MAX_REQUEST_ENTRIES
         {
@@ -647,8 +665,11 @@ pub use journal::{
     RecoveryEntryReview, RecoveryError, RecoveryLocation, RecoveryRequest, RecoveryReview,
     RestoreAccessBackend, RestoreAttempt, RestoreError, RestoreHistory, RestoreInFlight,
     RestoreOutcome, RestorePreview, RestoreRequest, RestoreState, RetentionAccessBackend,
-    RetentionRequest, UncertainRestoreObservation,
+    RetentionRequest, SystemTrashReport, SystemTrashState, UncertainRestoreObservation,
 };
+
+#[cfg(any(target_os = "macos", test))]
+pub use journal::{SystemTrashBackend, SystemTrashContext, SystemTrashError, SystemTrashRequest};
 
 #[cfg(test)]
 #[path = "filesystem_plan_tests.rs"]

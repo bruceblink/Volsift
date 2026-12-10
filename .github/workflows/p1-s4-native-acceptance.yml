@@ -203,6 +203,21 @@ jobs:
           path: ${{ runner.temp }}/volsift-native-cleanup/
           if-no-files-found: warn
           retention-days: 14
+      - name: Actual native system Trash window
+        run: |
+          python3 docs/qa/p1-s4-native/check-native-cleanup-macos.py \
+            --binary target/release/volsift-desktop \
+            --helper "$RUNNER_TEMP/diskloom-native-a11y" \
+            --picker "$RUNNER_TEMP/volsift-native-picker" \
+            --output "$RUNNER_TEMP/volsift-native-system-trash" --system-trash
+      - name: Preserve native system Trash interaction evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p4-macos-native-system-trash
+          path: ${{ runner.temp }}/volsift-native-system-trash/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Native accessibility window interaction
         run: |
           python3 docs/qa/p1-s4-native/test-native-window-a11y.py
