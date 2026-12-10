@@ -350,9 +350,9 @@ impl DiskloomApp {
                         .id("activity-detail-title")
                         .role(Role::Label)
                         .accessibility_id("activity-detail-title")
-                        .aria_label(entry.kind.label())
+                        .aria_label(entry.title())
                         .text_lg()
-                        .child(entry.kind.label()),
+                        .child(entry.title()),
                 )
                 .child(div().text_color(muted()).child(wall_label(entry.at)))
                 .child(activity_detail_line(
@@ -420,7 +420,7 @@ impl DiskloomApp {
                     .filter(|entry| self.activity_filter.matches(entry))
                     .map(|entry| {
                         let id = entry.id;
-                        let label = format!("{} · {}", entry.kind.label(), wall_label(entry.at));
+                        let label = format!("{} · {}", entry.title(), wall_label(entry.at));
                         v_flex()
                             .w_full()
                             .min_w(px(0.0))
@@ -433,7 +433,7 @@ impl DiskloomApp {
                                 Button::new(format!("activity-detail-{id}"))
                                     .accessibility_id(format!("activity-detail-{id}"))
                                     .ghost()
-                                    .label(format!("查看详情 · {}", entry.kind.label()))
+                                    .label(format!("查看详情 · {}", entry.title()))
                                     .semantic_click(
                                         true,
                                         cx.listener(move |this, _, _, cx| {

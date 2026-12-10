@@ -81,7 +81,7 @@ pub(super) enum ActivityKind {
         any(target_os = "linux", target_os = "macos"),
         not(feature = "mas-sandbox")
     ))]
-    CleanupResult(AuditOutcome),
+    CleanupResult(AuditOutcome, &'static str),
     #[cfg(all(
         any(target_os = "linux", target_os = "macos"),
         not(feature = "mas-sandbox")
@@ -144,7 +144,7 @@ impl ActivityKind {
                 any(target_os = "linux", target_os = "macos"),
                 not(feature = "mas-sandbox")
             ))]
-            Self::CleanupResult(outcome) => outcome.label(),
+            Self::CleanupResult(outcome, _) => outcome.label(),
             #[cfg(all(
                 any(target_os = "linux", target_os = "macos"),
                 not(feature = "mas-sandbox")
@@ -165,6 +165,17 @@ pub(super) struct ActivityEntry {
 }
 
 impl ActivityEntry {
+    pub(super) fn title(&self) -> String {
+        #[cfg(all(
+            any(target_os = "linux", target_os = "macos"),
+            not(feature = "mas-sandbox")
+        ))]
+        if let ActivityKind::CleanupResult(outcome, action) = self.kind {
+            return format!("{action} · {}", outcome.label());
+        }
+        self.kind.label().to_owned()
+    }
+
     pub(super) fn new(
         kind: ActivityKind,
         message: String,

@@ -560,6 +560,7 @@ impl DiskloomApp {
                             .update(cx, |this, cx| {
                                 if this.direct_job_current(token) && !ui_cancel.is_cancelled() {
                                     this.active_page = "cleanup".to_owned();
+                                    this.clear_activity_confirm = None;
                                     this.cleanup_execution.status = Some("等待独立确认".to_owned());
                                     this.cleanup_execution.direct.confirmation = Some(prompt);
                                     cx.notify();
@@ -600,7 +601,13 @@ impl DiskloomApp {
             return;
         }
         self.record_direct_activity(
-            ActivityKind::CleanupResult(output.audit_outcome),
+            ActivityKind::CleanupResult(
+                output.audit_outcome,
+                self.cleanup_execution
+                    .direct
+                    .audit_action
+                    .unwrap_or("清理相关任务"),
+            ),
             output.status.clone(),
         );
         self.cleanup_execution.running = false;
@@ -710,7 +717,7 @@ mod tests {
         let event = app.activity.last().unwrap();
         assert_eq!(
             event.kind,
-            ActivityKind::CleanupResult(AuditOutcome::Uncertain)
+            ActivityKind::CleanupResult(AuditOutcome::Uncertain, "同卷隔离")
         );
         assert_eq!(event.task, Some(job));
         assert_eq!(event.operation, Some(op));

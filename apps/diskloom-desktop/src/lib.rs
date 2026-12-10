@@ -548,7 +548,7 @@ impl DiskloomApp {
     }
 
     fn confirm_clear_activity(&mut self, token: Uuid) {
-        if self.clear_activity_confirm == Some(token) {
+        if self.active_page == "activity" && self.clear_activity_confirm == Some(token) {
             self.clear_activity_history();
         }
     }

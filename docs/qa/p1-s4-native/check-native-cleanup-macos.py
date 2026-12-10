@@ -379,8 +379,10 @@ def run(binary, helper, picker, output, system_trash=False):
                 require(not any(node["id"] == "activity-detail-operation" for node in snapshot()),
                         "Scan result confused with cleanup operation")
                 invoke("activity-filter-cleanup")
-                invoke(activity_button("已验证结果"))
-                wait("activity-detail-title", "已验证结果")
+                audit_label = "系统回收站 · 已验证结果" if system_trash else "恢复单项 · 已验证结果"
+                invoke(activity_button(audit_label))
+                wait("activity-detail-title", audit_label)
+                wait("activity-detail-message", "已验证移入系统回收站" if system_trash else "已验证恢复")
                 wait("activity-detail-task", "任务编号：")
                 wait("activity-detail-operation", operation)
                 require(any(node["id"] == "activity-open-cleanup-history" for node in snapshot()),

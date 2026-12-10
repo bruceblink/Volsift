@@ -757,6 +757,7 @@ fn activity_filters_and_detail_ids_do_not_change_report_or_select_evicted_event(
 #[test]
 fn activity_clear_requires_live_confirmation_and_does_not_remove_new_events() {
     let mut app = DiskloomApp::new();
+    app.active_page = "activity".to_owned();
     app.select_root(PathBuf::from("/fixture/root"));
     app.request_clear_activity();
     let expired = app.clear_activity_confirm.unwrap();
@@ -770,6 +771,12 @@ fn activity_clear_requires_live_confirmation_and_does_not_remove_new_events() {
     let current = app.clear_activity_confirm.unwrap();
     app.confirm_clear_activity(expired);
     assert_eq!(app.activity.len(), 2);
+    app.active_page = "cleanup".to_owned();
+    app.confirm_clear_activity(current);
+    assert_eq!(app.activity.len(), 2);
+    app.active_page = "activity".to_owned();
+    app.request_clear_activity();
+    let current = app.clear_activity_confirm.unwrap();
     app.confirm_clear_activity(current);
     assert!(app.activity.is_empty());
     assert_eq!(app.warnings, 1);
