@@ -768,26 +768,19 @@ impl DiskloomApp {
         body: impl IntoElement,
         controls: Option<AnyElement>,
     ) -> AnyElement {
-        let scroll = v_flex()
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .min_w(px(0.0))
-            .pr(px(10.0))
-            .pb(px(16.0))
-            .child(body);
+        // Findings owns one tracked scroll container with direct report
+        // rows. Do not add a second scrolling parent around those rows.
         let scroll = if self.active_page == "findings" {
-            scroll
-                .id(format!(
-                    "page-scroll-findings-{}",
-                    self.findings_browser.scroll_revision
-                ))
-                .overflow_y_scroll()
-                .track_scroll(&self.findings_scroll)
-                .vertical_scrollbar(&self.findings_scroll)
-                .into_any_element()
+            body.into_any_element()
         } else {
-            scroll
+            v_flex()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .min_w(px(0.0))
+                .pr(px(10.0))
+                .pb(px(16.0))
+                .child(body)
                 .overflow_y_scrollbar()
                 .id(if self.active_page == "cleanup" {
                     format!(

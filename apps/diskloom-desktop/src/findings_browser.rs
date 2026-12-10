@@ -260,6 +260,13 @@ impl FindingsBrowser {
         rows.get(next).copied()
     }
 
+    /// The applied-query banner, when present, is one direct child before
+    /// the cards in the findings scroll container.
+    pub(super) fn scroll_item_index(&self, index: usize) -> Option<usize> {
+        let position = self.page_indices().iter().position(|&row| row == index)?;
+        Some(position + usize::from(!self.filter.query.is_empty()))
+    }
+
     pub(super) fn move_page(&mut self, delta: isize) {
         let page = self
             .page
@@ -392,6 +399,28 @@ mod tests {
         browser.cycle_sort();
         browser.refresh(&report);
         assert_eq!(browser.adjacent_index(0, true), Some(2));
+    }
+
+    #[test]
+    fn scroll_index_uses_current_page_order_and_accounts_for_query_banner() {
+        let report: Vec<_> = (0..23)
+            .map(|i| finding(format!("/fixture/{i}"), i, CATEGORIES[0]))
+            .collect();
+        let mut browser = FindingsBrowser::default();
+        browser.refresh(&report);
+        assert_eq!(browser.scroll_item_index(22), Some(0));
+        assert_eq!(browser.scroll_item_index(3), Some(19));
+        assert_eq!(browser.scroll_item_index(2), None);
+        browser.move_page(1);
+        assert_eq!(browser.scroll_item_index(2), Some(0));
+        browser.set_query("fixture");
+        browser.refresh(&report);
+        assert_eq!(browser.scroll_item_index(22), Some(1));
+        assert_eq!(browser.scroll_item_index(3), Some(20));
+        assert_eq!(browser.scroll_item_index(2), None);
+        browser.set_query("missing");
+        browser.refresh(&report);
+        assert_eq!(browser.scroll_item_index(22), None);
     }
 
     #[test]

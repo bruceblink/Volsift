@@ -6,6 +6,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::Input,
+    scroll::ScrollableElement,
     v_flex,
 };
 use gpui_kit::{
@@ -80,16 +81,13 @@ impl DiskloomApp {
         )
     }
 
-    fn findings_key_down(
+    pub(super) fn findings_key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.modifiers.modified()
-            || self.active_page != "findings"
-            || window.has_active_sheet(cx)
-        {
+        if self.active_page != "findings" || window.has_active_sheet(cx) {
             return;
         }
         let down = match event.keystroke.key.as_str() {
@@ -97,7 +95,19 @@ impl DiskloomApp {
             "down" => true,
             _ => return,
         };
-        let Some(current) = self.focused_finding_target(window) else {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let current = self.focused_finding_target(window);
+        #[cfg(feature = "ui-acceptance")]
+        if super::semantic_button::trace_enabled() {
+            eprintln!(
+                "P7_FINDINGS_KEY key={} current={:?}",
+                event.keystroke.key,
+                current.as_ref().map(DetailTarget::index)
+            );
+        }
+        let Some(current) = current else {
             return;
         };
         if !self.detail_target_is_current(&current) {
@@ -106,14 +116,52 @@ impl DiskloomApp {
         // Do not allow an arrow at the page boundary to scroll a parent or
         // change selection. Explicit pagination remains the only page change.
         if let Some(index) = self.findings_browser.adjacent_index(current.index(), down)
+            && let Some(item) = self.findings_browser.scroll_item_index(index)
             && let Some(next) = self.current_finding_target(index)
             && self.detail_target_is_current(&next)
         {
+            // The cards are direct scroll children. Resolve their actual
+            // current-frame bounds in GPUI prepaint instead of using an
+            // asynchronous anchor whose origin can belong to an old frame.
+            self.findings_scroll.scroll_to_item(item);
             next.focus.focus(window, cx);
-            if let Some(anchor) = &next.anchor {
-                anchor.scroll_to(window, cx);
-            }
+            cx.notify();
             window.refresh();
+
+            // On macOS publish the updated native focus after event dispatch
+            // and entity effects, as for the existing native AX click path.
+            // Never send a second key or restore a stale focus target.
+            #[cfg(target_os = "macos")]
+            {
+                let app = cx.weak_entity();
+                window.defer(cx, move |window, cx| {
+                    let Some(app) = app.upgrade() else {
+                        return;
+                    };
+                    if window.has_active_sheet(cx)
+                        || !app.read(cx).detail_target_is_current(&next)
+                        || !next.focus.is_focused(window)
+                    {
+                        return;
+                    }
+                    window.refresh();
+                    if window.is_a11y_active() {
+                        window.draw(cx).clear(cx);
+                    }
+                    #[cfg(feature = "ui-acceptance")]
+                    if super::semantic_button::trace_enabled() {
+                        eprintln!(
+                            "P7_FINDINGS_KEY_FRAME target={} focused={}",
+                            next.index(),
+                            next.focus.is_focused(window)
+                        );
+                    }
+                });
+            }
+            #[cfg(feature = "ui-acceptance")]
+            if super::semantic_button::trace_enabled() {
+                eprintln!("P7_FINDINGS_KEY_MOVE target={index} scroll_item={item}");
+            }
         }
         window.prevent_default();
         cx.stop_propagation();
@@ -337,7 +385,29 @@ impl DiskloomApp {
             .w_full()
             .min_w(px(0.0))
             .gap(px(12.0))
-            .on_key_down(cx.listener(Self::findings_key_down));
+            .flex_1()
+            .min_h(px(0.0))
+            .pr(px(10.0))
+            .pb(px(16.0));
+        if !self.findings_browser.filter().query.is_empty() {
+            list = list.child(
+                v_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap(px(8.0))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .text_color(muted())
+                            .whitespace_normal()
+                            .child("已应用搜索："),
+                    )
+                    .child(selectable_text(
+                        "applied-query".to_owned(),
+                        self.findings_browser.filter().query.clone(),
+                    )),
+            );
+        }
         if self.findings.is_empty() {
             list = list.child(
                 div()
@@ -369,36 +439,27 @@ impl DiskloomApp {
                             index,
                             self.selected_finding == Some(index),
                         )
+                        .flex_shrink_0()
                         .child(
                             h_flex()
                                 .flex_wrap()
                                 .gap(px(8.0))
                                 .child(
-                                    div()
-                                        .id(format!("finding-anchor-{index}"))
-                                        .anchor_scroll(target.anchor.clone())
-                                        .child(
-                                            Button::new(format!("finding-{index}"))
-                                                .accessibility_id(format!("finding-detail-{index}"))
-                                                .track_focus(&target.focus)
-                                                .accessibility_label(format!(
-                                                    "查看详情：{}",
-                                                    super::path_text::PathText::new(&finding.path)
-                                                        .text
-                                                ))
-                                                .ghost()
-                                                .h(px(40.0))
-                                                .label("查看详情")
-                                                .semantic_click(
-                                                    true,
-                                                    cx.listener(move |this, _, window, cx| {
-                                                        this.open_finding_detail(
-                                                            target.clone(),
-                                                            window,
-                                                            cx,
-                                                        )
-                                                    }),
-                                                ),
+                                    Button::new(format!("finding-{index}"))
+                                        .accessibility_id(format!("finding-detail-{index}"))
+                                        .track_focus(&target.focus)
+                                        .accessibility_label(format!(
+                                            "查看详情：{}",
+                                            super::path_text::PathText::new(&finding.path).text
+                                        ))
+                                        .ghost()
+                                        .h(px(40.0))
+                                        .label("查看详情")
+                                        .semantic_click(
+                                            true,
+                                            cx.listener(move |this, _, window, cx| {
+                                                this.open_finding_detail(target.clone(), window, cx)
+                                            }),
                                         ),
                                 )
                                 .child(copy_path_button(format!("finding-copy-{index}"), finding))
@@ -425,26 +486,10 @@ impl DiskloomApp {
                 },
             ));
         }
-        if !self.findings_browser.filter().query.is_empty() {
-            v_flex()
-                .w_full()
-                .min_w(px(0.0))
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_color(muted())
-                        .whitespace_normal()
-                        .child("已应用搜索："),
-                )
-                .child(selectable_text(
-                    "applied-query".to_owned(),
-                    self.findings_browser.filter().query.clone(),
-                ))
-                .child(list)
-                .into_any_element()
-        } else {
-            list.into_any_element()
-        }
+        list.overflow_y_scroll()
+            .track_scroll(&self.findings_scroll)
+            .vertical_scrollbar(&self.findings_scroll)
+            .into_any_element()
     }
 
     pub(super) fn select_finding_for_detail(

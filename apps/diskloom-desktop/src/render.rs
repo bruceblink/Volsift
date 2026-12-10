@@ -55,6 +55,10 @@ impl Render for DiskloomApp {
             .bg(canvas())
             .text_color(text_primary())
             .text_size(px(14.0))
+            // Handle row arrows before nested scroll controls can consume
+            // them. The handler requires the actual current detail-button
+            // focus, so input fields and other controls retain their keys.
+            .capture_key_down(cx.listener(Self::findings_key_down))
             .on_key_down(cx.listener(Self::handle_escape))
             .child(sidebar(self, compact, cx))
             .child(
