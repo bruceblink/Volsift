@@ -1,12 +1,16 @@
 //! Frozen review, separate local execution confirmation and durable recovery UI.
 
+use super::semantic_button::SemanticClick;
 use diskloom_core::cleanup::{CleanupDestination, CleanupIssue};
 use gpui_kit::component::{
     Disableable as _, Selectable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
-use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui_kit::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, div, px,
+};
 
 use super::finding_list::{copy_path_button, finding_card, selectable_text};
 use super::overview::format_logical_bytes;
@@ -111,6 +115,11 @@ impl DiskloomApp {
         if let Some(execution_status) = self.cleanup_execution.status_label() {
             summary = summary.child(
                 div()
+                    .id("cleanup-execution-status")
+                    .role(Role::Label)
+                    .accessibility_id("cleanup-execution-status")
+                    .aria_label(execution_status.clone())
+                    .aria_value(execution_status.clone())
                     .text_color(warning())
                     .whitespace_normal()
                     .child(execution_status),
@@ -126,14 +135,18 @@ impl DiskloomApp {
             .enumerate()
             .map(|(index, target)| {
                 Button::new(format!("cleanup-destination-{index}"))
+                    .accessibility_id(format!("cleanup-destination-{index}"))
                     .ghost()
                     .selected(destination == target)
                     .disabled(self.cleanup_execution.running)
                     .label(destination_label(target))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_cleanup_destination(target);
-                        cx.notify();
-                    }))
+                    .semantic_click(
+                        !self.cleanup_execution.running,
+                        cx.listener(move |this, _, _, cx| {
+                            this.set_cleanup_destination(target);
+                            cx.notify();
+                        }),
+                    )
             }),
         );
         let mut body = v_flex()
@@ -163,20 +176,22 @@ impl DiskloomApp {
                     .gap(px(8.0))
                     .child(
                         Button::new("cleanup-show-all")
+                    .accessibility_id("cleanup-show-all")
                             .ghost()
                             .selected(!self.cleanup_review.selected_only)
                             .label(format!("全部候选 {} 项", self.findings.len()))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .semantic_click(true, cx.listener(|this, _, _, cx| {
                                 this.set_cleanup_selected_only(false);
                                 cx.notify();
                             })),
                     )
                     .child(
                         Button::new("cleanup-show-selected")
+                    .accessibility_id("cleanup-show-selected")
                             .ghost()
                             .selected(self.cleanup_review.selected_only)
                             .label(format!("仅已选 {} 项", assessment.selected_count))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .semantic_click(true, cx.listener(|this, _, _, cx| {
                                 this.set_cleanup_selected_only(true);
                                 cx.notify();
                             })),
@@ -206,6 +221,7 @@ impl DiskloomApp {
                             .gap(px(8.0))
                             .child(
                                 Button::new(format!("cleanup-item-{index}"))
+                                    .accessibility_id(format!("cleanup-item-{index}"))
                                     .ghost()
                                     .h(px(40.0))
                                     .disabled(self.cleanup_execution.running)
@@ -214,9 +230,12 @@ impl DiskloomApp {
                                     } else {
                                         "加入预览"
                                     })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.toggle_cleanup_item(index, cx);
-                                    })),
+                                    .semantic_click(
+                                        !self.cleanup_execution.running,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.toggle_cleanup_item(index, cx);
+                                        }),
+                                    ),
                             )
                             .child(copy_path_button(format!("cleanup-copy-{index}"), finding)),
                     ),
@@ -250,27 +269,39 @@ impl DiskloomApp {
         }
         let execution_control = if self.cleanup_execution.running {
             Button::new("cancel-cleanup-execution")
+                .accessibility_id("cancel-cleanup-execution")
                 .ghost()
                 .label("取消清理")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.cancel_cleanup_execution();
-                    cx.notify();
-                }))
+                .semantic_click(
+                    self.cleanup_execution.running,
+                    cx.listener(|this, _, _, cx| {
+                        this.cancel_cleanup_execution();
+                        cx.notify();
+                    }),
+                )
         } else if self.cleanup_execution.rescan_required {
             Button::new("rescan-after-cleanup")
+                .accessibility_id("rescan-after-cleanup")
                 .primary()
                 .label("重新扫描已清理目录")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.request_cleanup_rescan(window, cx);
-                }))
+                .semantic_click(
+                    !self.cleanup_execution.running && self.cleanup_execution.rescan_required,
+                    cx.listener(|this, _, window, cx| {
+                        this.request_cleanup_rescan(window, cx);
+                    }),
+                )
         } else {
             Button::new("execute-cleanup")
+                .accessibility_id("execute-cleanup")
                 .primary()
                 .disabled(!self.cleanup_execution_can_start())
                 .label("选择目录并准备隔离")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.begin_cleanup_execution(cx);
-                }))
+                .semantic_click(
+                    self.cleanup_execution_can_start(),
+                    cx.listener(|this, _, window, cx| {
+                        this.begin_cleanup_execution(window, cx);
+                    }),
+                )
         };
         let controls = v_flex()
             .flex_shrink_0()
@@ -281,6 +312,7 @@ impl DiskloomApp {
                     .gap(px(8.0))
                     .child(
                         Button::new("begin-cleanup-review")
+                            .accessibility_id("begin-cleanup-review")
                             .primary()
                             .disabled(!can_review)
                             .label(if confirmed {
@@ -288,32 +320,44 @@ impl DiskloomApp {
                             } else {
                                 "复核所选清单"
                             })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.begin_cleanup_review();
-                                cx.notify();
-                            })),
+                            .semantic_click(
+                                can_review,
+                                cx.listener(|this, _, _, cx| {
+                                    this.begin_cleanup_review();
+                                    cx.notify();
+                                }),
+                            ),
                     )
                     .children(confirmed.then(|| {
                         Button::new("revoke-cleanup-review")
+                            .accessibility_id("revoke-cleanup-review")
                             .ghost()
                             .disabled(self.cleanup_execution.running)
                             .label("撤销复核")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.cancel_cleanup_review();
-                                cx.notify();
-                            }))
+                            .semantic_click(
+                                !self.cleanup_execution.running,
+                                cx.listener(|this, _, _, cx| {
+                                    this.cancel_cleanup_review();
+                                    cx.notify();
+                                }),
+                            )
                     }))
                     .child(
                         Button::new("clear-cleanup-selection")
+                            .accessibility_id("clear-cleanup-selection")
                             .ghost()
                             .disabled(
                                 self.cleanup_execution.running || self.cleanup_selected.is_empty(),
                             )
                             .label("清空选择")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.clear_cleanup_selection();
-                                cx.notify();
-                            })),
+                            .semantic_click(
+                                !self.cleanup_execution.running
+                                    && !self.cleanup_selected.is_empty(),
+                                cx.listener(|this, _, _, cx| {
+                                    this.clear_cleanup_selection();
+                                    cx.notify();
+                                }),
+                            ),
                     )
                     .child(execution_control),
             )
@@ -395,22 +439,30 @@ impl DiskloomApp {
                     .gap(px(8.0))
                     .child(
                         Button::new("cancel-cleanup-review")
+                            .accessibility_id("cancel-cleanup-review")
                             .ghost()
                             .label("返回修改清单")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.cancel_cleanup_review();
-                                cx.notify();
-                            })),
+                            .semantic_click(
+                                !self.cleanup_execution.running,
+                                cx.listener(|this, _, _, cx| {
+                                    this.cancel_cleanup_review();
+                                    cx.notify();
+                                }),
+                            ),
                     )
                     .child(
                         Button::new("confirm-cleanup-review")
+                            .accessibility_id("confirm-cleanup-review")
                             .primary()
                             .disabled(!current)
                             .label("确认已复核（仅预览）")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.confirm_cleanup_review(token);
-                                cx.notify();
-                            })),
+                            .semantic_click(
+                                current,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.confirm_cleanup_review(token);
+                                    cx.notify();
+                                }),
+                            ),
                     ),
             )
             .child(self.cleanup_pagination(cx));
@@ -435,23 +487,31 @@ impl DiskloomApp {
             )))
             .child(
                 Button::new("cleanup-prev")
+                    .accessibility_id("cleanup-prev")
                     .ghost()
                     .label("上一页")
                     .disabled(self.cleanup_page_number() == 1)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.move_cleanup_page(-1);
-                        cx.notify();
-                    })),
+                    .semantic_click(
+                        self.cleanup_page_number() != 1,
+                        cx.listener(|this, _, _, cx| {
+                            this.move_cleanup_page(-1);
+                            cx.notify();
+                        }),
+                    ),
             )
             .child(
                 Button::new("cleanup-next")
+                    .accessibility_id("cleanup-next")
                     .ghost()
                     .label("下一页")
                     .disabled(self.cleanup_page_number() == self.cleanup_page_count())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.move_cleanup_page(1);
-                        cx.notify();
-                    })),
+                    .semantic_click(
+                        self.cleanup_page_number() != self.cleanup_page_count(),
+                        cx.listener(|this, _, _, cx| {
+                            this.move_cleanup_page(1);
+                            cx.notify();
+                        }),
+                    ),
             )
             .into_any_element()
     }
@@ -473,10 +533,16 @@ impl DiskloomApp {
             .expect("live confirmation job");
         let body = v_flex().w_full().min_w(px(0.0)).gap(px(12.0)).children(
             prompt.lines.iter().enumerate().map(|(index, line)| {
-                selectable_text(
-                    format!("direct-confirmation-line-{job}-{index}"),
-                    line.clone(),
-                )
+                div()
+                    .id(format!("direct-confirmation-line-{job}-{index}"))
+                    .role(Role::Label)
+                    .accessibility_id(format!("direct-confirmation-line-{index}"))
+                    .aria_label(line.clone())
+                    .aria_value(line.clone())
+                    .child(selectable_text(
+                        format!("direct-confirmation-text-{job}-{index}"),
+                        line.clone(),
+                    ))
             }),
         );
         let controls = h_flex()
@@ -484,19 +550,27 @@ impl DiskloomApp {
             .gap(px(8.0))
             .child(
                 Button::new("decline-direct-cleanup")
+                    .accessibility_id("decline-direct-cleanup")
                     .ghost()
                     .label("取消本次操作")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.answer_cleanup_confirmation(job, false, cx);
-                    })),
+                    .semantic_click(
+                        true,
+                        cx.listener(move |this, _, _, cx| {
+                            this.answer_cleanup_confirmation(job, false, cx);
+                        }),
+                    ),
             )
             .child(
                 Button::new("approve-direct-cleanup")
+                    .accessibility_id("approve-direct-cleanup")
                     .primary()
                     .label(prompt.action)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.answer_cleanup_confirmation(job, true, cx);
-                    })),
+                    .semantic_click(
+                        true,
+                        cx.listener(move |this, _, _, cx| {
+                            this.answer_cleanup_confirmation(job, true, cx);
+                        }),
+                    ),
             );
         self.panel(
             prompt.title,
@@ -516,17 +590,36 @@ impl DiskloomApp {
             .child(div().text_lg().child("持久清理收据与恢复"))
             .child(div().whitespace_normal().text_color(muted())
                 .child("读取历史不会移动文件。恢复需要重新选择两个原始目录、复核实际位置，再独立确认单项恢复。"))
-            .child(Button::new("load-direct-history").ghost().label("读取历史收据")
-                .disabled(!available).on_click(cx.listener(|this, _, _, cx| this.load_cleanup_history(cx))));
+            .child(Button::new("load-direct-history")
+                    .accessibility_id("load-direct-history").ghost().label("读取历史收据")
+                .disabled(!available).semantic_click(available, cx.listener(|this, _, window, cx| this.load_cleanup_history(window, cx))));
+        if let Some(path) = state.store_path() {
+            let label = format!("私有收据目录：{}", PathText::new(&path).text);
+            history = history.child(
+                div()
+                    .id("direct-store-path")
+                    .role(Role::Label)
+                    .accessibility_id("direct-store-path")
+                    .aria_label(label.clone())
+                    .aria_value(label.clone())
+                    .whitespace_normal()
+                    .text_color(muted())
+                    .child(label),
+            );
+        }
         for id in &state.history_ids {
             let id = *id;
             history = history.child(
                 Button::new(format!("inspect-direct-{id}"))
+                    .accessibility_id(format!("inspect-direct-{id}"))
                     .ghost()
                     .disabled(!available)
                     .label(format!("查看操作 {id}"))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.inspect_cleanup_history(id, cx)),
+                    .semantic_click(
+                        available,
+                        cx.listener(move |this, _, window, cx| {
+                            this.inspect_cleanup_history(id, window, cx)
+                        }),
                     ),
             );
         }
@@ -562,10 +655,14 @@ impl DiskloomApp {
             }
             history = history.child(
                 Button::new("review-direct-recovery")
+                    .accessibility_id("review-direct-recovery")
                     .ghost()
                     .label("重新选择目录并复核恢复位置")
                     .disabled(!available)
-                    .on_click(cx.listener(|this, _, _, cx| this.begin_recovery_review(cx))),
+                    .semantic_click(
+                        available,
+                        cx.listener(|this, _, window, cx| this.begin_recovery_review(window, cx)),
+                    ),
             );
         }
         if let Some(review) = &state.review {
@@ -607,12 +704,16 @@ impl DiskloomApp {
                 if next.contains(&index) {
                     row = row.child(
                         Button::new(format!("prepare-direct-restore-{index}"))
+                            .accessibility_id(format!("prepare-direct-restore-{index}"))
                             .ghost()
                             .label("准备恢复这一项")
                             .disabled(!available)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.begin_direct_restore(index, cx)
-                            })),
+                            .semantic_click(
+                                available,
+                                cx.listener(move |this, _, window, cx| {
+                                    this.begin_direct_restore(index, window, cx)
+                                }),
+                            ),
                     );
                 }
                 history = history.child(row);

@@ -37,6 +37,18 @@ pub(super) struct DirectUi {
     pub(super) history_ids: Vec<Uuid>,
 }
 
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    not(feature = "mas-sandbox")
+))]
+impl DirectUi {
+    pub(super) fn store_path(&self) -> Option<PathBuf> {
+        self.home
+            .as_ref()
+            .map(|home| home.join(".volsift-cleanup-v1"))
+    }
+}
+
 pub(super) struct CleanupExecution {
     pub(super) running: bool,
     pub(super) cancellation: Option<CancellationToken>,
@@ -141,7 +153,11 @@ impl DiskloomApp {
         self.cleanup_execution.running
     }
 
-    pub(super) fn begin_cleanup_execution(&mut self, _cx: &mut Context<Self>) {
+    pub(super) fn begin_cleanup_execution(
+        &mut self,
+        _window: &gpui_kit::Window,
+        _cx: &mut Context<Self>,
+    ) {
         #[cfg(all(
             any(target_os = "linux", target_os = "macos"),
             not(feature = "mas-sandbox")
@@ -165,6 +181,7 @@ impl DiskloomApp {
                     id: Uuid::new_v4(),
                     request: Box::new(request),
                 },
+                _window,
                 _cx,
             );
         }
@@ -225,20 +242,33 @@ impl DiskloomApp {
             && self.cleanup_execution.direct.home.is_some()
     }
 
-    pub(super) fn load_cleanup_history(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_cleanup_history(
+        &mut self,
+        window: &gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.direct_action_available() {
-            self.start_direct_job(Job::List, cx);
+            self.start_direct_job(Job::List, window, cx);
         }
     }
 
-    pub(super) fn inspect_cleanup_history(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    pub(super) fn inspect_cleanup_history(
+        &mut self,
+        id: Uuid,
+        window: &gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.direct_action_available() && self.cleanup_execution.direct.history_ids.contains(&id)
         {
-            self.start_direct_job(Job::Inspect(id), cx);
+            self.start_direct_job(Job::Inspect(id), window, cx);
         }
     }
 
-    pub(super) fn begin_recovery_review(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn begin_recovery_review(
+        &mut self,
+        window: &gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.direct_action_available() {
             return;
         }
@@ -249,11 +279,16 @@ impl DiskloomApp {
             .as_ref()
             .map(JournalReport::operation_id)
         {
-            self.start_direct_job(Job::Review(id), cx);
+            self.start_direct_job(Job::Review(id), window, cx);
         }
     }
 
-    pub(super) fn begin_direct_restore(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn begin_direct_restore(
+        &mut self,
+        index: usize,
+        window: &gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.direct_action_available() {
             return;
         }
@@ -266,7 +301,7 @@ impl DiskloomApp {
             RestoreRequest::continuation(cleanup_direct::key(), review, index)
         };
         match request {
-            Ok(request) => self.start_direct_job(Job::Restore(Box::new(request)), cx),
+            Ok(request) => self.start_direct_job(Job::Restore(Box::new(request)), window, cx),
             Err(error) => {
                 self.cleanup_execution.status = Some(format!("恢复未启动：{error}"));
                 cx.notify();
@@ -304,13 +339,14 @@ impl DiskloomApp {
         cx.notify();
     }
 
-    fn start_direct_job(&mut self, job: Job, cx: &mut Context<Self>) {
+    fn start_direct_job(&mut self, job: Job, window: &gpui_kit::Window, cx: &mut Context<Self>) {
         if !self.direct_action_available() {
             return;
         }
         let Some(home) = self.cleanup_execution.direct.home.clone() else {
             return;
         };
+        let window = window.window_handle();
         let token = Uuid::new_v4();
         let operation = job.operation();
         let mutates = job.mutates();
@@ -412,14 +448,23 @@ impl DiskloomApp {
                             receiver.close();
                             break;
                         }
+                        // The independent confirmation arrives from a worker,
+                        // outside the native pointer/AX dispatch. Publish the
+                        // same real frame used by the scan completion path.
+                        super::scan_state::publish_scan_finished_frame(window, cx);
                     }
                 }
             }
             let output = worker.await;
-            let _ = this.update(cx, |this, cx| {
-                this.finish_direct_job(token, mutates, output);
-                cx.notify();
-            });
+            if this
+                .update(cx, |this, cx| {
+                    this.finish_direct_job(token, mutates, output);
+                    cx.notify();
+                })
+                .is_ok()
+            {
+                super::scan_state::publish_scan_finished_frame(window, cx);
+            }
         })
         .detach();
         cx.notify();

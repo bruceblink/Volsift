@@ -13,6 +13,7 @@ use gpui_kit::{
 
 use super::overview::{OverviewSummary, candidate_legend};
 use super::path_text::PathText;
+use super::semantic_button::SemanticClick;
 use super::visual::{
     border, brand_cyan, capacity_gradient, muted, success, surface, surface_raised, warning,
 };
@@ -274,7 +275,10 @@ impl DiskloomApp {
             )
             .accessibility_label(spoken)
             .disabled(!self.can_choose_directory())
-            .on_click(cx.listener(|this, _, _, cx| this.choose_directory(cx)));
+            .semantic_click(
+                self.can_choose_directory(),
+                cx.listener(|this, _, _, cx| this.choose_directory(cx)),
+            );
         let mut row = h_flex()
             .w_full()
             .min_w(px(0.0))

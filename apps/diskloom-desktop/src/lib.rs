@@ -463,6 +463,7 @@ impl DiskloomApp {
         }
         self.invalidate_cleanup_review();
         self.choosing_directory = true;
+        let window = cx.active_window();
         cx.notify();
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -472,21 +473,27 @@ impl DiskloomApp {
         });
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
-            let _ = this.update(cx, |this, cx| {
-                this.choosing_directory = false;
-                match result {
-                    Ok(Ok(Some(paths))) => {
-                        if let Some(path) = paths.into_iter().next() {
-                            // 路径保留原始字节，目录有效性由后台扫描器检查。
-                            this.select_root(path);
+            if this
+                .update(cx, |this, cx| {
+                    this.choosing_directory = false;
+                    match result {
+                        Ok(Ok(Some(paths))) => {
+                            if let Some(path) = paths.into_iter().next() {
+                                // 路径保留原始字节，目录有效性由后台扫描器检查。
+                                this.select_root(path);
+                            }
                         }
+                        Ok(Err(error)) => this.status = format!("目录选择失败：{error}"),
+                        Err(_) => this.status = "目录选择器已关闭，请重新选择目录".to_owned(),
+                        Ok(Ok(None)) => {}
                     }
-                    Ok(Err(error)) => this.status = format!("目录选择失败：{error}"),
-                    Err(_) => this.status = "目录选择器已关闭，请重新选择目录".to_owned(),
-                    Ok(Ok(None)) => {}
-                }
-                cx.notify();
-            });
+                    cx.notify();
+                })
+                .is_ok()
+                && let Some(window) = window
+            {
+                scan_state::publish_scan_finished_frame(window, cx);
+            }
         })
         .detach();
     }

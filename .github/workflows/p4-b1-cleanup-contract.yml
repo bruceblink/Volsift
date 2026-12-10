@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'crates/diskloom-cleanup/**'
+      - 'apps/diskloom-desktop/**'
       - 'docs/qa/p4-b1/**/*.py'
       - 'docs/qa/p4-b1/**/*.sh'
       - 'docs/qa/p4-b1/fixtures/**'

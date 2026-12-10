@@ -185,11 +185,28 @@ jobs:
           cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-desktop --no-default-features --lib
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --no-default-features
           shasum -a 256 target/release/volsift-desktop
+      - name: Actual native cleanup and recovery window
+        run: |
+          swiftc -swift-version 5 docs/qa/p1-s4-native/native-a11y-macos.swift -o "$RUNNER_TEMP/diskloom-native-a11y"
+          swiftc -swift-version 5 docs/qa/p1-s4-native/native-cleanup-picker-macos.swift -o "$RUNNER_TEMP/volsift-native-picker"
+          VOLSIFT_NATIVE_PICKER_TEST_BINARY="$RUNNER_TEMP/volsift-native-picker" python3 docs/qa/p1-s4-native/test-native-cleanup-macos.py
+          python3 docs/qa/p1-s4-native/check-native-cleanup-macos.py \
+            --binary target/release/volsift-desktop \
+            --helper "$RUNNER_TEMP/diskloom-native-a11y" \
+            --picker "$RUNNER_TEMP/volsift-native-picker" \
+            --output "$RUNNER_TEMP/volsift-native-cleanup"
+      - name: Preserve native cleanup interaction evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p4-b3-macos-native-cleanup
+          path: ${{ runner.temp }}/volsift-native-cleanup/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Native accessibility window interaction
         run: |
           python3 docs/qa/p1-s4-native/test-native-window-a11y.py
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --features ui-acceptance
-          swiftc -swift-version 5 docs/qa/p1-s4-native/native-a11y-macos.swift -o "$RUNNER_TEMP/diskloom-native-a11y"
           python3 docs/qa/p1-s4-native/check-native-window-a11y.py \
             --binary target/release/volsift-desktop \
             --helper "$RUNNER_TEMP/diskloom-native-a11y" \
@@ -204,7 +221,7 @@ jobs:
           retention-days: 14
       - name: Record scope of automated evidence
         run: |
-          echo "Default independent-distribution build/regression, actual mounted-volume boundary and native accessibility fixture. Optional sandbox compatibility, Developer ID signing/notarization, physical input latency and final visual acceptance are separate."
+          echo "Default independent-distribution build/regression, actual mounted-volume boundary, actual default-app native cleanup/restore fixture and separate read-only native accessibility fixture. Optional sandbox compatibility, Developer ID signing/notarization, physical input latency and final visual acceptance are separate."
   windows-native:
     name: Windows native scanner and desktop build
     runs-on: windows-2025
