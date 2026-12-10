@@ -1,6 +1,6 @@
 // Actual NSOpenPanel interaction for the disposable default-app fixture.
 // Uses the runner's existing Accessibility trust. No TCC changes, app-side
-// selection hook, fake picker response, or interaction with another PID.
+// selection hook or fake picker response. Hosted CI uses native\n// session navigation; interactive machines retain PID-only event routing.
 import AppKit
 import ApplicationServices
 import Darwin
@@ -128,17 +128,44 @@ func isNavigationContainer(_ item: AXUIElement) -> Bool {
         (role == kAXWindowRole as String &&
             string(item, kAXSubroleAttribute) == "AXDialog")
 }
+// A hosted macOS runner has a disposable GUI session. PID-posted events
+// reached no Go to Folder UI on the previous run, despite AX trust and
+// foreground focus. Use AppKit's normal session shortcut routing only on
+// that hosted runner, never on a developer's interactive desktop.
+let environment = ProcessInfo.processInfo.environment
+let hostedSession = environment["GITHUB_ACTIONS"] == "true" &&
+    environment["RUNNER_ENVIRONMENT"] == "github-hosted" &&
+    environment["RUNNER_OS"] == "macOS"
+let keyboardRoute = hostedSession ? "hosted-session" : "target-pid"
+
 func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
-    guard foreground() else { fail("Picker lost foreground focus") }
-    guard let source = CGEventSource(stateID: .privateState),
+    guard foreground(), let before = focusedWindow() else {
+        fail("Picker lost foreground focus")
+    }
+    // Only the navigation shortcut and navigation Return may be routed
+    // this way. Paths themselves are still entered on a scoped AX element.
+    guard (code == 5 && flags == [.maskCommand, .maskShift]) ||
+          (code == 36 && flags.isEmpty) else { fail("Unexpected picker key") }
+    guard CGPreflightPostEventAccess() else { fail("Existing keyboard event access required") }
+    guard let source = CGEventSource(stateID: hostedSession ? .combinedSessionState : .privateState),
           let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
           let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
-    else { fail("Unable to create targeted key event") }
+    else { fail("Unable to create picker navigation key event") }
     down.flags = flags
     up.flags = flags
-    // Never post a session-wide or HID event, even when the picker times out.
-    down.postToPid(pid)
-    up.postToPid(pid)
+    // The caller has verified the actual panel or its new focused input.
+    // Recheck the foreground process and window immediately before posting.
+    guard let current = focusedWindow(), CFEqual(current, before) else {
+        fail("Picker changed focus before keyboard event")
+    }
+    if hostedSession {
+        down.post(tap: .cgSessionEventTap)
+        up.post(tap: .cgSessionEventTap)
+    } else {
+        down.postToPid(pid)
+        up.postToPid(pid)
+    }
+    guard foreground() else { fail("Picker lost foreground focus after keyboard event") }
 }
 
 // First prove the focused native panel contains the exact prompt supplied by
@@ -182,7 +209,7 @@ func navigationNodes() -> [AXUIElement] {
     // Only structural diagnostics, not values or titles from the file browser.
     let roles = Dictionary(grouping: added) { string($0, kAXRoleAttribute) }
         .map { "\($0.key)=\($0.value.count)" }.sorted().joined(separator: ",")
-    lastObservation = "target_foreground=true; window_role=\(string(window, kAXRoleAttribute)); app_focus_role=\(focusedRole); new_roles=[\(roles)]; post_event_access=\(CGPreflightPostEventAccess())"
+    lastObservation = "target_foreground=true; window_role=\(string(window, kAXRoleAttribute)); app_focus_role=\(focusedRole); new_roles=[\(roles)]; post_event_access=\(CGPreflightPostEventAccess()); keyboard_route=\(keyboardRoute)"
     return added
 }
 func reportedFocus(_ field: AXUIElement) -> Bool {
