@@ -9,8 +9,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
 
 use super::{
@@ -22,6 +22,53 @@ use super::finding_list::{copy_path_button, finding_card, selectable_text};
 use super::findings_browser::CATEGORIES;
 use super::pages::SIZE_LIMITATION;
 use super::{DiskloomApp, category_label, muted, surface, surface_raised, warning};
+
+// Restore the same live opener after the sheet state has been removed and
+// the entity effects have been applied. The sheet's normal prior-focus
+// mechanism remains in place; this additionally republishes the native
+// focus in the non-modal tree after dismissal. Never focus a stale row or
+// a different/new sheet.
+fn finish_detail_close(
+    app: WeakEntity<DiskloomApp>,
+    target: DetailTarget,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.defer(cx, move |window, cx| {
+        if window.has_active_sheet(cx) {
+            return;
+        }
+        let Some(app) = app.upgrade() else {
+            return;
+        };
+        if !app.read(cx).detail_target_is_current(&target) {
+            return;
+        }
+        #[cfg(feature = "ui-acceptance")]
+        let trace = super::semantic_button::trace_enabled();
+        #[cfg(feature = "ui-acceptance")]
+        if trace {
+            eprintln!(
+                "P7_DETAIL_CLOSE prior_focus={}",
+                target.focus.is_focused(window)
+            );
+        }
+        target.focus.focus(window, cx);
+        window.refresh();
+        #[cfg(target_os = "macos")]
+        if window.is_a11y_active() {
+            window.draw(cx).clear(cx);
+        }
+        #[cfg(feature = "ui-acceptance")]
+        if trace {
+            eprintln!(
+                "P7_DETAIL_CLOSE restored_focus={} sheet={}",
+                target.focus.is_focused(window),
+                window.has_active_sheet(cx)
+            );
+        }
+    });
+}
 
 impl DiskloomApp {
     pub(super) fn findings_page(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -429,11 +476,23 @@ impl DiskloomApp {
             // a sheet. AX and pointer activation do not necessarily focus the
             // opener, so explicitly focus the still-live actual control.
             target.focus.focus(window, cx);
+            let app = app.downgrade();
             window.open_sheet(cx, move |sheet, _, _| {
+                let close_app = app.clone();
+                let close_target = target.clone();
+                let dismiss_app = app.clone();
+                let dismiss_target = target.clone();
                 sheet
                     .title("发现项详情")
                     .size(px(480.0))
-                    .on_close(|_, window, _| window.refresh())
+                    .on_close(move |_, window, cx| {
+                        finish_detail_close(
+                            dismiss_app.clone(),
+                            dismiss_target.clone(),
+                            window,
+                            cx,
+                        );
+                    })
                     .child(
                         finding_card(&finding, "sheet", index, false)
                             .id("finding-detail-sheet")
@@ -446,14 +505,15 @@ impl DiskloomApp {
                                     .ghost()
                                     .h(px(40.0))
                                     .label("关闭详情")
-                                    .semantic_click(true, |_, window, cx| {
+                                    .semantic_click(true, move |_, window, cx| {
+                                        let app = close_app.clone();
+                                        let target = close_target.clone();
                                         // Finish AX dispatch before removing its listener.
-                                        window.defer(cx, |window, cx| {
-                                            window.close_sheet(cx);
-                                            window.refresh();
-                                            #[cfg(target_os = "macos")]
-                                            if window.is_a11y_active() {
-                                                window.draw(cx).clear(cx);
+                                        window.defer(cx, move |window, cx| {
+                                            if window.has_active_sheet(cx) {
+                                                window.close_sheet(cx);
+                                                window.refresh();
+                                                finish_detail_close(app, target, window, cx);
                                             }
                                         });
                                     }),

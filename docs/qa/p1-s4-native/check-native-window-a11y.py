@@ -160,11 +160,17 @@ def run_test(binary, helper, output):
                         nodes = snapshot()
                         if nodes is not None and last_snapshot.get("focused_id") == identifier:
                             require_focused(last_snapshot, identifier)
-                            receipt["events"].append({"native_focus_returned": identifier})
+                            receipt["events"].append({"native_focus_returned": identifier,
+                                                      "focus_observation": last_snapshot.get("focus_observation")})
                             save()
                             return
                         time.sleep(0.2)
-                    raise RuntimeError(f"Native focus did not return to {identifier}: {last_snapshot.get('focused_id')!r}")
+                    receipt["last_focus_observation"] = last_snapshot.get("focus_observation")
+                    (output / "last-tree.json").write_text(
+                        json.dumps(last_snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+                    save()
+                    raise RuntimeError(f"Native focus did not return to {identifier}: {last_snapshot.get('focused_id')!r}; "
+                                       f"observation={last_snapshot.get('focus_observation')!r}")
 
                 # Wait for the real fixture window before requesting its
                 # activation. Never re-activate or retry a product action
