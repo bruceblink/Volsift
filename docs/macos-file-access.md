@@ -514,10 +514,10 @@ printf '%s\n' "$FIXTURE"
 - https://developer.apple.com/app-store/review/guidelines/
 
 
-### P4 原生系统回收站增量（2026-12-10，候选）
+### P4 原生系统回收站增量（2026-12-10，已验收）
 
 首轮默认 macOS 独立分发，单项同卷操作。不同于同卷隔离，回收站最终名称由 Foundation 系统 API 决定；不自行拼接 HOME/.Trash。只允许已存在的标准用户回收站、与源根不重叠且同一挂载边界，无法安全观察时失败关闭。源根再次由真实 picker 选择；冻结报告、候选、规则、元数据和文件身份，独立确认后创建持久 intent，再以短时文件引用 URL 调用原生 trashItemAtURL:resultingItemURL:error:。拒绝普通路径移动、跨卷复制删除、永久删除、自动重试、权限提升、清空回收站和恢复回退。短时文件引用与最终检查减少竞争窗口，但不提供原子身份和路径检查；同 UID 敌对并发改名仍是边界。
 
 独立 `<operation>.trash-v1` 进入已有配置绑定的私有 active 目录，沿用配额、独占文件及逐帧 SHA-256；记录意图和结果，未完成意图或系统调用/观察不确定时不得继续操作。成功必须核对系统返回位置、同卷和同一 inode、原位置缺失及完整候选元数据并 sync；收据仅为历史记录，不是当前权限或恢复凭证。系统回收站收据不得与 quarantine V1/V2 恢复或归档协议混用，应用仅提供只读历史和重新扫描；使用系统回收站恢复。Linux/Windows、mas-sandbox 和 ui-acceptance 不启用原生回收站写入。Apple API 说明：[trashItemAtURL:resultingItemURL:error:](https://developer.apple.com/documentation/foundation/filemanager/trashitem%28at%3Aresultingitemurl%3A%29)。
 
-实际原生验收限定 GitHub 托管 macOS 私有合成夹具；只移动本次测试创建的目录，保留真实返回位置及收据，不访问或删除其他回收站条目。未通过核心和桌面原生验收前，阶段不得登记完成。
+实际原生验收限定 GitHub 托管 macOS 私有合成夹具；只移动本次测试创建的目录，保留真实返回位置及收据，不访问或删除其他回收站条目。核心和桌面原生验收均已通过。PR #52 已合并，最终 head 411c6bc7dbd16579169e4f102b4e3c7ed41bdec2 的[清理契约 CI](https://github.com/bruceblink/Volsift/actions/runs/48483684611) 与[原生 CI](https://github.com/bruceblink/Volsift/actions/runs/48483684656) 六项成功；[实际系统回收站窗口证据](https://github.com/bruceblink/Volsift/actions/runs/48483684656/artifacts/16371866566) 与原隔离恢复回归均通过。P4 以现行单项同卷范围关闭，不代表支持外置卷、批量系统回收站、应用内回收站恢复或额外耐久研究。
