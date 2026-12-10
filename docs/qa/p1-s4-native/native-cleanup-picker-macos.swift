@@ -73,15 +73,24 @@ func focusedWindow() -> AXUIElement? {
     guard foreground() else { return nil }
     return axElement(attribute(app, kAXFocusedWindowAttribute))
 }
+// NSOpenPanel can expose attached sheets outside AXChildren and can keep
+// reporting the original panel as AXFocusedWindow during Go to Folder.
+// Traverse only the launched application's panel, with bounded deduplication.
+func contains(_ nodes: [AXUIElement], _ element: AXUIElement) -> Bool {
+    nodes.contains { CFEqual($0, element) }
+}
 func walk(_ root: AXUIElement, _ predicate: (AXUIElement) -> Bool) -> [AXUIElement] {
+    var seen: [AXUIElement] = []
     var result: [AXUIElement] = []
-    var count = 0
     func visit(_ item: AXUIElement, _ depth: Int) {
-        count += 1
-        guard depth <= 48 && count <= 8192 else { fail("Picker tree budget exceeded") }
+        if contains(seen, item) { return }
+        guard depth <= 48 && seen.count < 8192 else { fail("Picker tree budget exceeded") }
+        seen.append(item)
         if predicate(item) { result.append(item) }
-        for child in attribute(item, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
-            visit(child, depth + 1)
+        for name in [kAXChildrenAttribute as String, "AXSheets"] {
+            for child in attribute(item, name) as? [AXUIElement] ?? [] {
+                visit(child, depth + 1)
+            }
         }
     }
     visit(root, 0)
@@ -93,8 +102,9 @@ func waitFor<T>(_ reason: String, _ predicate: () -> T?) -> T {
         if let result = predicate() { return result }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
     } while ProcessInfo.processInfo.systemUptime < deadline
-    fail("Timed out: \(reason)")
+    fail("Timed out: \(reason); \(lastObservation)")
 }
+var lastObservation = "no native picker observation"
 func button(_ window: AXUIElement) -> AXUIElement? {
     let found = walk(window) {
         string($0, kAXRoleAttribute) == kAXButtonRole as String &&
@@ -103,13 +113,30 @@ func button(_ window: AXUIElement) -> AXUIElement? {
     guard found.count <= 1 else { fail("Ambiguous picker action") }
     return found.first
 }
+func isTextInput(_ item: AXUIElement) -> Bool {
+    let role = string(item, kAXRoleAttribute)
+    guard string(item, kAXSubroleAttribute) != "AXSearchField" else { return false }
+    guard [kAXTextFieldRole as String, kAXComboBoxRole as String,
+           kAXTextAreaRole as String].contains(role) else { return false }
+    var settable = DarwinBoolean(false)
+    return AXUIElementIsAttributeSettable(item, kAXValueAttribute as CFString, &settable) == .success &&
+        settable.boolValue
+}
+func isNavigationContainer(_ item: AXUIElement) -> Bool {
+    let role = string(item, kAXRoleAttribute)
+    return role == kAXSheetRole as String || role == "AXPopover" ||
+        (role == kAXWindowRole as String &&
+            string(item, kAXSubroleAttribute) == "AXDialog")
+}
 func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
     guard foreground() else { fail("Picker lost foreground focus") }
-    guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
-          let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
+    guard let source = CGEventSource(stateID: .privateState),
+          let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+          let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
     else { fail("Unable to create targeted key event") }
     down.flags = flags
     up.flags = flags
+    // Never post a session-wide or HID event, even when the picker times out.
     down.postToPid(pid)
     up.postToPid(pid)
 }
@@ -117,38 +144,96 @@ func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
 // First prove the focused native panel contains the exact prompt supplied by
 // the application. Never send the navigation shortcut to a normal window.
 let panel = waitFor("focused native directory picker with prompt \(prompt)") {
-    guard let window = focusedWindow(), button(window) != nil else { return nil as AXUIElement? }
+    guard let window = focusedWindow(), button(window) != nil,
+          walk(window, {
+              ["overview-choose-directory", "nav-overview", "nav-cleanup"].contains(
+                  string($0, kAXIdentifierAttribute))
+          }).isEmpty else { return nil as AXUIElement? }
     return window
 }
 guard string(panel, kAXRoleAttribute) == kAXWindowRole as String ||
         string(panel, kAXRoleAttribute) == kAXSheetRole as String
 else { fail("Expected an actual native panel") }
-key(5, [.maskCommand, .maskShift]) // Command-Shift-G: Go to Folder.
-let field = waitFor("focused Go to Folder text field") {
-    guard let window = focusedWindow(),
-          let field = axElement(attribute(app, kAXFocusedUIElementAttribute))
-    else { return nil as AXUIElement? }
-    let role = string(field, kAXRoleAttribute)
-    guard role == kAXTextFieldRole as String || role == kAXComboBoxRole as String else { return nil }
-    let matches = walk(window) { CFEqual($0, field) }
-    guard matches.count == 1 else { return nil }
-    return field
+let originalNodes = walk(panel) { _ in true }
+func navigationNodes() -> [AXUIElement] {
+    guard let window = focusedWindow() else {
+        lastObservation = "target_foreground=\(foreground()); focused_window_unavailable"
+        return []
+    }
+    var nodes = walk(panel) { _ in true }
+    // A distinct focused native sheet/dialog may be reported as its own
+    // AX window rather than as a child of the original panel.
+    if !CFEqual(window, panel) {
+        let appWindows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        guard isNavigationContainer(window), !contains(originalNodes, window),
+              contains(nodes, window) || (contains(appWindows, panel) && contains(appWindows, window))
+        else {
+            lastObservation = "focused window is not the verified picker or its navigation dialog"
+            return []
+        }
+        for node in walk(window, { _ in true }) where !contains(nodes, node) {
+            nodes.append(node)
+        }
+    }
+    let added = nodes.filter { !contains(originalNodes, $0) }
+    let focusedRole = axElement(attribute(app, kAXFocusedUIElementAttribute)).map {
+        string($0, kAXRoleAttribute)
+    } ?? "unavailable"
+    // Only structural diagnostics, not values or titles from the file browser.
+    let roles = Dictionary(grouping: added) { string($0, kAXRoleAttribute) }
+        .map { "\($0.key)=\($0.value.count)" }.sorted().joined(separator: ",")
+    lastObservation = "target_foreground=true; window_role=\(string(window, kAXRoleAttribute)); app_focus_role=\(focusedRole); new_roles=[\(roles)]; post_event_access=\(CGPreflightPostEventAccess())"
+    return added
 }
+func reportedFocus(_ field: AXUIElement) -> Bool {
+    if attribute(field, kAXFocusedAttribute) as? Bool == true { return true }
+    var owners = [app, panel]
+    if let window = focusedWindow() { owners.append(window) }
+    return owners.contains { owner in
+        guard let focused = axElement(attribute(owner, kAXFocusedUIElementAttribute)) else {
+            return false
+        }
+        return CFEqual(focused, field)
+    }
+}
+
+key(5, [.maskCommand, .maskShift]) // Command-Shift-G: Go to Folder.
+let field = waitFor("new native Go to Folder path input") {
+    let added = navigationNodes()
+    let inputs = added.filter(isTextInput)
+    let focused = inputs.filter(reportedFocus)
+    guard focused.count <= 1 else { fail("Ambiguous focused picker path inputs") }
+    if let field = focused.first { return field }
+    // Some OS versions expose the focus only inside the attached sheet.
+    // Do not touch an original search field or select among ambiguous inputs.
+    let containers = added.filter(isNavigationContainer)
+    let sheetInputs = inputs.filter { field in
+        containers.contains { contains(walk($0, { _ in true }), field) }
+    }
+    guard sheetInputs.count == 1, let candidate = sheetInputs.first else {
+        return nil as AXUIElement?
+    }
+    guard AXUIElementSetAttributeValue(candidate, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
+          reportedFocus(candidate) else { return nil }
+    return candidate
+}
+guard foreground(), reportedFocus(field), contains(navigationNodes(), field)
+else { fail("Native Go to Folder input lost focus or picker scope") }
 guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, path as CFString) == .success
 else { fail("Unable to enter the fixture path in native Go to Folder") }
 guard string(field, kAXValueAttribute) == path else { fail("Native path entry mismatch") }
+guard foreground(), reportedFocus(field) else { fail("Native path field lost focus before navigation") }
 key(36) // Return: navigate to the specified directory.
 let accept = waitFor("directory picker returned from Go to Folder") {
+    let added = navigationNodes()
     guard let window = focusedWindow(), CFEqual(window, panel),
+          !contains(added, field), !added.contains(where: isNavigationContainer),
           let target = button(window),
           attribute(target, kAXEnabledAttribute) as? Bool != false
     else { return nil as AXUIElement? }
-    // A still-active Go to Folder sheet must not be treated as acceptance.
-    guard walk(window, { string($0, kAXRoleAttribute) == kAXSheetRole as String }).isEmpty
-    else { return nil }
     return target
 }
-guard foreground(),
+guard foreground(), let window = focusedWindow(), CFEqual(window, panel),
       AXUIElementPerformAction(accept, kAXPressAction as CFString) == .success
 else { fail("Native picker acceptance failed") }
 print("selected")
