@@ -663,12 +663,12 @@ impl DiskloomApp {
                     trash_status(receipt.state())
                 )))
                 .child(selectable_text(
-                    "trash-history-source",
+                    "trash-history-source".to_owned(),
                     format!("原位置：{}", PathText::new(&receipt.source()).text),
                 ));
             if let Some(location) = receipt.reported_location() {
                 lines = lines.child(selectable_text(
-                    "trash-history-location",
+                    "trash-history-location".to_owned(),
                     format!(
                         "系统报告的位置（历史记录）：{}",
                         PathText::new(&location).text
