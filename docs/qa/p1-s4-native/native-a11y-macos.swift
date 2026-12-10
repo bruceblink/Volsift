@@ -26,8 +26,8 @@ if args.count == 2 && args[1] == "trust-check" {
 }
 guard args.count == 3 || args.count == 4,
       let pid = Int32(args[2]), pid > 0,
-      args[1] == "list" || args[1] == "invoke" || args[1] == "activate-window"
-else { fail("usage: list PID | invoke PID ID | activate-window PID") }
+      ["list", "invoke", "activate-window", "key", "capture"].contains(args[1])
+else { fail("usage: list PID | invoke PID ID | activate-window PID | key PID KEY | capture PID PATH") }
 guard AXIsProcessTrusted() else { fail("Accessibility trust unavailable; no permission requested or modified") }
 let app = AXUIElementCreateApplication(pid)
 guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement],
@@ -88,6 +88,83 @@ if args[1] == "activate-window" {
     ], options: [.sortedKeys])
     // Preserve the actual result even when activation was refused.
     print(String(decoding: data, as: UTF8.self))
+    exit(0)
+}
+
+// Keyboard input is restricted to the launched foreground fixture. The
+// existing hosted picker harness established native session event delivery;
+// interactive hosts use PID delivery and never receive session-wide keys.
+let environment = ProcessInfo.processInfo.environment
+let hosted = environment["GITHUB_ACTIONS"] == "true" &&
+    environment["RUNNER_ENVIRONMENT"] == "github-hosted" &&
+    environment["RUNNER_OS"] == "macOS"
+if args[1] == "key" {
+    let keys: [String: CGKeyCode] = ["down": 125, "up": 126, "enter": 36, "escape": 53]
+    guard args.count == 4, let code = keys[args[3]],
+          isFocused(windowState()), CGPreflightPostEventAccess(),
+          let source = CGEventSource(stateID: hosted ? .combinedSessionState : .privateState),
+          let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+          let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+    else { fail("Native key input unavailable or target not foreground") }
+    down.flags = []
+    up.flags = []
+    guard isFocused(windowState()) else { fail("Focus changed before key input") }
+    if hosted {
+        down.post(tap: .cgSessionEventTap)
+        up.post(tap: .cgSessionEventTap)
+    } else {
+        down.postToPid(pid)
+        up.postToPid(pid)
+    }
+    guard isFocused(windowState()) else { fail("Focus changed after key input") }
+    print("keyed")
+    exit(0)
+}
+if args[1] == "capture" {
+    // Never request screen recording access or capture the whole desktop.
+    // Only capture the unique, on-screen, layer-zero window owned by PID.
+    guard hosted, args.count == 4, args[3].hasPrefix("/"),
+          !FileManager.default.fileExists(atPath: args[3]),
+          isFocused(windowState()) else { fail("Capture requires the disposable foreground fixture") }
+    guard CGPreflightScreenCaptureAccess() else {
+        fail("Existing Screen Recording permission unavailable; no permission changed")
+    }
+    guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                kCGNullWindowID) as? [[String: Any]]
+    else { fail("Native window list unavailable") }
+    let owned = info.filter {
+        ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid &&
+        ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0
+    }
+    guard owned.count == 1,
+          let number = owned[0][kCGWindowNumber as String] as? NSNumber
+    else { fail("Expected exactly one owned visible native window for capture") }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    process.arguments = ["-x", "-o", "-t", "png", "-l" + number.stringValue, args[3]]
+    try process.run()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0, isFocused(windowState()),
+          let data = try? Data(contentsOf: URL(fileURLWithPath: args[3])),
+          let bitmap = NSBitmapImageRep(data: data),
+          bitmap.pixelsWide >= 600, bitmap.pixelsHigh >= 400
+    else { fail("Native window capture failed") }
+    var colors = Set<String>()
+    for y in 1...15 {
+        for x in 1...15 {
+            if let color = bitmap.colorAt(x: bitmap.pixelsWide * x / 16,
+                                          y: bitmap.pixelsHigh * y / 16)?.usingColorSpace(.deviceRGB) {
+                colors.insert("\(Int(color.redComponent * 31)):\(Int(color.greenComponent * 31)):\(Int(color.blueComponent * 31))")
+            }
+        }
+    }
+    guard colors.count >= 5 else { fail("Blank native window capture") }
+    let result = try JSONSerialization.data(withJSONObject: [
+        "pid": Int(pid), "window_id": number, "width": bitmap.pixelsWide,
+        "height": bitmap.pixelsHigh, "method": "macOS owned-window screencapture",
+        "window_state": windowState(), "sample_colors": colors.count,
+    ], options: [.sortedKeys])
+    print(String(decoding: result, as: UTF8.self))
     exit(0)
 }
 

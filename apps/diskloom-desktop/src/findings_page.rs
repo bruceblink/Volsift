@@ -9,7 +9,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Role,
+    AnyElement, App, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Role,
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
 
@@ -21,7 +21,7 @@ use super::{
 use super::finding_list::{copy_path_button, finding_card, selectable_text};
 use super::findings_browser::CATEGORIES;
 use super::pages::SIZE_LIMITATION;
-use super::{DiskloomApp, category_label, muted, surface, surface_raised, warning};
+use super::{DiskloomApp, category_label, muted, surface_raised, warning};
 
 // Restore the same live opener after the sheet state has been removed and
 // the entity effects have been applied. The sheet's normal prior-focus
@@ -71,30 +71,52 @@ fn finish_detail_close(
 }
 
 impl DiskloomApp {
-    pub(super) fn findings_page(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
-        let content = if compact {
-            self.finding_browser(cx)
-        } else {
-            h_flex()
-                .w_full()
-                .min_w(px(0.0))
-                .items_start()
-                .gap(px(16.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(self.finding_browser(cx)),
-                )
-                .child(div().flex_1().min_w(px(0.0)).child(self.finding_detail()))
-                .into_any_element()
-        };
+    pub(super) fn findings_page(&self, cx: &mut Context<Self>) -> AnyElement {
         self.panel(
             "发现项",
-            "输入关键词后按 Enter 或搜索；点击筛选、排序按钮切换条件。每页最多 20 项。",
-            content,
+            "输入关键词后按 Enter 或搜索；详情按钮支持上下键移动焦点、Enter 打开详情。每页最多 20 项。",
+            self.finding_browser(cx),
             Some(self.findings_controls(cx)),
         )
+    }
+
+    fn findings_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.modifiers.modified()
+            || self.active_page != "findings"
+            || window.has_active_sheet(cx)
+        {
+            return;
+        }
+        let down = match event.keystroke.key.as_str() {
+            "up" => false,
+            "down" => true,
+            _ => return,
+        };
+        let Some(current) = self.focused_finding_target(window) else {
+            return;
+        };
+        if !self.detail_target_is_current(&current) {
+            return;
+        }
+        // Do not allow an arrow at the page boundary to scroll a parent or
+        // change selection. Explicit pagination remains the only page change.
+        if let Some(index) = self.findings_browser.adjacent_index(current.index(), down)
+            && let Some(next) = self.current_finding_target(index)
+            && self.detail_target_is_current(&next)
+        {
+            next.focus.focus(window, cx);
+            if let Some(anchor) = &next.anchor {
+                anchor.scroll_to(window, cx);
+            }
+            window.refresh();
+        }
+        window.prevent_default();
+        cx.stop_propagation();
     }
 
     fn findings_controls(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -307,7 +329,15 @@ impl DiskloomApp {
     }
 
     fn finding_browser(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = v_flex().w_full().min_w(px(0.0)).gap(px(12.0));
+        let mut list = v_flex()
+            .id("findings-list")
+            .role(Role::Group)
+            .accessibility_id("findings-list")
+            .aria_label("发现项列表")
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(12.0))
+            .on_key_down(cx.listener(Self::findings_key_down));
         if self.findings.is_empty() {
             list = list.child(
                 div()
@@ -344,21 +374,31 @@ impl DiskloomApp {
                                 .flex_wrap()
                                 .gap(px(8.0))
                                 .child(
-                                    Button::new(format!("finding-{index}"))
-                                        .accessibility_id(format!("finding-detail-{index}"))
-                                        .track_focus(&target.focus)
-                                        .accessibility_label(format!(
-                                            "查看详情：{}",
-                                            super::path_text::PathText::new(&finding.path).text
-                                        ))
-                                        .ghost()
-                                        .h(px(40.0))
-                                        .label("查看详情")
-                                        .semantic_click(
-                                            true,
-                                            cx.listener(move |this, _, window, cx| {
-                                                this.open_finding_detail(target.clone(), window, cx)
-                                            }),
+                                    div()
+                                        .id(format!("finding-anchor-{index}"))
+                                        .anchor_scroll(target.anchor.clone())
+                                        .child(
+                                            Button::new(format!("finding-{index}"))
+                                                .accessibility_id(format!("finding-detail-{index}"))
+                                                .track_focus(&target.focus)
+                                                .accessibility_label(format!(
+                                                    "查看详情：{}",
+                                                    super::path_text::PathText::new(&finding.path)
+                                                        .text
+                                                ))
+                                                .ghost()
+                                                .h(px(40.0))
+                                                .label("查看详情")
+                                                .semantic_click(
+                                                    true,
+                                                    cx.listener(move |this, _, window, cx| {
+                                                        this.open_finding_detail(
+                                                            target.clone(),
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    }),
+                                                ),
                                         ),
                                 )
                                 .child(copy_path_button(format!("finding-copy-{index}"), finding))
@@ -560,38 +600,5 @@ impl DiskloomApp {
                 });
             }
         });
-    }
-
-    fn finding_detail(&self) -> AnyElement {
-        let Some((index, finding)) = self
-            .selected_finding
-            .and_then(|index| self.findings.get(index).map(|finding| (index, finding)))
-        else {
-            return div()
-                .p(px(18.0))
-                .rounded(px(12.0))
-                .bg(surface())
-                .text_color(muted())
-                .child("选择一条发现项查看详情")
-                .into_any_element();
-        };
-        v_flex()
-            .min_w(px(0.0))
-            .gap(px(12.0))
-            .child(div().text_lg().child("所选发现项"))
-            .child(finding_card(finding, "detail", index, true))
-            .child(copy_path_button("detail-copy-path".to_owned(), finding))
-            .child(
-                div()
-                    .text_color(muted())
-                    .whitespace_normal()
-                    .child(SIZE_LIMITATION),
-            )
-            .children(
-                self.scan_timing_labels()
-                    .into_iter()
-                    .map(|line| div().text_color(muted()).whitespace_normal().child(line)),
-            )
-            .into_any_element()
     }
 }

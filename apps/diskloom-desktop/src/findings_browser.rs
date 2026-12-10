@@ -247,6 +247,19 @@ impl FindingsBrowser {
         &self.matches[start..(start + PAGE_SIZE).min(self.matches.len())]
     }
 
+    /// Adjacent row in the current sorted/filtered page. Never wrap to a
+    /// different page or reuse a filtered-out original index.
+    pub(super) fn adjacent_index(&self, index: usize, down: bool) -> Option<usize> {
+        let rows = self.page_indices();
+        let position = rows.iter().position(|&row| row == index)?;
+        let next = if down {
+            position.checked_add(1)?
+        } else {
+            position.checked_sub(1)?
+        };
+        rows.get(next).copied()
+    }
+
     pub(super) fn move_page(&mut self, delta: isize) {
         let page = self
             .page
@@ -356,6 +369,29 @@ mod tests {
         browser.refresh(&report);
         assert_eq!(browser.match_count(), report.len());
         assert_eq!(browser.page_number(), 1);
+    }
+
+    #[test]
+    fn keyboard_neighbors_follow_sort_filter_and_page_boundaries() {
+        let report: Vec<_> = (0..23)
+            .map(|i| finding(format!("/fixture/{i}"), i, CATEGORIES[i as usize % 2]))
+            .collect();
+        let mut browser = FindingsBrowser::default();
+        browser.refresh(&report);
+        assert_eq!(browser.adjacent_index(22, true), Some(21));
+        assert_eq!(browser.adjacent_index(22, false), None);
+        assert_eq!(browser.adjacent_index(3, true), None);
+        assert_eq!(browser.adjacent_index(2, false), None);
+        browser.move_page(1);
+        assert_eq!(browser.adjacent_index(2, true), Some(1));
+        assert_eq!(browser.adjacent_index(0, true), None);
+        browser.set_category(Some(CATEGORIES[0]));
+        browser.refresh(&report);
+        assert_eq!(browser.adjacent_index(22, true), Some(20));
+        assert_eq!(browser.adjacent_index(21, true), None);
+        browser.cycle_sort();
+        browser.refresh(&report);
+        assert_eq!(browser.adjacent_index(0, true), Some(2));
     }
 
     #[test]

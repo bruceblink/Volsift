@@ -51,6 +51,30 @@ class HarnessTests(unittest.TestCase):
             with self.subTest(data=data), self.assertRaises(RuntimeError):
                 module.require_focused(data, "finding-detail-0")
 
+    def test_finding_id_uses_exact_path_suffix_and_unique_original_id(self):
+        nodes = [
+            {"id": "finding-detail-2", "enabled": True, "labels": ["查看详情：/tmp/project/target"]},
+            {"id": "finding-detail-0", "enabled": True, "labels": [r"查看详情：C:\tmp\project\z-secondary\target"]},
+        ]
+        self.assertEqual(module.finding_id(nodes, "project/target"), "finding-detail-2")
+        self.assertEqual(module.finding_id(nodes, "z-secondary/target"), "finding-detail-0")
+        with self.assertRaises(RuntimeError):
+            module.finding_id(nodes, "missing/target")
+        with self.assertRaises(RuntimeError):
+            module.finding_id(nodes + [dict(nodes[0], id="finding-detail-3")], "project/target")
+
+    def test_capture_rejects_wrong_owner_dimensions_and_blank_evidence(self):
+        data = {"pid": 42, "width": 1320, "height": 850, "sample_colors": 7}
+        # Header-only synthetic bytes exercise the portable metadata gate,
+        # not native screenshot production.
+        raw = b"\x89PNG\r\n\x1a\n" + b"\0"*8 + (1320).to_bytes(4, "big") + (850).to_bytes(4, "big") + b"\0"*4096
+        module.validate_capture(data, raw, 42)
+        for change in ({"pid": 43}, {"width": 1300}, {"height": 840}, {"sample_colors": 1}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                module.validate_capture(dict(data, **change), raw, 42)
+        with self.assertRaises(RuntimeError):
+            module.validate_capture(data, b"not a PNG", 42)
+
     def test_manifest_detects_modified_file_and_created_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

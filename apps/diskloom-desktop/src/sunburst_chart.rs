@@ -14,7 +14,7 @@ use super::{
     sunburst::{Sector, SectorTarget, SunburstLayout},
     usage_browser::{HoverSource, Target},
     usage_browser_view::node_name,
-    visual::{canvas as canvas_color, muted, warning},
+    visual::{border, canvas as canvas_color, muted, surface, warning},
 };
 
 pub(super) fn completeness_reason(reason: TreeReason) -> &'static str {
@@ -141,11 +141,14 @@ pub(super) fn usage_chart(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> A
         .map(|((s, t), g)| (s, t, g))
     else {
         return v_flex()
-            .h(px(280.0))
             .w_full()
-            .items_center()
-            .justify_center()
-            .gap(px(8.0))
+            .min_w(px(0.0))
+            .gap(px(6.0))
+            .p(px(12.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(border())
+            .bg(surface())
             .child(div().text_lg().child("目录空间"))
             .child(
                 div()

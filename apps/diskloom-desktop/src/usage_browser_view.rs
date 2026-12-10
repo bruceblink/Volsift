@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 use diskloom_core::usage::{DiskUsageTree, UsageKind, UsageNodeId};
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Styled, Window,
+    ParentElement, Role, Styled, Window,
     component::{
         Disableable as _,
         button::{Button, ButtonVariants as _},
@@ -193,10 +193,11 @@ impl DiskloomApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self
-            .usage_focus_handle
-            .as_ref()
-            .is_some_and(|h| h.is_focused(window))
+        if event.keystroke.modifiers.modified()
+            || !self
+                .usage_focus_handle
+                .as_ref()
+                .is_some_and(|h| h.is_focused(window))
         {
             return;
         }
@@ -767,6 +768,9 @@ impl DiskloomApp {
             focus.is_some_and(|id| id != tree.root_id()) || self.usage_browser.expanded().is_some();
         v_flex()
             .id(token.element_scope())
+            .role(Role::Group)
+            .accessibility_id("usage-keyboard-browser")
+            .aria_label("目录空间浏览；上下键选择，Enter 进入，Escape 返回")
             .track_focus(handle)
             .tab_index(0)
             .w_full()

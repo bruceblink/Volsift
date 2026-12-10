@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native AX/UIA interaction and focus-return smoke test. No screenshot or sandbox-consent claims."""
+"""Native AX/UIA, keyboard and owned-window capture test on disposable hosted runners."""
 import argparse
 import hashlib
 import json
@@ -45,6 +45,27 @@ def require_focused(data, identifier):
     require(data.get("focused_id") == identifier,
             f"Expected actual native focused control {identifier}, got {data.get('focused_id')!r}")
 
+def finding_id(nodes, suffix):
+    # Normalize only separator spelling for the fixture suffix, never
+    # derive authority or a filesystem path from an accessibility label.
+    suffix = suffix.replace("\\", "/")
+    matches = [node["id"] for node in nodes
+               if node["id"].startswith("finding-detail-") and node["enabled"]
+               and any(label.replace("\\", "/").endswith("/" + suffix)
+                       for label in node["labels"])]
+    require(len(matches) == 1, f"Missing unique finding: {suffix}")
+    return matches[0]
+
+def validate_capture(data, raw, pid):
+    require(data.get("pid") == pid and data.get("width", 0) >= 600
+            and data.get("height", 0) >= 400 and data.get("sample_colors", 0) >= 5,
+            f"Invalid owned-window capture: {data}")
+    require(raw.startswith(b"\x89PNG\r\n\x1a\n") and len(raw) >= 4096,
+            "Invalid PNG evidence")
+    require(int.from_bytes(raw[16:20], "big") == data["width"]
+            and int.from_bytes(raw[20:24], "big") == data["height"],
+            "Native capture dimensions mismatch")
+
 def console_receipt(receipt):
     # Windows redirected consoles may use CP1252 even when the receipt is UTF-8.
     # ASCII JSON escapes preserve every Unicode label on any such console.
@@ -55,8 +76,8 @@ def run_test(binary, helper, output):
     require(system in ("Darwin", "Windows"), "Native macOS or Windows is required")
     output.mkdir(parents=True, exist_ok=False)
     receipt = {"platform": system, "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-               "status": "failed", "scope": "actual accessibility tree and action smoke only",
-               "events": [], "fixture_unchanged": False}
+               "status": "failed", "scope": "actual native fixture window, keyboard and accessibility actions",
+               "events": [], "captures": [], "capture_errors": [], "fixture_unchanged": False}
     def save():
         (output / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
     save()
@@ -83,6 +104,10 @@ def run_test(binary, helper, output):
         (root / "project" / "target").mkdir(parents=True)
         (root / "project" / "Cargo.toml").write_text("[package]\nname='fixture'\n", encoding="utf-8")
         (root / "project" / "target" / "artifact.bin").write_bytes(b"x" * 8192)
+        second = root / "project" / "z-secondary"
+        (second / "target").mkdir(parents=True)
+        (second / "Cargo.toml").write_text("[package]\nname='secondary'\n", encoding="utf-8")
+        (second / "target" / "artifact.bin").write_bytes(b"y" * 1024)
         for i in range(120):
             (root / f"small-{i:03}").write_bytes(b"x")
         before = manifest(root)
@@ -110,6 +135,26 @@ def run_test(binary, helper, output):
                         return None
                     require(r.returncode == 0, f"Native helper failed ({r.returncode}): {r.stderr.strip()}")
                     return r.stdout.strip()
+                def keyboard(key):
+                    require(command("key", key) == "keyed", f"Missing native key receipt: {key}")
+                    receipt["events"].append({"native_key": key})
+                    save()
+                def capture(name):
+                    path = output / (name + ".png")
+                    time.sleep(0.35)
+                    try:
+                        data = json.loads(command("capture", str(path)))
+                        raw = path.read_bytes()
+                        validate_capture(data, raw, proc.pid)
+                        receipt["captures"].append(dict(data, file=path.name, sha256=hashlib.sha256(raw).hexdigest()))
+                    except Exception as exc:
+                        # Preserve the independent keyboard/interaction evidence
+                        # even on an OS recording denial; the capture gate
+                        # still fails at the end. Never publish an invalid image.
+                        receipt["capture_errors"].append({"page": name, "error": str(exc)})
+                        if path.is_file():
+                            path.unlink()
+                    save()
                 foreground_verified = False
                 last_snapshot = {}
                 def snapshot():
@@ -176,23 +221,26 @@ def run_test(binary, helper, output):
                 # activation. Never re-activate or retry a product action
                 # to make a failed assertion pass.
                 wait("overview-start-scan", "开始只读扫描", enabled=True)
-                if system == "Darwin":
-                    activation = json.loads(command("activate-window"))
-                    receipt["window_activation"] = activation
-                    save()
-                    require_foreground(activation.get("after"), proc.pid)
-                    foreground_verified = True
-                    wait("overview-start-scan", "开始只读扫描", enabled=True)
+                activation = json.loads(command("activate-window"))
+                receipt["window_activation"] = activation
+                save()
+                require_foreground(activation.get("after"), proc.pid)
+                foreground_verified = True
+                wait("overview-start-scan", "开始只读扫描", enabled=True)
                 wait("usage-chart-unavailable", "选择目录并扫描后")
+                wait("overview-volume-summary", "卷容量")
+                capture("01-overview-before")
                 invoke("overview-start-scan")
                 wait("overview-start-scan", "重新只读扫描", enabled=True)
                 invoke("nav-scan")
                 wait("scan-phase", "扫描完成")
+                capture("02-scan")
                 invoke("nav-overview")
                 # Assert the actual page transition independently of the
                 # platform-specific chart contents before further actions.
                 wait("overview-start-scan", "重新只读扫描", enabled=True)
                 wait("scan-phase", absent=True)
+                capture("03-overview-report")
                 if system == "Darwin":
                     wait("usage-row-0-0", "project；目录")
                     invoke("usage-row-0-0")
@@ -215,34 +263,69 @@ def run_test(binary, helper, output):
                     invoke("usage-close-group")
                     wait("usage-close-group", absent=True)
                     wait("usage-row-0-0", "project；目录")
+                    wait_focus("usage-keyboard-browser")
+                    keyboard("down")
+                    keyboard("enter")
+                    wait("usage-crumb-1", "project")
+                    keyboard("down")
+                    keyboard("enter")
+                    wait("usage-crumb-2", "target")
+                    keyboard("escape")
+                    wait("usage-crumb-2", absent=True)
+                    keyboard("escape")
+                    wait("usage-crumb-1", absent=True)
+                    receipt["directory_keyboard_verified"] = True
                 else:
                     wait("usage-chart-unavailable", "本次没有可用的目录树快照")
                     wait("usage-row-0-0", absent=True)
                 invoke("nav-findings")
                 wait("overview-start-scan", absent=True)
-                wait("finding-detail-0", "target", enabled=True)
-                invoke("finding-detail-0")
+                wait("findings-list", "发现项列表")
+                # The scanner does not promise enumeration order. Determine
+                # original report IDs using the actual complete native paths.
+                nodes = snapshot()
+                primary = finding_id(nodes, "project/target")
+                secondary = finding_id(nodes, "z-secondary/target")
+                require(primary != secondary, "Duplicate finding ID")
+                index = primary.rsplit("-", 1)[1]
+                capture("04-findings")
+                invoke(primary)
                 wait("finding-detail-sheet", "发现项详情")
                 wait("sheet-copy-path", enabled=True)
+                capture("05-finding-detail")
                 invoke("close-finding-detail")
                 wait("finding-detail-sheet", absent=True)
-                wait_focus("finding-detail-0")
+                wait_focus(primary)
+                keyboard("down")
+                wait_focus(secondary)
+                keyboard("up")
+                wait_focus(primary)
+                keyboard("enter")
+                wait("finding-detail-sheet", "发现项详情")
+                keyboard("escape")
+                wait("finding-detail-sheet", absent=True)
+                wait_focus(primary)
+                receipt["findings_keyboard_verified"] = True
                 # Exercise native filter and preview actions on the actual
                 # scanned report, not merely inspect their labels.
                 invoke("filter-confidence")
                 wait("filter-confidence", "高")
                 invoke("reset-findings-filter")
                 wait("filter-confidence", "全部")
-                invoke("finding-preview-0")
-                wait("finding-preview-0", "移出预览")
+                # Keyboard navigation must not toggle cleanup selection.
+                wait(f"finding-preview-{index}", "加入预览")
+                invoke(f"finding-preview-{index}")
+                wait(f"finding-preview-{index}", "移出预览")
                 invoke("nav-cleanup")
-                wait("cleanup-item-0", "移出预览", enabled=True)
+                wait(f"cleanup-item-{index}", "移出预览", enabled=True)
                 wait("execute-cleanup", enabled=False)
+                capture("06-cleanup-preview")
                 invoke("clear-cleanup-selection")
-                wait("cleanup-item-0", "加入预览", enabled=True)
+                wait(f"cleanup-item-{index}", "加入预览", enabled=True)
                 invoke("nav-activity")
                 invoke("activity-filter-scan")
                 wait("activity-count")
+                capture("07-activity")
                 invoke("nav-settings")
                 wait("settings-hidden-policy", "包含隐藏目录")
                 invoke("settings-exclude-hidden")
@@ -250,12 +333,17 @@ def run_test(binary, helper, output):
                 invoke("settings-include-hidden")
                 wait("settings-hidden-policy", "包含隐藏目录")
                 wait("settings-save", enabled=False)
+                capture("08-settings")
                 invoke("nav-overview")
                 wait("overview-start-scan", "重新只读扫描", enabled=True)
                 receipt["page_navigation_verified"] = True
                 receipt["detail_focus_return_verified"] = True
                 require(manifest(root) == before, "Scan fixture mutated")
                 receipt["fixture_unchanged"] = True
+                save()
+                require(len(receipt["captures"]) == 8 and not receipt["capture_errors"],
+                        f"Missing native page capture: {receipt['capture_errors']}")
+                receipt["native_page_captures_verified"] = True
                 receipt["status"] = "passed"
             except Exception as exc:
                 receipt["error"] = str(exc)
