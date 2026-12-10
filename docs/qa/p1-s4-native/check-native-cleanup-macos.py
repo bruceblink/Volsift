@@ -135,7 +135,8 @@ def run(binary, helper, picker, output):
                                             capture_output=True, text=True, timeout=80)
                     event("native_picker", prompt=prompt, path=str(path), returncode=result.returncode,
                           stderr=result.stderr.strip(), stdout=result.stdout.strip())
-                    require(result.returncode == 0 and result.stdout.strip() == "selected", "Native picker failed")
+                    require(result.returncode == 0 and result.stdout.strip() == "selected",
+                            f"Native picker failed ({result.returncode}): {result.stderr.strip()}")
                 def cleanup_ready():
                     invoke("nav-cleanup")
                     wait("cleanup-item-0", "加入预览", True)

@@ -189,7 +189,7 @@ jobs:
         run: |
           swiftc -swift-version 5 docs/qa/p1-s4-native/native-a11y-macos.swift -o "$RUNNER_TEMP/diskloom-native-a11y"
           swiftc -swift-version 5 docs/qa/p1-s4-native/native-cleanup-picker-macos.swift -o "$RUNNER_TEMP/volsift-native-picker"
-          python3 docs/qa/p1-s4-native/test-native-cleanup-macos.py
+          VOLSIFT_NATIVE_PICKER_TEST_BINARY="$RUNNER_TEMP/volsift-native-picker" python3 docs/qa/p1-s4-native/test-native-cleanup-macos.py
           python3 docs/qa/p1-s4-native/check-native-cleanup-macos.py \
             --binary target/release/volsift-desktop \
             --helper "$RUNNER_TEMP/diskloom-native-a11y" \

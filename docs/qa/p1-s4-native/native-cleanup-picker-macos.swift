@@ -3,6 +3,7 @@
 // selection hook, fake picker response, or interaction with another PID.
 import AppKit
 import ApplicationServices
+import Darwin
 import Foundation
 
 func fail(_ message: String) -> Never {
@@ -20,20 +21,49 @@ func axElement(_ value: CFTypeRef?) -> AXUIElement? {
     guard let value = value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
     return unsafeBitCast(value, to: AXUIElement.self)
 }
+// Use the same POSIX canonicalization as Python Path.resolve. Foundation
+// file URLs can standardize system aliases and directory trailing slashes
+// differently. Do not weaken the containment check to accept that spelling.
+func canonicalDirectory(_ path: String) -> String? {
+    guard path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
+    guard let resolved = path.withCString({ Darwin.realpath($0, nil) }) else { return nil }
+    defer { Darwin.free(resolved) }
+    let canonical = String(cString: resolved)
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: canonical, isDirectory: &isDirectory),
+          isDirectory.boolValue else { return nil }
+    return canonical
+}
+
+func validateFixture(_ root: String, _ path: String) {
+    guard let fixture = canonicalDirectory(root),
+          let actual = canonicalDirectory(path)
+    else { fail("Picker root or destination is not an existing directory") }
+    guard fixture == root, actual == path else {
+        fail("Noncanonical picker path; root_matches=\(fixture == root) destination_matches=\(actual == path)")
+    }
+    guard fixture != "/", actual.hasPrefix(fixture + "/") else {
+        fail("Picker destination must be a strict descendant of the canonical test fixture")
+    }
+}
+
 let args = CommandLine.arguments
+// Exercise the exact production-test guard before requesting any AX action.
+// This mode does not open a window or select anything.
+if args.count == 4 && args[1] == "--validate-fixture-path" {
+    validateFixture(args[2], args[3])
+    print("validated")
+    exit(0)
+}
 guard args.count == 5, let pid = Int32(args[1]), pid > 0,
       args[2].hasPrefix("/"), !args[3].isEmpty,
       args[4].hasPrefix("/")
 else { fail("usage: native-cleanup-picker PID DIRECTORY PROMPT FIXTURE_ROOT") }
-guard AXIsProcessTrusted() else { fail("Existing Accessibility trust required") }
-let app = AXUIElementCreateApplication(pid)
 let path = args[2]
 let prompt = args[3]
-let fixture = URL(fileURLWithPath: args[4]).resolvingSymlinksInPath().standardizedFileURL.path
-let actual = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
-guard path == actual, actual.hasPrefix(fixture + "/"),
-      FileManager.default.fileExists(atPath: actual)
-else { fail("Picker destination must be inside the canonical test fixture") }
+validateFixture(args[4], path)
+guard AXIsProcessTrusted() else { fail("Existing Accessibility trust required") }
+let app = AXUIElementCreateApplication(pid)
 
 func foreground() -> Bool {
     NSWorkspace.shared.frontmostApplication?.processIdentifier == pid &&
