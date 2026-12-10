@@ -48,11 +48,16 @@ def records(path):
     require(result, f"Empty receipt {path.name}")
     return result
 
-def run(binary, helper, picker, output):
+def run(binary, helper, picker, output, system_trash=False):
+    if system_trash:
+        require(os.environ.get("GITHUB_ACTIONS") == "true"
+                and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                and os.environ.get("RUNNER_OS") == "macOS",
+                "Actual system Trash fixture requires a disposable GitHub-hosted macOS runner")
     output.mkdir(parents=True, exist_ok=False)
     receipt = {"status": "failed", "binary_sha256": digest(binary),
                "scope": "actual default macOS window and native picker, private test fixture only",
-               "events": []}
+               "events": [], "system_trash": system_trash}
     def save():
         (output / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
     def event(kind, **kwargs):
@@ -74,6 +79,7 @@ def run(binary, helper, picker, output):
             (project / "Cargo.toml").write_text("[package]\nname='fixture'\n", encoding="utf-8")
             (project / "target" / "artifact").write_bytes(data)
         before = contents(source)
+        expected_final = before
         objects = {str(p.relative_to(source)): p.stat().st_ino for p in source.glob("*/target")}
         store = home / ".volsift-cleanup-v1"
         env = dict(os.environ)
@@ -189,85 +195,167 @@ def run(binary, helper, picker, output):
                 invoke("overview-start-scan")
                 wait("overview-start-scan", "重新只读扫描", True)
                 cleanup_ready()
-                reviewed_selection()
+                if system_trash:
+                    def prepare_trash():
+                        invoke("cleanup-destination-0", "系统回收站")
+                        invoke("cleanup-item-0", "加入预览")
+                        wait("cleanup-item-0", "移出预览", True)
+                        invoke("begin-cleanup-review")
+                        invoke("confirm-cleanup-review")
+                        wait("execute-cleanup", "准备移入回收站", True)
+                        require(contents(source) == before, "Trash plan review changed source")
+                        invoke("execute-cleanup")
+                        select(source, f"重新选择原扫描目录：{source}")
+                        wait("approve-direct-cleanup", "确认移入系统回收站", True)
+                        lines = [value for node in snapshot()
+                                 if node["id"].startswith("direct-confirmation-line-")
+                                 for value in node["labels"]]
+                        matches = [relative for relative in objects
+                                   if any(f"原位置：{source / relative}" in line for line in lines)]
+                        require(len(matches) == 1 and any("macOS 系统回收站" in line for line in lines),
+                                "Final consent must name the exact selected source and system destination")
+                        require(any("不永久删除" in line for line in lines), "Missing non-deletion boundary")
+                        event("visible_system_trash_confirmation", lines=lines, selected=matches[0])
+                        return matches[0]
 
-                # First explicit decline; no actual operation journal or file move.
-                invoke("execute-cleanup")
-                dual_picker()
-                confirm("确认隔离移动")
-                invoke("decline-direct-cleanup")
-                wait("rescan-after-cleanup", enabled=True)
-                require(contents(source) == before and not list(quarantine.iterdir()), "Decline changed fixture")
-                require(not list((store / "active").glob("*.journal-v1")), "Decline created move receipt")
-                event("declined_without_mutation")
-                rescan()
-                reviewed_selection()
-
-                # Real quarantine and durable move history.
-                invoke("execute-cleanup")
-                dual_picker()
-                lines = confirm("确认隔离移动")
-                identifiers = {m.group(0) for line in lines for m in re.finditer(
-                    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", line)}
-                require(len(identifiers) == 1, "Missing exact operation UUID in confirmation")
-                operation = str(uuid.UUID(identifiers.pop()))
-                for relative in objects:
-                    require(any(f"原位置：{source / relative}" in line for line in lines),
-                            f"Exact candidate path absent from confirmation: {relative}")
-                for index in (0, 1):
-                    require(any(f"隔离位置：{quarantine / operation / str(index) / 'target'}" in line
-                                for line in lines), f"Exact quarantine path absent for item {index}")
-                invoke("approve-direct-cleanup", "确认隔离移动")
-                wait("cleanup-execution-status", "隔离完成")
-                wait("rescan-after-cleanup", enabled=True)
-                require(not list(source.glob("*/target")), "Original candidate remains after successful isolation")
-                retained = {name: value for name, value in before.items()
-                            if not any(name == relative or name.startswith(relative + "/") for relative in objects)}
-                require(contents(source) == retained, "Isolation changed noncandidate source data")
-                moved = list((quarantine / operation).glob("*/target"))
-                require(len(moved) == 2, "Quarantine entry count mismatch")
-                require(sorted(p.stat().st_ino for p in moved) == sorted(objects.values()), "Directory inode changed")
-                require(sorted(digest(p / "artifact") for p in moved) ==
-                        sorted(value for name, value in before.items() if name.endswith("/artifact")), "Artifact changed")
-                log_path = store / "active" / f"{operation}.journal-v1"
-                move_records = records(log_path)
-                event("durable_move", operation=operation, frames=len(move_records), receipt_sha256=digest(log_path))
-                rescan()
-                invoke("load-direct-history")
-                wait(f"inspect-direct-{operation}", enabled=True)
-                invoke(f"inspect-direct-{operation}")
-                wait("cleanup-execution-status", f"历史操作 {operation}")
-
-                # Real V1, then a fresh V2 recovery review and execution.
-                for index in (0, 1):
-                    review()
-                    invoke(f"prepare-direct-restore-{index}")
-                    dual_picker(True)
-                    lines = confirm("确认恢复这一项")
-                    target = quarantine / operation / str(index) / "target"
-                    expected_inode = target.stat().st_ino
-                    original = source / next(relative for relative, inode in objects.items()
-                                             if inode == expected_inode)
-                    require(any(str(target) in line for line in lines) and
-                            any(str(original) in line for line in lines),
-                            "Restore confirmation does not bind exact original and quarantine paths")
-                    invoke("approve-direct-cleanup", "确认恢复这一项")
-                    wait("cleanup-execution-status", "已验证恢复")
+                    selected = prepare_trash()
+                    invoke("decline-direct-cleanup")
                     wait("rescan-after-cleanup", enabled=True)
-                    suffix = ".restore-v1" if index == 0 else ".restore-next-v2-01"
-                    restored = store / "active" / f"{operation}{suffix}"
-                    event("durable_restore", index=index, frames=len(records(restored)), receipt_sha256=digest(restored))
-                require(contents(source) == before, "Restored fixture contents mismatch")
-                require({str(p.relative_to(source)): p.stat().st_ino for p in source.glob("*/target")} == objects,
-                        "Restored directory identities changed")
-                require(not list(quarantine.rglob("artifact")), "Artifact remains in quarantine")
-                require(digest(log_path) == next(e["receipt_sha256"] for e in receipt["events"]
-                                                    if e["kind"] == "durable_move"), "Original move receipt changed")
-                rescan()
-                wait("cleanup-item-0", "加入预览", True)
-                wait("cleanup-item-1", "加入预览", True)
+                    require(contents(source) == before, "Declining Trash changed fixture")
+                    require(not list((store / "active").glob("*.trash-v1")), "Decline created Trash intent")
+                    event("system_trash_declined_without_mutation")
+                    rescan()
+                    require(prepare_trash() == selected, "Selected candidate changed after rescan")
+                    original = source / selected
+                    stat = original.stat()
+                    original_contents = contents(original)
+                    invoke("approve-direct-cleanup", "确认移入系统回收站")
+                    wait("cleanup-execution-status", "已验证移入系统回收站")
+                    wait("rescan-after-cleanup", enabled=True)
+                    files = list((store / "active").glob("*.trash-v1"))
+                    require(len(files) == 1, "Expected exactly one native Trash receipt")
+                    log_path = files[0]
+                    frames = records(log_path)
+                    require(len(frames) == 2, "Expected durable intent and outcome")
+                    intent, outcome = frames
+                    def native_path(record):
+                        return Path(os.fsdecode(bytes(record["bytes"])))
+                    operation = str(uuid.UUID(intent["operation"]))
+                    require(log_path.name == f"{operation}.trash-v1" and outcome["operation"] == operation,
+                            "Trash receipt operation mismatch")
+                    require(native_path(intent["root"]) == source and native_path(intent["source"]) == original,
+                            "Trash receipt source mismatch")
+                    require(intent["device"] == stat.st_dev and intent["inode"] == stat.st_ino,
+                            "Trash receipt identity mismatch")
+                    require(outcome["outcome"]["state"] == "verified_moved", "Trash outcome not verified")
+                    location = native_path(outcome["outcome"]["location"])
+                    require(location.is_absolute() and not location.is_relative_to(root)
+                            and not location.is_symlink() and location.is_dir(),
+                            "Unexpected OS-returned Trash location")
+                    require(not original.exists(), "Original selected candidate remains")
+                    require((location.stat().st_dev, location.stat().st_ino) == (stat.st_dev, stat.st_ino),
+                            "Native Trash changed directory identity")
+                    require(contents(location) == original_contents, "Native Trash changed fixture contents")
+                    expected_final = {name: value for name, value in before.items()
+                                      if name != selected and not name.startswith(selected + "/")}
+                    require(contents(source) == expected_final, "Trash changed unselected source data")
+                    event("durable_system_trash", operation=operation, frames=len(frames),
+                          receipt_sha256=digest(log_path), source_absent=True, same_inode=True, content_match=True)
+                    invoke("load-direct-history")
+                    invoke(f"inspect-trash-{operation}")
+                    wait("cleanup-execution-status", f"历史回收站操作 {operation}")
+                    require(not any(node["id"] == "review-direct-recovery" for node in snapshot()),
+                            "Trash receipt entered quarantine recovery path")
+                    rescan()
+                    wait("cleanup-item-0", "加入预览", True)
+                    require(not any(node["id"] == "cleanup-item-1" for node in snapshot()),
+                            "Rescan still reports the trashed fixture")
+                    require(contents(source) == expected_final, "Rescan changed source")
+                    require(digest(log_path) == next(e["receipt_sha256"] for e in receipt["events"]
+                                                    if e["kind"] == "durable_system_trash"),
+                            "History or rescan changed the Trash receipt")
+                    receipt["system_trash_verified"] = True
+                else:
+                    reviewed_selection()
+
+                    # First explicit decline; no actual operation journal or file move.
+                    invoke("execute-cleanup")
+                    dual_picker()
+                    confirm("确认隔离移动")
+                    invoke("decline-direct-cleanup")
+                    wait("rescan-after-cleanup", enabled=True)
+                    require(contents(source) == before and not list(quarantine.iterdir()), "Decline changed fixture")
+                    require(not list((store / "active").glob("*.journal-v1")), "Decline created move receipt")
+                    event("declined_without_mutation")
+                    rescan()
+                    reviewed_selection()
+
+                    # Real quarantine and durable move history.
+                    invoke("execute-cleanup")
+                    dual_picker()
+                    lines = confirm("确认隔离移动")
+                    identifiers = {m.group(0) for line in lines for m in re.finditer(
+                        r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", line)}
+                    require(len(identifiers) == 1, "Missing exact operation UUID in confirmation")
+                    operation = str(uuid.UUID(identifiers.pop()))
+                    for relative in objects:
+                        require(any(f"原位置：{source / relative}" in line for line in lines),
+                                f"Exact candidate path absent from confirmation: {relative}")
+                    for index in (0, 1):
+                        require(any(f"隔离位置：{quarantine / operation / str(index) / 'target'}" in line
+                                    for line in lines), f"Exact quarantine path absent for item {index}")
+                    invoke("approve-direct-cleanup", "确认隔离移动")
+                    wait("cleanup-execution-status", "隔离完成")
+                    wait("rescan-after-cleanup", enabled=True)
+                    require(not list(source.glob("*/target")), "Original candidate remains after successful isolation")
+                    retained = {name: value for name, value in before.items()
+                                if not any(name == relative or name.startswith(relative + "/") for relative in objects)}
+                    require(contents(source) == retained, "Isolation changed noncandidate source data")
+                    moved = list((quarantine / operation).glob("*/target"))
+                    require(len(moved) == 2, "Quarantine entry count mismatch")
+                    require(sorted(p.stat().st_ino for p in moved) == sorted(objects.values()), "Directory inode changed")
+                    require(sorted(digest(p / "artifact") for p in moved) ==
+                            sorted(value for name, value in before.items() if name.endswith("/artifact")), "Artifact changed")
+                    log_path = store / "active" / f"{operation}.journal-v1"
+                    move_records = records(log_path)
+                    event("durable_move", operation=operation, frames=len(move_records), receipt_sha256=digest(log_path))
+                    rescan()
+                    invoke("load-direct-history")
+                    wait(f"inspect-direct-{operation}", enabled=True)
+                    invoke(f"inspect-direct-{operation}")
+                    wait("cleanup-execution-status", f"历史操作 {operation}")
+
+                    # Real V1, then a fresh V2 recovery review and execution.
+                    for index in (0, 1):
+                        review()
+                        invoke(f"prepare-direct-restore-{index}")
+                        dual_picker(True)
+                        lines = confirm("确认恢复这一项")
+                        target = quarantine / operation / str(index) / "target"
+                        expected_inode = target.stat().st_ino
+                        original = source / next(relative for relative, inode in objects.items()
+                                                 if inode == expected_inode)
+                        require(any(str(target) in line for line in lines) and
+                                any(str(original) in line for line in lines),
+                                "Restore confirmation does not bind exact original and quarantine paths")
+                        invoke("approve-direct-cleanup", "确认恢复这一项")
+                        wait("cleanup-execution-status", "已验证恢复")
+                        wait("rescan-after-cleanup", enabled=True)
+                        suffix = ".restore-v1" if index == 0 else ".restore-next-v2-01"
+                        restored = store / "active" / f"{operation}{suffix}"
+                        event("durable_restore", index=index, frames=len(records(restored)), receipt_sha256=digest(restored))
+                    require(contents(source) == before, "Restored fixture contents mismatch")
+                    require({str(p.relative_to(source)): p.stat().st_ino for p in source.glob("*/target")} == objects,
+                            "Restored directory identities changed")
+                    require(not list(quarantine.rglob("artifact")), "Artifact remains in quarantine")
+                    require(digest(log_path) == next(e["receipt_sha256"] for e in receipt["events"]
+                                                        if e["kind"] == "durable_move"), "Original move receipt changed")
+                    rescan()
+                    wait("cleanup-item-0", "加入预览", True)
+                    wait("cleanup-item-1", "加入预览", True)
                 receipt["status"] = "passed"
-                receipt["restored_exactly"] = True
+                if not system_trash:
+                    receipt["restored_exactly"] = True
             except Exception as exc:
                 receipt["error"] = str(exc)
                 raise
@@ -279,7 +367,7 @@ def run(binary, helper, picker, output):
                     except subprocess.TimeoutExpired:
                         proc.kill()
                         proc.wait(timeout=10)
-                receipt["final_source_contents_match"] = contents(source) == before
+                receipt["final_source_contents_match"] = contents(source) == expected_final
                 save()
     require(receipt["status"] == "passed", "Native cleanup acceptance failed")
     print(json.dumps(receipt, ensure_ascii=True))
@@ -288,6 +376,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("binary", "helper", "picker", "output"):
         p.add_argument("--" + name, type=pathlib.Path, required=True)
+    p.add_argument("--system-trash", action="store_true")
     a = p.parse_args()
     run(a.binary.resolve(strict=True), a.helper.resolve(strict=True),
-        a.picker.resolve(strict=True), a.output.resolve())
+        a.picker.resolve(strict=True), a.output.resolve(), a.system_trash)

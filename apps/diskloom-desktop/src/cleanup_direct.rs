@@ -8,6 +8,8 @@ use std::{
 };
 
 use async_channel::{Receiver, Sender, TryRecvError};
+#[cfg(target_os = "macos")]
+use diskloom_cleanup::filesystem::{SystemTrashBackend, SystemTrashContext, SystemTrashRequest};
 use diskloom_cleanup::{
     CancellationToken,
     access::{
@@ -19,6 +21,7 @@ use diskloom_cleanup::{
         JournalStatus, JournalStoreInventory, JournalStoreReceiptKind, LocalDirectorySelection,
         RecoveryAccessBackend, RecoveryContext, RecoveryDisposition, RecoveryRequest,
         RecoveryReview, RestoreAccessBackend, RestoreOutcome, RestorePreview, RestoreRequest,
+        SystemTrashReport, SystemTrashState,
     },
 };
 use uuid::Uuid;
@@ -206,6 +209,70 @@ impl WriteScopeBackend for MoveBackend<'_> {
     }
 }
 
+#[cfg(target_os = "macos")]
+struct TrashBackend<'a> {
+    bridge: &'a Bridge,
+    request: &'a SystemTrashRequest,
+    operation: Uuid,
+}
+
+#[cfg(target_os = "macos")]
+impl SystemTrashBackend for TrashBackend<'_> {
+    fn live_context(&mut self) -> Result<SystemTrashContext<'_>, CleanupAccessError> {
+        Ok(SystemTrashContext {
+            session_id: self.request.key().session_id,
+            plan: self.request.plan(),
+            scan_idle: true,
+            reviewed: true,
+            connected: self.bridge.connected(),
+        })
+    }
+
+    fn select_source(
+        &mut self,
+        request: &SystemTrashRequest,
+    ) -> Result<LocalDirectorySelection, CleanupAccessError> {
+        if request != self.request {
+            return Err(CleanupAccessError::InvalidRequest);
+        }
+        self.bridge.select(
+            request.key(),
+            ScopeRole::Source,
+            Some(request.plan().root().to_owned()),
+        )
+    }
+
+    fn confirm(
+        &mut self,
+        request: &SystemTrashRequest,
+        source: &ScopeEvidence,
+    ) -> Result<FinalDecision, CleanupAccessError> {
+        if request != self.request {
+            return Err(CleanupAccessError::InvalidRequest);
+        }
+        let finding = request.plan().entries()[0].finding();
+        self.bridge.confirm(
+            "独立系统回收站确认", "确认移入系统回收站",
+            vec![
+                format!("操作编号：{}", self.operation),
+                format!("原扫描目录：{}", path(&source.path)),
+                format!("原位置：{}\n{} 字节 · 规则 {}", path(&finding.path), finding.bytes, finding.rule_id),
+                "目标：macOS 系统回收站，实际名称由系统决定；仅处理这一项。".into(),
+                "不永久删除、不清空回收站、不自动重试。应用不提供系统回收站自动恢复；如需恢复，请使用系统回收站。".into(),
+                "移入回收站不会立即释放磁盘空间。确认后重新检查文件身份和规则。".into(),
+            ],
+        )
+    }
+}
+
+pub(super) fn trash_status(state: SystemTrashState) -> &'static str {
+    match state {
+        SystemTrashState::VerifiedMoved => "已验证移入系统回收站",
+        SystemTrashState::NotAttempted => "未调用系统回收站",
+        SystemTrashState::Uncertain => "系统回收站结果不确定，请人工核对",
+    }
+}
+
 struct RecoveryBackend<'a> {
     bridge: &'a Bridge,
     request: &'a RecoveryRequest,
@@ -337,7 +404,13 @@ pub(super) enum Job {
         id: Uuid,
         request: Box<CleanupRequest>,
     },
+    #[cfg(target_os = "macos")]
+    Trash {
+        id: Uuid,
+        request: Box<SystemTrashRequest>,
+    },
     List,
+    InspectTrash(Uuid),
     Inspect(Uuid),
     Review(Uuid),
     Restore(Box<RestoreRequest>),
@@ -346,7 +419,12 @@ pub(super) enum Job {
 impl Job {
     pub(super) fn operation(&self) -> Option<Uuid> {
         match self {
-            Self::Move { id, .. } | Self::Inspect(id) | Self::Review(id) => Some(*id),
+            Self::Move { id, .. }
+            | Self::Inspect(id)
+            | Self::InspectTrash(id)
+            | Self::Review(id) => Some(*id),
+            #[cfg(target_os = "macos")]
+            Self::Trash { id, .. } => Some(*id),
             Self::Restore(request) => Some(request.authorization().operation_id()),
             Self::List => None,
         }
@@ -354,13 +432,24 @@ impl Job {
     pub(super) fn mutation_root(&self) -> Option<PathBuf> {
         match self {
             Self::Move { request, .. } => Some(request.plan().root().to_owned()),
+            #[cfg(target_os = "macos")]
+            Self::Trash { request, .. } => Some(request.plan().root().to_owned()),
             Self::Restore(request) => Some(request.authorization().roots().0),
             _ => None,
         }
     }
 
+    fn initializes_store(&self) -> bool {
+        match self {
+            Self::Move { .. } => true,
+            #[cfg(target_os = "macos")]
+            Self::Trash { .. } => true,
+            _ => false,
+        }
+    }
+
     pub(super) fn mutates(&self) -> bool {
-        matches!(self, Self::Move { .. } | Self::Restore(_))
+        self.mutation_root().is_some()
     }
 }
 
@@ -370,6 +459,8 @@ pub(super) struct WorkerOutput {
     pub(super) receipt: Option<JournalReport>,
     pub(super) review: Option<RecoveryReview>,
     pub(super) ids: Option<Vec<Uuid>>,
+    pub(super) trash_ids: Option<Vec<Uuid>>,
+    pub(super) trash_receipt: Option<SystemTrashReport>,
     pub(super) status: String,
 }
 
@@ -390,7 +481,7 @@ pub(super) fn run(
             return Err("操作已取消".to_owned());
         }
         let config =
-            ConfiguredJournalStore::open_local(home, initialize && matches!(job, Job::Move { .. }))
+            ConfiguredJournalStore::open_local(home, initialize && job.initializes_store())
                 .map_err(|e| format!("私有收据存储不可用：{e}"))?;
         output.opened = true;
         match job {
@@ -410,7 +501,46 @@ pub(super) fn run(
                         .map(|entry| entry.operation_id())
                         .collect(),
                 );
-                output.status = format!("已读取 {} 个历史操作", output.ids.as_ref().unwrap().len());
+                output.trash_ids = Some(
+                    inventory
+                        .entries()
+                        .iter()
+                        .filter(|entry| entry.kind() == JournalStoreReceiptKind::SystemTrash)
+                        .map(|entry| entry.operation_id())
+                        .collect(),
+                );
+                output.status = format!(
+                    "已读取 {} 个历史操作",
+                    output.ids.as_ref().unwrap().len() + output.trash_ids.as_ref().unwrap().len()
+                );
+            }
+            Job::InspectTrash(id) => {
+                let receipt =
+                    SystemTrashReport::inspect_existing(&config, id).map_err(|e| e.to_string())?;
+                output.status = format!("历史回收站操作 {id} · {}", trash_status(receipt.state()));
+                output.trash_receipt = Some(receipt);
+            }
+            #[cfg(target_os = "macos")]
+            Job::Trash { id, request } => {
+                let mut session =
+                    CleanupSession::new(request.key().session_id).map_err(|e| e.to_string())?;
+                let mut backend = TrashBackend {
+                    bridge: &bridge,
+                    request: &request,
+                    operation: id,
+                };
+                let result =
+                    session.execute_system_trash(&config, id, &request, &mut backend, &cancel);
+                output.trash_receipt = SystemTrashReport::inspect_existing(&config, id).ok();
+                config.revalidate().map_err(|e| e.to_string())?;
+                match (result, &output.trash_receipt) {
+                    (Ok(expected), Some(actual)) if expected == *actual => {
+                        output.status =
+                            format!("{} · 请重新只读扫描", trash_status(actual.state()));
+                    }
+                    (Ok(_), _) => return Err("系统回收站结果缺少可验证收据，请人工核对".into()),
+                    (Err(e), _) => return Err(format!("系统回收站操作停止：{e}；请核对持久收据")),
+                }
             }
             Job::Inspect(id) => {
                 let receipt = DurableCleanupJournal::inspect_existing(config.active_path(), id)
