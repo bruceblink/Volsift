@@ -251,7 +251,7 @@ jobs:
           retention-days: 14
       - name: Record scope of automated evidence
         run: |
-          echo "Default independent-distribution build/regression, actual mounted-volume boundary, actual default-app native cleanup/restore fixture and separate read-only native accessibility fixture. Optional sandbox compatibility, Developer ID signing/notarization, physical input latency and final visual acceptance are separate."
+          echo "Default independent-distribution build/regression, mounted-volume boundary, default-app cleanup/restore and read-only native AX, keyboard and owned-window capture fixture. Optional sandbox compatibility, Developer ID signing/notarization, physical input latency, three-size native visual review and text scaling are separate."
   windows-native:
     name: Windows native scanner and desktop build
     runs-on: windows-2025
@@ -309,4 +309,4 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Record scope of automated evidence
-        run: echo "Windows real candidate scan and native accessibility interaction only; tree capture remains unavailable, and visual acceptance is separate."
+        run: echo "Windows real candidate scan, native UIA/keyboard and owned-window capture fixture; directory tree capture remains unavailable, and final visual acceptance is separate."

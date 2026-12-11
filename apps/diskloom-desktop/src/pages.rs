@@ -37,7 +37,7 @@ impl DiskloomApp {
     pub(super) fn page_content(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         match self.active_page.as_str() {
             "scan" => self.scan_page(cx),
-            "findings" => self.findings_page(compact, cx),
+            "findings" => self.findings_page(cx),
             "cleanup" => self.cleanup_page(cx),
             "activity" => self.activity_page(cx),
             "settings" => self.settings_page(cx),
@@ -768,6 +768,33 @@ impl DiskloomApp {
         body: impl IntoElement,
         controls: Option<AnyElement>,
     ) -> AnyElement {
+        // Findings owns one tracked scroll container with direct report
+        // rows. Do not add a second scrolling parent around those rows.
+        let scroll = if self.active_page == "findings" {
+            body.into_any_element()
+        } else {
+            v_flex()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .min_w(px(0.0))
+                .pr(px(10.0))
+                .pb(px(16.0))
+                .child(body)
+                .overflow_y_scrollbar()
+                .id(if self.active_page == "cleanup" {
+                    format!(
+                        "page-scroll-cleanup-{:?}-{}-{}-{}",
+                        self.cleanup_review.revision,
+                        self.cleanup_page_number(),
+                        self.cleanup_review.selected_only,
+                        self.cleanup_review.confirmed
+                    )
+                } else {
+                    format!("page-scroll-{}", self.active_page)
+                })
+                .into_any_element()
+        };
         v_flex()
             .flex_1()
             .h_full()
@@ -793,33 +820,7 @@ impl DiskloomApp {
                     .child(description),
             )
             .children(controls)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .min_w(px(0.0))
-                    .pr(px(10.0))
-                    .pb(px(16.0))
-                    .child(body)
-                    .overflow_y_scrollbar()
-                    .id(if self.active_page == "findings" {
-                        format!(
-                            "page-scroll-findings-{}",
-                            self.findings_browser.scroll_revision
-                        )
-                    } else if self.active_page == "cleanup" {
-                        format!(
-                            "page-scroll-cleanup-{:?}-{}-{}-{}",
-                            self.cleanup_review.revision,
-                            self.cleanup_page_number(),
-                            self.cleanup_review.selected_only,
-                            self.cleanup_review.confirmed,
-                        )
-                    } else {
-                        format!("page-scroll-{}", self.active_page)
-                    }),
-            )
+            .child(scroll)
             .into_any_element()
     }
 }

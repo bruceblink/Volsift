@@ -103,11 +103,10 @@ pub(super) fn close_scan_events<T, R>(sender: async_channel::Sender<T>, result: 
 pub(super) fn publish_scan_finished_frame(window: AnyWindowHandle, cx: &mut AsyncApp) {
     let _ = window.update(cx, |_, window, cx| {
         window.defer(cx, |window, _cx| {
-            window.refresh();
             #[cfg(target_os = "macos")]
-            if window.is_a11y_active() {
-                window.draw(_cx).clear(_cx);
-            }
+            super::semantic_button::refresh_native_frame(window, _cx);
+            #[cfg(not(target_os = "macos"))]
+            window.refresh();
             #[cfg(feature = "ui-acceptance")]
             if super::semantic_button::trace_enabled() {
                 eprintln!(

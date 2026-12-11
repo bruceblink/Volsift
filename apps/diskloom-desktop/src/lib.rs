@@ -56,6 +56,7 @@ use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
 use scan_state::{FrozenLimits, ScanPhase, ScanTerminal};
 use timing::{ScanTiming, wall_label};
 use usage_browser::UsageBrowser;
+pub use usage_browser_view::bind_usage_keyboard;
 use usage_snapshot::SnapshotSlot;
 pub use usage_snapshot::UsageSnapshot;
 use uuid::Uuid;
@@ -167,6 +168,8 @@ pub struct DiskloomApp {
     selected_finding: Option<usize>,
     detail_focus: detail_focus::DetailFocus,
     findings_browser: FindingsBrowser,
+    findings_scroll: gpui_kit::ScrollHandle,
+    findings_scroll_revision: u64,
     findings_search: Option<Entity<InputState>>,
     findings_search_subscription: Option<Subscription>,
     cleanup_selected: Vec<usize>,
@@ -221,6 +224,8 @@ impl DiskloomApp {
             selected_finding: None,
             detail_focus: detail_focus::DetailFocus::default(),
             findings_browser: FindingsBrowser::default(),
+            findings_scroll: gpui_kit::ScrollHandle::new(),
+            findings_scroll_revision: 0,
             findings_search: None,
             findings_search_subscription: None,
             cleanup_selected: Vec::new(),
@@ -364,6 +369,10 @@ impl DiskloomApp {
 
     fn refresh_findings_view(&mut self) {
         self.findings_browser.refresh(&self.findings);
+        if self.findings_scroll_revision != self.findings_browser.scroll_revision {
+            self.findings_scroll_revision = self.findings_browser.scroll_revision;
+            self.findings_scroll = gpui_kit::ScrollHandle::new();
+        }
         if self
             .selected_finding
             .is_some_and(|index| !self.findings_browser.page_indices().contains(&index))

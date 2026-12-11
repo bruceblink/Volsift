@@ -1,6 +1,87 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import ScreenCaptureKit
+
+// The two completion handlers can run off the main thread. Protect the
+// single result and keep the main run loop servicing native callbacks.
+private final class WindowImageResult: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<CGImage, Error>?
+
+    func finish(_ value: Result<CGImage, Error>) {
+        lock.lock()
+        defer { lock.unlock() }
+        if result == nil { result = value }
+    }
+
+    func read() -> Result<CGImage, Error>? {
+        lock.lock()
+        defer { lock.unlock() }
+        return result
+    }
+}
+
+private func captureError(_ message: String) -> NSError {
+    NSError(domain: "VolsiftNativeCapture", code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message])
+}
+
+// Request a fresh compositor frame through the public single-window API.
+// No display capture, app-side render substitution or permission prompt.
+// SCShareableContent is used only to locate the already verified window ID
+// and owner; no unrelated window metadata or pixels are retained.
+@available(macOS 14.0, *)
+private func freshWindowImage(windowID: CGWindowID, pid: pid_t, frame: CGRect) throws -> CGImage {
+    let outcome = WindowImageResult()
+    SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, error in
+        if let error = error {
+            outcome.finish(.failure(error))
+            return
+        }
+        let matches = content?.windows.filter {
+            $0.windowID == windowID && $0.owningApplication?.processID == pid && $0.isOnScreen
+        } ?? []
+        guard matches.count == 1, let owned = matches.first,
+              abs(owned.frame.minX - frame.minX) <= 2,
+              abs(owned.frame.minY - frame.minY) <= 2,
+              abs(owned.frame.width - frame.width) <= 2,
+              abs(owned.frame.height - frame.height) <= 2
+        else {
+            outcome.finish(.failure(captureError("ScreenCaptureKit window identity/geometry changed")))
+            return
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: owned)
+        let scale = CGFloat(filter.pointPixelScale)
+        guard scale.isFinite, scale > 0, scale <= 4,
+              frame.width * scale <= 8192, frame.height * scale <= 8192
+        else {
+            outcome.finish(.failure(captureError("Invalid native window scale")))
+            return
+        }
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int((frame.width * scale).rounded())
+        configuration.height = Int((frame.height * scale).rounded())
+        configuration.ignoreShadowsSingleWindow = true
+        configuration.showsCursor = false
+        configuration.capturesAudio = false
+        SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, error in
+            if let error = error {
+                outcome.finish(.failure(error))
+            } else if let image = image {
+                outcome.finish(.success(image))
+            } else {
+                outcome.finish(.failure(captureError("ScreenCaptureKit returned no window image")))
+            }
+        }
+    }
+    let deadline = ProcessInfo.processInfo.systemUptime + 10.0
+    while ProcessInfo.processInfo.systemUptime < deadline {
+        if let result = outcome.read() { return try result.get() }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+    }
+    throw captureError("Fresh owned-window capture timed out")
+}
 
 // Read and operate only the accessibility tree of the launched test process.
 // Never request Accessibility or Screen Recording permissions.
@@ -24,10 +105,11 @@ if args.count == 2 && args[1] == "trust-check" {
     print("trusted")
     exit(0)
 }
-guard args.count == 3 || args.count == 4,
+guard (args.count == 3 || args.count == 4 ||
+       (args.count == 5 && args[1] == "capture")),
       let pid = Int32(args[2]), pid > 0,
-      args[1] == "list" || args[1] == "invoke" || args[1] == "activate-window"
-else { fail("usage: list PID | invoke PID ID | activate-window PID") }
+      ["list", "invoke", "activate-window", "key", "capture"].contains(args[1])
+else { fail("usage: list PID | invoke PID ID | activate-window PID | key PID KEY | capture PID PATH NAV_ID_OR_DASH") }
 guard AXIsProcessTrusted() else { fail("Accessibility trust unavailable; no permission requested or modified") }
 let app = AXUIElementCreateApplication(pid)
 guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement],
@@ -88,6 +170,180 @@ if args[1] == "activate-window" {
     ], options: [.sortedKeys])
     // Preserve the actual result even when activation was refused.
     print(String(decoding: data, as: UTF8.self))
+    exit(0)
+}
+
+// Keyboard input is restricted to the launched foreground fixture. The
+// existing hosted picker harness established native session event delivery;
+// interactive hosts use PID delivery and never receive session-wide keys.
+let environment = ProcessInfo.processInfo.environment
+let hosted = environment["GITHUB_ACTIONS"] == "true" &&
+    environment["RUNNER_ENVIRONMENT"] == "github-hosted" &&
+    environment["RUNNER_OS"] == "macOS"
+if args[1] == "key" {
+    let keys: [String: CGKeyCode] = ["down": 125, "up": 126, "enter": 36, "escape": 53]
+    guard args.count == 4, let code = keys[args[3]],
+          isFocused(windowState()), CGPreflightPostEventAccess(),
+          let source = CGEventSource(stateID: hosted ? .combinedSessionState : .privateState),
+          let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
+    else { fail("Native key input unavailable or target not foreground") }
+    // A real press has separate down/up timestamps and a short dwell.
+    // Previously both events were created at once and queued back-to-back;
+    // the receipt proved only posting, not application delivery. Do not
+    // synthesize repeats or retry an action that failed its state assertion.
+    down.flags = []
+    down.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+    guard isFocused(windowState()) else { fail("Focus changed before key input") }
+    if hosted {
+        down.post(tap: .cgSessionEventTap)
+    } else {
+        down.postToPid(pid)
+    }
+    Thread.sleep(forTimeInterval: 0.09)
+    guard let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+    else { fail("Unable to create native key release") }
+    up.flags = []
+    up.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+    if hosted {
+        up.post(tap: .cgSessionEventTap)
+    } else {
+        up.postToPid(pid)
+    }
+    Thread.sleep(forTimeInterval: 0.05)
+    guard isFocused(windowState()) else { fail("Focus changed after key input") }
+    print("keyed")
+    exit(0)
+}
+if args[1] == "capture" {
+    // Never request screen recording access or capture the whole desktop.
+    // Only capture the unique, on-screen, layer-zero window owned by PID.
+    let navIDs = ["nav-overview", "nav-scan", "nav-findings", "nav-cleanup", "nav-activity", "nav-settings"]
+    guard hosted, args.count == 5, (navIDs.contains(args[4]) || args[4] == "-"),
+          args[3].hasPrefix("/"),
+          !FileManager.default.fileExists(atPath: args[3]),
+          isFocused(windowState()) else { fail("Capture requires the disposable foreground fixture") }
+    guard CGPreflightScreenCaptureAccess() else {
+        fail("Existing Screen Recording permission unavailable; no permission changed")
+    }
+    guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                kCGNullWindowID) as? [[String: Any]]
+    else { fail("Native window list unavailable") }
+    let owned = info.filter {
+        ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid &&
+        ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0
+    }
+    guard owned.count == 1,
+          let number = owned[0][kCGWindowNumber as String] as? NSNumber
+    else { fail("Expected exactly one owned visible native window for capture") }
+    guard let bounds = owned[0][kCGWindowBounds as String] as? [String: NSNumber],
+          let x = bounds["X"], let y = bounds["Y"],
+          let w = bounds["Width"], let h = bounds["Height"],
+          w.doubleValue > 0, h.doubleValue > 0
+    else { fail("Missing captured window bounds") }
+    let frame = CGRect(x: x.doubleValue, y: y.doubleValue,
+                       width: w.doubleValue, height: h.doubleValue)
+    // Retain the stricter ownership and foreground gate. This native capture
+    // API differs from screencapture -l, which repeatedly returned cached
+    // pixels after the native AX state had already advanced.
+    guard #available(macOS 14.0, *) else {
+        fail("Fresh native capture requires macOS 14 or later")
+    }
+    let image = try freshWindowImage(windowID: number.uint32Value, pid: pid, frame: frame)
+    let bitmap = NSBitmapImageRep(cgImage: image)
+    guard isFocused(windowState()),
+          bitmap.pixelsWide >= 600, bitmap.pixelsHigh >= 400,
+          let data = bitmap.representation(using: .png, properties: [:])
+    else { fail("Native window capture failed") }
+    try data.write(to: URL(fileURLWithPath: args[3]), options: .withoutOverwriting)
+    var colors = Set<String>()
+    for y in 1...15 {
+        for x in 1...15 {
+            if let color = bitmap.colorAt(x: bitmap.pixelsWide * x / 16,
+                                          y: bitmap.pixelsHigh * y / 16)?.usingColorSpace(.deviceRGB) {
+                colors.insert("\(Int(color.redComponent * 31)):\(Int(color.greenComponent * 31)):\(Int(color.blueComponent * 31))")
+            }
+        }
+    }
+    guard colors.count >= 5 else { fail("Blank native window capture") }
+
+    // Verify the actual rendered page independently of the AX page state.
+    // GPUI can publish the new AX tree before the compositor presents it.
+    // Sample the right-hand interior of each native sidebar button at its
+    // actual screen-space AX bounds, not a hard-coded window resolution.
+    // Selected navigation uses the production #195AC3 fill. The modal
+    // screenshot is separately checked for an actual AX sheet and unique
+    // pixels; its background navigation may be hidden from AX or dimmed.
+    var blueCounts: [String: Int] = [:]
+    var visualNav: [String] = []
+    if args[4] != "-" {
+        let sx = CGFloat(bitmap.pixelsWide) / frame.width
+        let sy = CGFloat(bitmap.pixelsHigh) / frame.height
+        guard sx.isFinite, sy.isFinite, sx > 0, sy > 0,
+              abs(sx - sy) < 0.05 * max(sx, sy)
+        else { fail("Capture/window scale mismatch") }
+
+        var nav: [String: AXUIElement] = [:]
+        var count = 0
+        func collectNav(_ element: AXUIElement, _ depth: Int) {
+            count += 1
+            guard count <= 8192, depth <= 48 else { fail("Navigation AX budget exceeded") }
+            let id = text(element, kAXIdentifierAttribute)
+            if navIDs.contains(id) {
+                var owner: pid_t = 0
+                guard nav[id] == nil,
+                      AXUIElementGetPid(element, &owner) == .success, owner == pid
+                else { fail("Ambiguous or foreign navigation control") }
+                nav[id] = element
+            }
+            for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+                collectNav(child, depth + 1)
+            }
+        }
+        collectNav(windows[0], 0)
+        guard nav.count == navIDs.count else { fail("Missing native navigation controls") }
+
+        for id in navIDs {
+            guard let element = nav[id],
+                  let position = attribute(element, kAXPositionAttribute),
+                  let size = attribute(element, kAXSizeAttribute),
+                  CFGetTypeID(position) == AXValueGetTypeID(),
+                  CFGetTypeID(size) == AXValueGetTypeID()
+            else { fail("Missing native navigation geometry for \(id)") }
+            var origin = CGPoint.zero
+            var extent = CGSize.zero
+            guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+                  AXValueGetValue(size as! AXValue, .cgSize, &extent),
+                  extent.width > 0, extent.height > 0
+            else { fail("Invalid native navigation geometry for \(id)") }
+            let rect = CGRect(origin: origin, size: extent)
+            guard frame.insetBy(dx: -2, dy: -2).contains(rect)
+            else { fail("Navigation geometry outside captured window: \(id)") }
+            var blue = 0
+            for fy in [CGFloat(0.25), 0.50, 0.75] {
+                for fx in [CGFloat(0.60), 0.72, 0.84, 0.90] {
+                    let px = Int(((rect.minX - frame.minX + rect.width * fx) * sx).rounded(.down))
+                    let py = Int(((rect.minY - frame.minY + rect.height * fy) * sy).rounded(.down))
+                    guard px >= 0, py >= 0, px < bitmap.pixelsWide, py < bitmap.pixelsHigh,
+                          let c = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB)
+                    else { fail("Invalid navigation pixel sample") }
+                    if c.blueComponent >= 0.45 &&
+                        c.blueComponent - c.redComponent >= 0.20 &&
+                        c.blueComponent - c.greenComponent >= 0.12 {
+                        blue += 1
+                    }
+                }
+            }
+            blueCounts[id] = blue
+            if blue >= 6 { visualNav.append(id) }
+        }
+    }
+    let result = try JSONSerialization.data(withJSONObject: [
+        "pid": Int(pid), "window_id": number, "width": bitmap.pixelsWide,
+        "height": bitmap.pixelsHigh, "method": "macOS owned-window ScreenCaptureKit",
+        "window_state": windowState(), "sample_colors": colors.count,
+        "visual_nav": visualNav, "nav_blue_counts": blueCounts,
+    ], options: [.sortedKeys])
+    print(String(decoding: result, as: UTF8.self))
     exit(0)
 }
 

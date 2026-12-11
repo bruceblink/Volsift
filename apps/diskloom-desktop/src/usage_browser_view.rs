@@ -1,11 +1,11 @@
 //! Overview directory browser. UI callbacks must revalidate the current report.
-use gpui_kit::StatefulInteractiveElement;
+use gpui_kit::{StatefulInteractiveElement, component::WindowExt as _};
 use std::{path::Path, sync::Arc};
 
 use diskloom_core::usage::{DiskUsageTree, UsageKind, UsageNodeId};
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Styled, Window,
+    AnyElement, App, ClipboardItem, Context, InteractiveElement, IntoElement, KeyBinding,
+    KeyDownEvent, ParentElement, Role, Styled, Window,
     component::{
         Disableable as _,
         button::{Button, ButtonVariants as _},
@@ -17,6 +17,20 @@ use gpui_kit::{
 };
 
 use super::semantic_button::SemanticClick;
+
+// Use an explicit GPUI action for Return in this browser context. Action
+// resolution precedes raw key dispatch (including component key bindings).
+// The handler must still validate the exact browser focus and report.
+gpui_kit::actions!(volsift_usage, [OpenSelection]);
+
+/// Register the directory browser's context-specific Return binding.
+pub fn bind_usage_keyboard(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new(
+        "enter",
+        OpenSelection,
+        Some("VolsiftUsageBrowser"),
+    )]);
+}
 
 use super::{
     DiskloomApp,
@@ -187,26 +201,47 @@ impl DiskloomApp {
         self.usage_focus_keyboard(window, cx);
     }
 
-    fn usage_key_down(
+    pub(super) fn usage_key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self
-            .usage_focus_handle
-            .as_ref()
-            .is_some_and(|h| h.is_focused(window))
+        if !event.keystroke.modifiers.modified() {
+            self.usage_command(event.keystroke.key.as_str(), window, cx);
+        }
+    }
+
+    fn usage_open_selection(
+        &mut self,
+        _: &OpenSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A descendant button or input owns its Return. Let GPUI continue
+        // normal dispatch rather than consume it at the browser ancestor.
+        if !self.usage_command("enter", window, cx) {
+            cx.propagate();
+        }
+    }
+
+    fn usage_command(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.active_page != "overview"
+            || window.has_active_sheet(cx)
+            || !self
+                .usage_focus_handle
+                .as_ref()
+                .is_some_and(|h| h.is_focused(window))
         {
-            return;
+            return false;
         }
         let Some(token) = self.usage_browser.token() else {
-            return;
+            return false;
         };
         let Some(tree) = self.usage_context(token) else {
-            return;
+            return false;
         };
-        let changed = match event.keystroke.key.as_str() {
+        let changed = match key {
             "up" => self.usage_browser.move_selection(&tree, false),
             "down" => self.usage_browser.move_selection(&tree, true),
             "enter" => self
@@ -214,13 +249,50 @@ impl DiskloomApp {
                 .selected()
                 .is_some_and(|target| self.usage_browser.activate(&tree, target)),
             "escape" | "backspace" => self.usage_browser.back(&tree),
-            _ => return,
+            _ => return false,
         };
+        window.prevent_default();
         cx.stop_propagation();
+        #[cfg(feature = "ui-acceptance")]
+        if super::semantic_button::trace_enabled() {
+            eprintln!(
+                "P7_USAGE_KEY key={} changed={} depth={} selected_row={:?}",
+                key,
+                changed,
+                self.usage_browser.breadcrumbs(&tree).len(),
+                self.usage_browser.selected_page_row(&tree)
+            );
+        }
         if changed {
             self.usage_scroll_to_selected(&tree);
             cx.notify();
+            window.refresh();
+            #[cfg(target_os = "macos")]
+            {
+                let app = cx.weak_entity();
+                let current = self.usage_browser.token();
+                window.defer(cx, move |window, cx| {
+                    let Some(app) = app.upgrade() else {
+                        return;
+                    };
+                    if window.has_active_sheet(cx) {
+                        return;
+                    }
+                    let app = app.read(cx);
+                    if app.active_page != "overview"
+                        || app.usage_browser.token() != current
+                        || !app
+                            .usage_focus_handle
+                            .as_ref()
+                            .is_some_and(|h| h.is_focused(window))
+                    {
+                        return;
+                    }
+                    super::semantic_button::refresh_native_frame(window, cx);
+                });
+            }
         }
+        true
     }
 
     fn target_info(&self, tree: &DiskUsageTree, target: Target) -> Option<TargetInfo> {
@@ -762,17 +834,29 @@ impl DiskloomApp {
                 .child(list)
                 .into_any_element()
         };
+        // Expose the persistent keyboard selection, not transient pointer
+        // hover. The same value is used by Enter; AX must not imply that
+        // the merely hovered directory is selected.
+        let keyboard_selection = self.usage_browser.selected().map_or_else(
+            || "键盘未选择".to_owned(),
+            |target| format!("键盘已选择：{}", target_name(tree, target)),
+        );
         let focus = self.usage_browser.focus();
         let has_parent =
             focus.is_some_and(|id| id != tree.root_id()) || self.usage_browser.expanded().is_some();
         v_flex()
             .id(token.element_scope())
+            .role(Role::Group)
+            .accessibility_id("usage-keyboard-browser")
+            .aria_label("目录空间浏览；上下键选择，Enter 进入，Escape 返回")
+            .aria_value(keyboard_selection.clone())
             .track_focus(handle)
+            .key_context("VolsiftUsageBrowser")
+            .on_action(cx.listener(Self::usage_open_selection))
             .tab_index(0)
             .w_full()
             .min_w(px(0.0))
             .gap(px(8.0))
-            .on_key_down(cx.listener(Self::usage_key_down))
             .child(
                 h_flex()
                     .items_center()
@@ -817,6 +901,17 @@ impl DiskloomApp {
                             .min_w(px(0.0))
                             .child(self.usage_breadcrumbs(tree, token, cx)),
                     ),
+            )
+            .child(
+                div()
+                    .id("usage-keyboard-selection")
+                    .role(Role::Label)
+                    .accessibility_id("usage-keyboard-selection")
+                    .aria_label(keyboard_selection.clone())
+                    .whitespace_normal()
+                    .text_sm()
+                    .text_color(muted())
+                    .child(keyboard_selection),
             )
             .child(content)
             .child(self.usage_detail(tree, token, cx))

@@ -8,7 +8,8 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Div, IntoElement, ParentElement, Styled, div, px, relative,
+    AnyElement, ClipboardItem, Context, Div, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, div, px, relative,
 };
 
 use super::overview::{OverviewSummary, candidate_legend};
@@ -52,6 +53,10 @@ impl DiskloomApp {
                     .child(self.scan_action(cx).min_w(px(168.0))),
             );
         let volume_card = v_flex()
+            .id("overview-volume-summary")
+            .role(Role::Group)
+            .accessibility_id("overview-volume-summary")
+            .aria_label("卷容量")
             .w_full()
             .min_w(px(0.0))
             .gap(px(8.0))
@@ -71,7 +76,13 @@ impl DiskloomApp {
             .gap(px(12.0));
         // The directory chart and list share a row in wide windows; volume
         // capacity is a separate metric. Scan controls are outside the scroll.
-        scroll = scroll.child(browser).child(volume_card);
+        scroll = if self.usage_snapshot().is_some() {
+            scroll.child(browser).child(volume_card)
+        } else {
+            // Without a tree there is no chart to reserve space for. Show
+            // actual volume information first, not a misleading empty chart.
+            scroll.child(volume_card).child(browser)
+        };
         scroll = scroll
             .child(self.finding_list(&overview.top_indices, side_by_side, cx))
             .child(candidate_legend(&overview))
