@@ -55,11 +55,10 @@ fn finish_detail_close(
             );
         }
         target.focus.focus(window, cx);
+        #[cfg(not(target_os = "macos"))]
         window.refresh();
         #[cfg(target_os = "macos")]
-        if window.is_a11y_active() {
-            window.draw(cx).clear(cx);
-        }
+        super::semantic_button::refresh_native_frame(window, cx);
         #[cfg(feature = "ui-acceptance")]
         if trace {
             eprintln!(
@@ -144,10 +143,7 @@ impl DiskloomApp {
                     {
                         return;
                     }
-                    window.refresh();
-                    if window.is_a11y_active() {
-                        window.draw(cx).clear(cx);
-                    }
+                    super::semantic_button::refresh_native_frame(window, cx);
                     #[cfg(feature = "ui-acceptance")]
                     if super::semantic_button::trace_enabled() {
                         eprintln!(

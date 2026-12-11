@@ -61,12 +61,27 @@ fn trace_click(id: Option<&str>, stage: &str, window: &Window) {
 // outside GPUI's ordinary pointer/key dispatch. A dirty flag alone has
 // repeatedly left the old AX tree published after a real state change.
 // Finish listener dispatch and entity effects before rebuilding the
-// actual frame, using GPUI's public draw/arena-clear API. The normal frame
-// source still owns presentation. Never repeat the semantic action.
+// actual frame, using GPUI's public draw/arena-clear API. Draw alone may
+// leave the compositor showing an old frame: it clears the dirty flag and
+// sets needs_present, without guaranteeing that a paused native display
+// link wakes. Explicitly schedule the normal frame source after this draw.
+// Never repeat the semantic action or present from a private backend API.
 //
 // This is a production macOS AX path, not a fixture-only substitute for
 // rendering. Pointer/keyboard and other platforms retain their existing
 // scheduling. A deactivated AX adapter only needs the normal refresh.
+#[cfg(target_os = "macos")]
+pub(super) fn refresh_native_frame(window: &mut Window, cx: &mut App) {
+    window.refresh();
+    if window.is_a11y_active() {
+        window.draw(cx).clear(cx);
+        // on_next_frame wakes the platform even when the draw just
+        // consumed the dirty flag. The next normal frame draws/presents
+        // the latest state, not a captured or replayed action.
+        window.on_next_frame(|window, _| window.refresh());
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn publish_native_action_frame(
     window: &mut Window,
@@ -74,22 +89,21 @@ fn publish_native_action_frame(
     #[cfg(feature = "ui-acceptance")] trace_id: Option<String>,
 ) {
     window.defer(cx, move |window, cx| {
-        window.refresh();
-        if window.is_a11y_active() {
-            window.draw(cx).clear(cx);
-            #[cfg(feature = "ui-acceptance")]
-            if let Some(id) = trace_id {
-                let tree = window.debug_a11y_tree_json();
-                let contains = |name: &str| tree.as_ref().is_some_and(|tree| tree.contains(name));
-                eprintln!(
-                    "P1_S4_A11Y_FRAME id={id} captured={} overview={} scan={} findings={} detail={}",
-                    tree.is_some(),
-                    contains("overview-start-scan"),
-                    contains("scan-phase"),
-                    contains("finding-detail-0"),
-                    contains("sheet-copy-path"),
-                );
-            }
+        refresh_native_frame(window, cx);
+        #[cfg(feature = "ui-acceptance")]
+        if window.is_a11y_active()
+            && let Some(id) = trace_id
+        {
+            let tree = window.debug_a11y_tree_json();
+            let contains = |name: &str| tree.as_ref().is_some_and(|tree| tree.contains(name));
+            eprintln!(
+                "P1_S4_A11Y_FRAME id={id} captured={} overview={} scan={} findings={} detail={}",
+                tree.is_some(),
+                contains("overview-start-scan"),
+                contains("scan-phase"),
+                contains("finding-detail-0"),
+                contains("sheet-copy-path"),
+            );
         }
     });
 }

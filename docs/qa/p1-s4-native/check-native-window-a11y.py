@@ -66,6 +66,26 @@ def validate_capture(data, raw, pid):
             and int.from_bytes(raw[20:24], "big") == data["height"],
             "Native capture dimensions mismatch")
 
+# Each capture is a different visible state. The expected macOS nav
+# comes from the test's requested page, not the capture or AX response.
+CAPTURE_NAV = {
+    "01-overview-before": "nav-overview",
+    "02-scan": "nav-scan",
+    "03-overview-report": "nav-overview",
+    "04-findings": "nav-findings",
+    "05-finding-detail": None,
+    "06-cleanup-preview": "nav-cleanup",
+    "07-activity": "nav-activity",
+    "08-settings": "nav-settings",
+}
+
+def capture_mismatch(data, digest, prior, expected_nav):
+    if any(c["sha256"] == digest for c in prior):
+        return "duplicate screenshot of an earlier state"
+    if expected_nav is not None and data.get("visual_nav") != [expected_nav]:
+        return f"expected rendered {expected_nav}, observed {data.get('visual_nav')!r}"
+    return None
+
 def console_receipt(receipt):
     # Windows redirected consoles may use CP1252 even when the receipt is UTF-8.
     # ASCII JSON escapes preserve every Unicode label on any such console.
@@ -77,7 +97,8 @@ def run_test(binary, helper, output):
     output.mkdir(parents=True, exist_ok=False)
     receipt = {"platform": system, "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                "status": "failed", "scope": "actual native fixture window, keyboard and accessibility actions",
-               "events": [], "captures": [], "capture_errors": [], "fixture_unchanged": False}
+               "events": [], "captures": [], "capture_errors": [], "capture_retries": [],
+               "fixture_unchanged": False}
     def save():
         (output / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
     save()
@@ -119,12 +140,14 @@ def run_test(binary, helper, output):
         with (output / "desktop.log").open("wb") as log:
             proc = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=subprocess.STDOUT)
             try:
-                def command(action, identifier=None):
+                def command(action, identifier=None, visual_nav=None):
                     require(proc.poll() is None, f"Desktop exited with {proc.returncode}")
                     if system == "Darwin":
                         cmd = [str(helper), action, str(proc.pid)]
                         if identifier is not None:
                             cmd.append(identifier)
+                        if action == "capture":
+                            cmd.append(visual_nav or "-")
                     else:
                         cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(helper),
                                "-Action", action, "-ProcessId", str(proc.pid)]
@@ -141,12 +164,33 @@ def run_test(binary, helper, output):
                     save()
                 def capture(name):
                     path = output / (name + ".png")
-                    time.sleep(0.35)
+                    expected_nav = CAPTURE_NAV[name] if system == "Darwin" else None
                     try:
-                        data = json.loads(command("capture", str(path)))
-                        raw = path.read_bytes()
-                        validate_capture(data, raw, proc.pid)
-                        receipt["captures"].append(dict(data, file=path.name, sha256=hashlib.sha256(raw).hexdigest()))
+                        # Retry observation of the same window only when
+                        # its actual pixels still show an old state. Never
+                        # repeat a product action or an input event.
+                        for attempt in range(6):
+                            time.sleep(0.35 if attempt == 0 else 0.5)
+                            data = json.loads(command("capture", str(path), expected_nav))
+                            raw = path.read_bytes()
+                            validate_capture(data, raw, proc.pid)
+                            digest = hashlib.sha256(raw).hexdigest()
+                            mismatch = capture_mismatch(data, digest, receipt["captures"], expected_nav)
+                            if mismatch is None:
+                                receipt["captures"].append(dict(
+                                    data, file=path.name, sha256=digest,
+                                    expected_visual_nav=expected_nav,
+                                ))
+                                break
+                            receipt["capture_retries"].append({
+                                "page": name, "attempt": attempt + 1, "error": mismatch,
+                                "sha256": digest, "visual_nav": data.get("visual_nav"),
+                                "nav_blue_counts": data.get("nav_blue_counts"),
+                            })
+                            path.unlink()
+                            save()
+                        else:
+                            raise RuntimeError(f"Rendered window did not reach {name}: {mismatch}")
                     except Exception as exc:
                         # Preserve the independent keyboard/interaction evidence
                         # even on an OS recording denial; the capture gate
@@ -343,7 +387,10 @@ def run_test(binary, helper, output):
                 save()
                 require(len(receipt["captures"]) == 8 and not receipt["capture_errors"],
                         f"Missing native page capture: {receipt['capture_errors']}")
+                require(len({c["sha256"] for c in receipt["captures"]}) == 8,
+                        "Duplicate native screenshot evidence")
                 receipt["native_page_captures_verified"] = True
+                receipt["distinct_native_captures_verified"] = True
                 receipt["status"] = "passed"
             except Exception as exc:
                 receipt["error"] = str(exc)

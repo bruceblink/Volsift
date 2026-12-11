@@ -75,6 +75,21 @@ class HarnessTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             module.validate_capture(data, b"not a PNG", 42)
 
+    def test_capture_rejects_stale_duplicate_or_wrong_rendered_navigation(self):
+        prior = [{"sha256": "old", "visual_nav": ["nav-cleanup"]}]
+        self.assertIsNone(module.capture_mismatch(
+            {"visual_nav": ["nav-activity"]}, "new", prior, "nav-activity"))
+        for data, digest in [
+            ({"visual_nav": ["nav-activity"]}, "old"),
+            ({"visual_nav": ["nav-cleanup"]}, "new"),
+            ({"visual_nav": ["nav-activity", "nav-cleanup"]}, "new"),
+            ({}, "new"),
+        ]:
+            with self.subTest(data=data, digest=digest):
+                self.assertIsNotNone(module.capture_mismatch(data, digest, prior, "nav-activity"))
+        self.assertIsNone(module.capture_mismatch({}, "new", prior, None))
+        self.assertIsNotNone(module.capture_mismatch({}, "old", prior, None))
+
     def test_manifest_detects_modified_file_and_created_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
