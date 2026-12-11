@@ -125,6 +125,15 @@ class HarnessTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 module.validate_native_geometry(dict(windows, **change), viewport, "Windows")
 
+    def test_linux_geometry_requires_unscaled_complete_drawable(self):
+        viewport = {"width": 980.0, "height": 640.0, "scale_factor": 1.0}
+        data = {"width": 980, "height": 640, "client_width": 980, "client_height": 640}
+        module.validate_native_geometry(data, viewport, "Linux")
+        for change in ({"width": 979}, {"height": 639}, {"client_width": 960},
+                       {"width": 1960, "client_width": 1960}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                module.validate_native_geometry(dict(data, **change), viewport, "Linux")
+
     def test_viewport_reader_uses_last_complete_actual_observation(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "desktop.log"

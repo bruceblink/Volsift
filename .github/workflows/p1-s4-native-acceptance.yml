@@ -123,6 +123,32 @@ jobs:
           dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" \
             python3 docs/qa/p1-s4-native/capture-p7-pages.py \
             --binary target/release/volsift-desktop --output "$RUNNER_TEMP/volsift-p7-pages"
+      - name: Linux 200% text scale native interaction
+        run: |
+          packages=(at-spi2-core python3-gi gir1.2-atspi-2.0 x11-utils)
+          missing=()
+          for package in "${packages[@]}"; do
+            if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            sudo apt-get update
+            sudo apt-get install -y "${missing[@]}"
+          fi
+          python3 docs/qa/p1-s4-native/test-native-a11y-linux.py
+          python3 docs/qa/p1-s4-native/test-native-window-a11y.py
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" \
+            bash docs/qa/p1-s4-native/run-linux-text-scale.sh \
+            target/release/volsift-desktop "$RUNNER_TEMP/volsift-p7-linux-text-scale"
+      - name: Preserve Linux enlarged native interaction evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p7-linux-native-text-scale
+          path: ${{ runner.temp }}/volsift-p7-linux-text-scale/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Preserve P7 page and window-size evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

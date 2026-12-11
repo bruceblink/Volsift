@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native AX/UIA, keyboard and owned-window capture test on disposable hosted runners."""
+"""Native AX/UIA/AT-SPI, keyboard and owned-window capture on disposable runners."""
 import argparse
 import hashlib
 import json
@@ -152,6 +152,14 @@ def validate_native_geometry(data, viewport, system):
         require(0 <= data["width"] - data["client_width"] <= 96 * scale
                 and 0 <= data["height"] - data["client_height"] <= 96 * scale,
                 "Windows image does not contain the expected full native client area")
+    elif system == "Linux":
+        for key, expected in (("client_width", w * scale), ("client_height", h * scale)):
+            value = data.get(key)
+            require(type(value) is int and abs(value - expected) <= 2,
+                    f"X11 client geometry mismatch: {key}={value}, expected {expected}")
+        require(data["width"] == data["client_width"] and
+                data["height"] == data["client_height"],
+                "X11 screenshot must contain exactly the native drawable")
     else:
         raise RuntimeError(f"Unsupported native platform: {system}")
 
@@ -185,7 +193,12 @@ def console_receipt(receipt):
 
 def run_test(binary, helper, output, requested_size=None, text_percent=100):
     system = platform.system()
-    require(system in ("Darwin", "Windows"), "Native macOS or Windows is required")
+    require(system in ("Darwin", "Windows", "Linux"), "Unsupported native platform")
+    if system == "Linux":
+        require(requested_size == WINDOW_SIZES[0] and text_percent == 200,
+                "Linux AT-SPI driver is scoped to the 200% minimum-window case")
+        require(os.environ.get("VOLSIFT_QA_ISOLATED_X11") == "1",
+                "Private X11/DBus wrapper required")
     output.mkdir(parents=True, exist_ok=False)
     receipt = {"platform": system, "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                "status": "failed", "scope": "actual native fixture window, keyboard and accessibility actions",
@@ -220,6 +233,9 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
         save()
     with tempfile.TemporaryDirectory(prefix="diskloom-native-a11y-") as tmp:
         root = pathlib.Path(tmp).resolve()
+        if system == "Linux":
+            root = root / "fixture"
+            root.mkdir()
         (root / "project" / "target").mkdir(parents=True)
         (root / "project" / "Cargo.toml").write_text("[package]\nname='fixture'\n", encoding="utf-8")
         (root / "project" / "target" / "artifact.bin").write_bytes(b"x" * 8192)
@@ -239,6 +255,15 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
             env["DISKLOOM_UI_WINDOW_SIZE"] = f"{requested_size[0]}x{requested_size[1]}"
         if system == "Darwin":
             env["DISKLOOM_UI_ACTIVATE_WINDOW"] = "1"
+        if system == "Linux":
+            env.pop("WAYLAND_DISPLAY", None)
+            for name, key in (("home", "HOME"), ("config", "XDG_CONFIG_HOME"),
+                              ("data", "XDG_DATA_HOME"), ("cache", "XDG_CACHE_HOME")):
+                directory = pathlib.Path(tmp) / name
+                directory.mkdir(mode=0o700)
+                env[key] = str(directory)
+            env.update(LIBGL_ALWAYS_SOFTWARE="1",
+                       VK_ICD_FILENAMES="/usr/share/vulkan/icd.d/lvp_icd.json")
         with (output / "desktop.log").open("wb") as log:
             proc = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=subprocess.STDOUT)
             try:
@@ -246,6 +271,12 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                     require(proc.poll() is None, f"Desktop exited with {proc.returncode}")
                     if system == "Darwin":
                         cmd = [str(helper), action, str(proc.pid)]
+                        if identifier is not None:
+                            cmd.append(identifier)
+                        if action == "capture":
+                            cmd.append(visual_nav or "-")
+                    elif system == "Linux":
+                        cmd = ["/usr/bin/python3", str(helper), action, str(proc.pid)]
                         if identifier is not None:
                             cmd.append(identifier)
                         if action == "capture":
@@ -281,7 +312,7 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
 
                 def capture(name):
                     path = output / (name + ".png")
-                    expected_nav = CAPTURE_NAV[name] if system == "Darwin" else None
+                    expected_nav = CAPTURE_NAV[name] if system in ("Darwin", "Linux") else None
                     try:
                         # Retry observation of the same window only when
                         # its actual pixels still show an old state. Never
@@ -335,7 +366,7 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                         return None
                     data = json.loads(raw)
                     require(data["pid"] == proc.pid, "Wrong process")
-                    if system == "Darwin" and foreground_verified:
+                    if system in ("Darwin", "Linux") and foreground_verified:
                         receipt["last_window_state"] = data.get("window_state")
                         try:
                             require_foreground(data.get("window_state"), proc.pid)
@@ -380,11 +411,11 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                             geometry = None
                             if requested_size is not None and identifier.startswith("finding-detail-"):
                                 try:
-                                    # macOS AX uses points; Windows UIA uses
-                                    # device pixels. Reject a clipped sliver,
+                                    # macOS AX uses points; Windows UIA and Linux
+                                    # AT-SPI use device pixels. Reject a clipped sliver,
                                     # even if its reported rect is contained.
                                     scale = (receipt["rendered_viewport"]["scale_factor"]
-                                             if system == "Windows" else 1)
+                                             if system in ("Windows", "Linux") else 1)
                                     geometry = focus_geometry(nodes, identifier, 38 * scale * text_percent / 100)
                                 except RuntimeError as exc:
                                     last_geometry_error = str(exc)
@@ -450,7 +481,7 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                 wait("overview-start-scan", "重新只读扫描", enabled=True)
                 wait("scan-phase", absent=True)
                 capture("03-overview-report")
-                if system == "Darwin":
+                if system in ("Darwin", "Linux"):
                     wait("usage-row-0-0", "project；目录")
                     invoke("usage-row-0-0")
                     wait("usage-crumb-1", "project")
@@ -675,7 +706,15 @@ if __name__ == "__main__":
     parser.add_argument("--binary", required=True, type=pathlib.Path)
     parser.add_argument("--helper", required=True, type=pathlib.Path)
     parser.add_argument("--output", required=True, type=pathlib.Path)
-    parser.add_argument("--window-matrix", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--window-matrix", action="store_true")
+    modes.add_argument("--linux-text-scale", action="store_true")
     args = parser.parse_args()
-    run = run_matrix if args.window_matrix else run_test
-    run(args.binary.resolve(strict=True), args.helper.resolve(strict=True), args.output.resolve())
+    binary, helper, output = (args.binary.resolve(strict=True), args.helper.resolve(strict=True),
+                              args.output.resolve())
+    if args.linux_text_scale:
+        require(platform.system() == "Linux", "Linux native case requires Linux")
+        run_test(binary, helper, output, WINDOW_SIZES[0], 200)
+    else:
+        run = run_matrix if args.window_matrix else run_test
+        run(binary, helper, output)
