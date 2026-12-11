@@ -104,19 +104,31 @@ if args[1] == "key" {
     guard args.count == 4, let code = keys[args[3]],
           isFocused(windowState()), CGPreflightPostEventAccess(),
           let source = CGEventSource(stateID: hosted ? .combinedSessionState : .privateState),
-          let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
-          let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+          let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
     else { fail("Native key input unavailable or target not foreground") }
+    // A real press has separate down/up timestamps and a short dwell.
+    // Previously both events were created at once and queued back-to-back;
+    // the receipt proved only posting, not application delivery. Do not
+    // synthesize repeats or retry an action that failed its state assertion.
     down.flags = []
-    up.flags = []
+    down.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
     guard isFocused(windowState()) else { fail("Focus changed before key input") }
     if hosted {
         down.post(tap: .cgSessionEventTap)
-        up.post(tap: .cgSessionEventTap)
     } else {
         down.postToPid(pid)
+    }
+    Thread.sleep(forTimeInterval: 0.09)
+    guard let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+    else { fail("Unable to create native key release") }
+    up.flags = []
+    up.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+    if hosted {
+        up.post(tap: .cgSessionEventTap)
+    } else {
         up.postToPid(pid)
     }
+    Thread.sleep(forTimeInterval: 0.05)
     guard isFocused(windowState()) else { fail("Focus changed after key input") }
     print("keyed")
     exit(0)

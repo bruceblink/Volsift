@@ -1,6 +1,8 @@
 //! Volsift 的 GPUI Kit 桌面入口。
 
-use diskloom_desktop::{DiskloomApp, PRODUCT_APP_ID, PRODUCT_NAME, configure_theme};
+use diskloom_desktop::{
+    DiskloomApp, PRODUCT_APP_ID, PRODUCT_NAME, bind_usage_keyboard, configure_theme,
+};
 use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, application, px, size};
 
 fn main() {
@@ -9,6 +11,29 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
+            bind_usage_keyboard(cx);
+            // Diagnostic only for the disposable fixture. Log allowed
+            // key names before GPUI keymap/action/raw-handler resolution.
+            // Never intercept or record arbitrary input in a normal build.
+            #[cfg(feature = "ui-acceptance")]
+            if std::env::var("DISKLOOM_UI_TRACE_A11Y").is_ok_and(|v| v == "1")
+                && std::env::var("DISKLOOM_UI_SCENARIO").is_ok_and(|v| v == "real-tree")
+            {
+                cx.intercept_keystrokes(|event, window, _| {
+                    if matches!(
+                        event.keystroke.key.as_str(),
+                        "up" | "down" | "enter" | "escape"
+                    ) {
+                        eprintln!(
+                            "P7_NATIVE_KEY_RECEIVED key={} modified={} active={}",
+                            event.keystroke.key,
+                            event.keystroke.modifiers.modified(),
+                            window.is_window_active()
+                        );
+                    }
+                })
+                .detach();
+            }
             #[cfg(target_os = "macos")]
             cx.set_window_appearance(Some(gpui_kit::WindowAppearance::Dark));
             configure_theme(cx);

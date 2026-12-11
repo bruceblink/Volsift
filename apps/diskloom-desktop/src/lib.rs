@@ -56,6 +56,7 @@ use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
 use scan_state::{FrozenLimits, ScanPhase, ScanTerminal};
 use timing::{ScanTiming, wall_label};
 use usage_browser::UsageBrowser;
+pub use usage_browser_view::bind_usage_keyboard;
 use usage_snapshot::SnapshotSlot;
 pub use usage_snapshot::UsageSnapshot;
 use uuid::Uuid;
