@@ -1,6 +1,87 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import ScreenCaptureKit
+
+// The two completion handlers can run off the main thread. Protect the
+// single result and keep the main run loop servicing native callbacks.
+private final class WindowImageResult: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<CGImage, Error>?
+
+    func finish(_ value: Result<CGImage, Error>) {
+        lock.lock()
+        defer { lock.unlock() }
+        if result == nil { result = value }
+    }
+
+    func read() -> Result<CGImage, Error>? {
+        lock.lock()
+        defer { lock.unlock() }
+        return result
+    }
+}
+
+private func captureError(_ message: String) -> NSError {
+    NSError(domain: "VolsiftNativeCapture", code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message])
+}
+
+// Request a fresh compositor frame through the public single-window API.
+// No display capture, app-side render substitution or permission prompt.
+// SCShareableContent is used only to locate the already verified window ID
+// and owner; no unrelated window metadata or pixels are retained.
+@available(macOS 14.0, *)
+private func freshWindowImage(windowID: CGWindowID, pid: pid_t, frame: CGRect) throws -> CGImage {
+    let outcome = WindowImageResult()
+    SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, error in
+        if let error = error {
+            outcome.finish(.failure(error))
+            return
+        }
+        let matches = content?.windows.filter {
+            $0.windowID == windowID && $0.owningApplication?.processID == pid && $0.isOnScreen
+        } ?? []
+        guard matches.count == 1, let owned = matches.first,
+              abs(owned.frame.minX - frame.minX) <= 2,
+              abs(owned.frame.minY - frame.minY) <= 2,
+              abs(owned.frame.width - frame.width) <= 2,
+              abs(owned.frame.height - frame.height) <= 2
+        else {
+            outcome.finish(.failure(captureError("ScreenCaptureKit window identity/geometry changed")))
+            return
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: owned)
+        let scale = CGFloat(filter.pointPixelScale)
+        guard scale.isFinite, scale > 0, scale <= 4,
+              frame.width * scale <= 8192, frame.height * scale <= 8192
+        else {
+            outcome.finish(.failure(captureError("Invalid native window scale")))
+            return
+        }
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int((frame.width * scale).rounded())
+        configuration.height = Int((frame.height * scale).rounded())
+        configuration.ignoreShadowsSingleWindow = true
+        configuration.showsCursor = false
+        configuration.capturesAudio = false
+        SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, error in
+            if let error = error {
+                outcome.finish(.failure(error))
+            } else if let image = image {
+                outcome.finish(.success(image))
+            } else {
+                outcome.finish(.failure(captureError("ScreenCaptureKit returned no window image")))
+            }
+        }
+    }
+    let deadline = ProcessInfo.processInfo.systemUptime + 10.0
+    while ProcessInfo.processInfo.systemUptime < deadline {
+        if let result = outcome.read() { return try result.get() }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+    }
+    throw captureError("Fresh owned-window capture timed out")
+}
 
 // Read and operate only the accessibility tree of the launched test process.
 // Never request Accessibility or Screen Recording permissions.
@@ -154,16 +235,26 @@ if args[1] == "capture" {
     guard owned.count == 1,
           let number = owned[0][kCGWindowNumber as String] as? NSNumber
     else { fail("Expected exactly one owned visible native window for capture") }
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-    process.arguments = ["-x", "-o", "-t", "png", "-l" + number.stringValue, args[3]]
-    try process.run()
-    process.waitUntilExit()
-    guard process.terminationStatus == 0, isFocused(windowState()),
-          let data = try? Data(contentsOf: URL(fileURLWithPath: args[3])),
-          let bitmap = NSBitmapImageRep(data: data),
-          bitmap.pixelsWide >= 600, bitmap.pixelsHigh >= 400
+    guard let bounds = owned[0][kCGWindowBounds as String] as? [String: NSNumber],
+          let x = bounds["X"], let y = bounds["Y"],
+          let w = bounds["Width"], let h = bounds["Height"],
+          w.doubleValue > 0, h.doubleValue > 0
+    else { fail("Missing captured window bounds") }
+    let frame = CGRect(x: x.doubleValue, y: y.doubleValue,
+                       width: w.doubleValue, height: h.doubleValue)
+    // Retain the stricter ownership and foreground gate. This native capture
+    // API differs from screencapture -l, which repeatedly returned cached
+    // pixels after the native AX state had already advanced.
+    guard #available(macOS 14.0, *) else {
+        fail("Fresh native capture requires macOS 14 or later")
+    }
+    let image = try freshWindowImage(windowID: number.uint32Value, pid: pid, frame: frame)
+    let bitmap = NSBitmapImageRep(cgImage: image)
+    guard isFocused(windowState()),
+          bitmap.pixelsWide >= 600, bitmap.pixelsHigh >= 400,
+          let data = bitmap.representation(using: .png, properties: [:])
     else { fail("Native window capture failed") }
+    try data.write(to: URL(fileURLWithPath: args[3]), options: .withoutOverwriting)
     var colors = Set<String>()
     for y in 1...15 {
         for x in 1...15 {
@@ -185,13 +276,6 @@ if args[1] == "capture" {
     var blueCounts: [String: Int] = [:]
     var visualNav: [String] = []
     if args[4] != "-" {
-        guard let bounds = owned[0][kCGWindowBounds as String] as? [String: NSNumber],
-              let x = bounds["X"], let y = bounds["Y"],
-              let w = bounds["Width"], let h = bounds["Height"],
-              w.doubleValue > 0, h.doubleValue > 0
-        else { fail("Missing captured window bounds") }
-        let frame = CGRect(x: x.doubleValue, y: y.doubleValue,
-                           width: w.doubleValue, height: h.doubleValue)
         let sx = CGFloat(bitmap.pixelsWide) / frame.width
         let sy = CGFloat(bitmap.pixelsHigh) / frame.height
         guard sx.isFinite, sy.isFinite, sx > 0, sy > 0,
@@ -255,7 +339,7 @@ if args[1] == "capture" {
     }
     let result = try JSONSerialization.data(withJSONObject: [
         "pid": Int(pid), "window_id": number, "width": bitmap.pixelsWide,
-        "height": bitmap.pixelsHigh, "method": "macOS owned-window screencapture",
+        "height": bitmap.pixelsHigh, "method": "macOS owned-window ScreenCaptureKit",
         "window_state": windowState(), "sample_colors": colors.count,
         "visual_nav": visualNav, "nav_blue_counts": blueCounts,
     ], options: [.sortedKeys])

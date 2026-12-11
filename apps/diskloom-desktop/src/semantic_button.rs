@@ -75,10 +75,46 @@ pub(super) fn refresh_native_frame(window: &mut Window, cx: &mut App) {
     window.refresh();
     if window.is_a11y_active() {
         window.draw(cx).clear(cx);
-        // on_next_frame wakes the platform even when the draw just
-        // consumed the dirty flag. The next normal frame draws/presents
-        // the latest state, not a captured or replayed action.
-        window.on_next_frame(|window, _| window.refresh());
+        // draw() publishes AX/layout but clears dirty before the Metal
+        // compositor has necessarily presented. Re-arm the dirty edge now,
+        // not solely from a callback on the possibly stalled display link.
+        window.refresh();
+        window.on_next_frame(|window, _| {
+            #[cfg(feature = "ui-acceptance")]
+            if trace_enabled() {
+                eprintln!(
+                    "P7_NATIVE_PRESENT_CALLBACK active={} visible={}",
+                    window.is_window_active(),
+                    window.is_visible()
+                );
+            }
+            window.refresh();
+        });
+        // Fixture-only diagnostic: inspect this window after the current
+        // update has returned. No captured content, titles, paths or
+        // unrelated window information are emitted.
+        #[cfg(feature = "ui-acceptance")]
+        if trace_enabled() {
+            let id = window.window_handle().window_id().as_u64();
+            cx.defer(move |cx| {
+                let state = cx.debug_state();
+                if let Some(window) = state["windows"]
+                    .as_array()
+                    .and_then(|windows| windows.iter().find(|w| w["id"].as_u64() == Some(id)))
+                {
+                    eprintln!(
+                        "P7_NATIVE_PRESENT_REQUEST {}",
+                        serde_json::json!({
+                            "frame": window["frame"],
+                            "visibility": window["visibility"],
+                            "frame_source": window["platform"]["frame_source"],
+                            "renderer": window["platform"]["renderer"],
+                            "request_frame_callback_installed": window["platform"]["request_frame_callback_installed"],
+                        })
+                    );
+                }
+            });
+        }
     }
 }
 
