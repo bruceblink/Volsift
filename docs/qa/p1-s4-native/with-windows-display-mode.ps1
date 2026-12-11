@@ -32,12 +32,47 @@ public static class VolsiftDisplayMode {
         public uint dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2;
         public uint dmPanningWidth, dmPanningHeight;
     }
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    public struct DISPLAY_DEVICE {
+        public uint cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceString;
+        public uint StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceKey;
+    }
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left, Top, Right, Bottom; }
+    // Pass the real null pointer from managed C#, not PowerShell's
+    // string conversion of $null. Select the single attached primary
+    // device and use its exact name for every subsequent mode call.
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, EntryPoint="EnumDisplayDevicesW")]
+    private static extern bool EnumDisplayDevices(string device, uint index, ref DISPLAY_DEVICE data, uint flags);
     [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, EntryPoint="EnumDisplaySettingsW")]
     public static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE data);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, EntryPoint="ChangeDisplaySettingsW")]
-    public static extern int ChangeDisplaySettings(ref DEVMODE data, uint flags);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, EntryPoint="ChangeDisplaySettingsExW")]
+    private static extern int ChangeDisplaySettingsEx(string device, ref DEVMODE data, IntPtr window, uint flags, IntPtr param);
+    public static int ChangeMode(string device, ref DEVMODE data, uint flags) {
+        if (String.IsNullOrEmpty(device) || (flags != 0 && flags != 2))
+            throw new InvalidOperationException("Only temporary mode changes and CDS_TEST are allowed");
+        // The managed structure has no trailing driver-private buffer.
+        // Never advertise one to the native API.
+        data.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
+        data.dmDriverExtra = 0;
+        return ChangeDisplaySettingsEx(device, ref data, IntPtr.Zero, flags, IntPtr.Zero);
+    }
+    public static DISPLAY_DEVICE[] AttachedDevices() {
+        if (Marshal.SizeOf(typeof(DISPLAY_DEVICE)) != 840)
+            throw new InvalidOperationException("Unexpected DISPLAY_DEVICEW ABI");
+        var devices = new System.Collections.Generic.List<DISPLAY_DEVICE>();
+        for (uint index=0; index<64; index++) {
+            var d = new DISPLAY_DEVICE();
+            d.cb = (uint)Marshal.SizeOf(typeof(DISPLAY_DEVICE));
+            if (!EnumDisplayDevices(null, index, ref d, 0)) break;
+            if ((d.StateFlags & 1) != 0) devices.Add(d);
+        }
+        return devices.ToArray();
+    }
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
@@ -51,8 +86,8 @@ public static class VolsiftDisplayMode {
 [void][VolsiftDisplayMode]::SetProcessDPIAware()
 function Read-CurrentMode {
     $m = [VolsiftDisplayMode]::NewMode()
-    if (-not [VolsiftDisplayMode]::EnumDisplaySettings($null, -1, [ref]$m)) {
-        throw "Unable to query current native display mode"
+    if (-not [VolsiftDisplayMode]::EnumDisplaySettings($script:deviceName, -1, [ref]$m)) {
+        throw "Unable to query current native display mode for the selected primary device"
     }
     return $m
 }
@@ -87,9 +122,27 @@ function Save-Receipt {
 $record = @{platform="Windows";status="failed";scope="temporary display mode of disposable hosted runner; no registry or permission changes";attempts=@()}
 Save-Receipt
 if ([VolsiftDisplayMode]::GetSystemMetrics(80) -ne 1) { throw "Expected exactly one native display" }
-$original = Read-CurrentMode
-$record.original_mode = Mode-Data $original
 $record.before_geometry = Screen-State
+$devices = @([VolsiftDisplayMode]::AttachedDevices())
+$record.attached_devices = @($devices | ForEach-Object {
+    @{name=$_.DeviceName;flags=$_.StateFlags}
+})
+Save-Receipt
+if ($devices.Count -ne 1 -or ($devices[0].StateFlags -band 4) -eq 0 -or
+    ($devices[0].StateFlags -band 8) -ne 0 -or [string]::IsNullOrEmpty($devices[0].DeviceName)) {
+    throw "Expected one attached, non-mirroring primary display device"
+}
+$script:deviceName = $devices[0].DeviceName
+$record.device_name = $script:deviceName
+Save-Receipt
+try {
+    $original = Read-CurrentMode
+} catch {
+    $record.preparation_error = $_.Exception.Message
+    Save-Receipt
+    throw
+}
+$record.original_mode = Mode-Data $original
 Save-Receipt
 $ready = $false
 $restored = $false
@@ -102,7 +155,7 @@ try {
         # Enumerate once from index zero, with a finite upper bound.
         for ($i=0; $i -lt 1024; $i++) {
             $m = [VolsiftDisplayMode]::NewMode()
-            if (-not [VolsiftDisplayMode]::EnumDisplaySettings($null, $i, [ref]$m)) { break }
+            if (-not [VolsiftDisplayMode]::EnumDisplaySettings($script:deviceName, $i, [ref]$m)) { break }
             $modes += $m
         }
         $record.available_modes = @($modes | ForEach-Object { Mode-Data $_ })
@@ -118,10 +171,10 @@ try {
             $mode = $candidate
             # CDS_TEST=2 tests the exact mode without changing it. Flags=0
             # changes only the current session, not the persisted registry.
-            $test = [VolsiftDisplayMode]::ChangeDisplaySettings([ref]$mode, 2)
+            $test = [VolsiftDisplayMode]::ChangeMode($script:deviceName, [ref]$mode, 2)
             $result = $null
             if ($test -eq 0) {
-                $result = [VolsiftDisplayMode]::ChangeDisplaySettings([ref]$mode, 0)
+                $result = [VolsiftDisplayMode]::ChangeMode($script:deviceName, [ref]$mode, 0)
                 if ($result -eq 0) {
                     for ($n=0; $n -lt 20; $n++) {
                         if ((Same-Mode (Read-CurrentMode) $mode) -and (Sufficient)) { $ready=$true; break }
@@ -140,6 +193,7 @@ try {
     Save-Receipt
     # Preserve the smaller-size evidence even if the host lacks a suitable
     # mode; the same exact-size matrix still fails clamped sizes.
+    $PSNativeCommandUseErrorActionPreference = $false
     & python $Driver --binary $Binary --helper $Helper --output $Output --window-matrix
     $childStatus = $LASTEXITCODE
     $record.matrix_exit_code = $childStatus
@@ -148,7 +202,7 @@ try {
         $restoreCode = 0
         if (-not (Same-Mode (Read-CurrentMode) $original)) {
             $restoreMode = $original
-            $restoreCode = [VolsiftDisplayMode]::ChangeDisplaySettings([ref]$restoreMode, 0)
+            $restoreCode = [VolsiftDisplayMode]::ChangeMode($script:deviceName, [ref]$restoreMode, 0)
         }
         $record.restore_result = $restoreCode
         if ($restoreCode -eq 0) {
