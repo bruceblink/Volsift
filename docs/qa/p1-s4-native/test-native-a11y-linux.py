@@ -33,13 +33,43 @@ class AdapterTests(unittest.TestCase):
             with self.subTest(broken=broken), self.assertRaises(RuntimeError):
                 linux.client_geometry(broken)
 
+    def test_window_local_geometry_preserves_real_failure_coordinates(self):
+        # Actual failed hosted-runner receipt: the AT-SPI provider's
+        # local nav-settings bounds and nonzero X11 screen origin.
+        bounds = [12, 339, 153, 44]
+        self.assertEqual(linux.client_rect(bounds, [140, 82, 980, 640]), bounds)
+        self.assertEqual(linux.client_rect(bounds, [650, 250, 980, 640]), bounds)
+        self.assertEqual(linux.client_rect(bounds, [-140, -82, 980, 640]), bounds)
+
     def test_geometry_rejects_clipping_and_offscreen_targets(self):
-        self.assertEqual(linux.relative_rect([27, 70, 200, 60], [15, 35, 980, 640]),
+        self.assertEqual(linux.client_rect([12, 35, 200, 60], [15, 35, 980, 640]),
                          [12, 35, 200, 60])
-        for bounds in ([14, 70, 200, 60], [27, 30, 200, 60], [27, 650, 200, 60],
-                       [27, 70, 0, 60]):
+        for bounds in ([-1, 70, 200, 60], [27, -1, 200, 60], [27, 600, 200, 60],
+                       [27, 70, 0, 60], [900, 70, 200, 60], None,
+                       [12.5, 35, 200, 60]):
             with self.subTest(bounds=bounds), self.assertRaises(RuntimeError):
-                linux.relative_rect(bounds, [15, 35, 980, 640])
+                linux.client_rect(bounds, [15, 35, 980, 640])
+
+    def test_navigation_checks_window_identity_and_geometry_before_click(self):
+        adapter = object.__new__(linux.Adapter)
+        record = {"enabled": True, "offscreen": False, "bounds": [12, 339, 153, 44]}
+        geometry = ("  Absolute upper-left X:  140\n  Absolute upper-left Y:  82\n"
+                    "  Width: 980\n  Height: 640\n")
+        with mock.patch.object(adapter, "lookup", return_value=(object(), record)), \
+                mock.patch.object(adapter, "assert_foreground", return_value="123"), \
+                mock.patch.object(linux, "run", side_effect=[geometry, "", geometry, ""]) as run:
+            self.assertEqual(adapter.invoke("nav-settings"), "invoked")
+            self.assertEqual(run.call_args_list[1],
+                             mock.call("xdotool", "mousemove", "--window", "123", "88", "361"))
+            self.assertEqual(run.call_args_list[-1], mock.call("xdotool", "click", "1"))
+        for changed in (geometry.replace("Width: 980", "Width: 1160"),
+                        geometry.replace("X:  140", "X:  141")):
+            with mock.patch.object(adapter, "lookup", return_value=(object(), record)), \
+                    mock.patch.object(adapter, "assert_foreground", return_value="123"), \
+                    mock.patch.object(linux, "run", side_effect=[geometry, "", changed]) as run:
+                with self.assertRaisesRegex(RuntimeError, "Window changed"):
+                    adapter.invoke("nav-settings")
+                self.assertNotIn(mock.call("xdotool", "click", "1"), run.call_args_list)
 
     def test_rendered_blue_detector(self):
         self.assertEqual(linux.blue_samples(bytes([25, 90, 195]) * 100, 10, 10,

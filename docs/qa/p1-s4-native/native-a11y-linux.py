@@ -55,19 +55,26 @@ def client_geometry(info):
     return rect
 
 
-def relative_rect(bounds, client):
+def client_rect(bounds, client):
+    # AccessKit atspi-common 0.19.1 defines CoordType::Window with
+    # Point::ZERO origin, independent of cached outer/inner screen bounds.
+    # X11 xwininfo supplies an independent drawable size. xdotool
+    # --window and import -window both consume client-relative pixels.
+    # Do not subtract the screen origin from window-local AT-SPI geometry.
+    require(isinstance(bounds, list) and len(bounds) == 4 and
+            all(type(value) is int for value in bounds),
+            f"Missing or invalid AT-SPI window-local geometry: {bounds}")
     x, y, w, h = bounds
-    cx, cy, cw, ch = client
-    result = [x - cx, y - cy, w, h]
-    require(w > 0 and h > 0 and result[0] >= 0 and result[1] >= 0 and
-            result[0] + w <= cw and result[1] + h <= ch,
+    _, _, cw, ch = client
+    require(w > 0 and h > 0 and x >= 0 and y >= 0 and
+            x + w <= cw and y + h <= ch,
             f"Control outside actual X11 drawable: {bounds} vs {client}")
-    return result
+    return bounds
 
 
 def blue_samples(rgb, width, height, bounds):
     require(len(rgb) == width * height * 3, "Invalid decoded RGB screenshot")
-    x, y, w, h = relative_rect(bounds, [0, 0, width, height])
+    x, y, w, h = client_rect(bounds, [0, 0, width, height])
     count = 0
     for fy in (0.25, 0.50, 0.75):
         for fx in (0.60, 0.72, 0.84, 0.90):
@@ -146,7 +153,10 @@ class Adapter:
             if ident:
                 states = node.get_state_set()
                 component = node.get_component_iface()
-                rect = component.get_extents(self.atspi.CoordType.SCREEN) if component else None
+                # Use one explicit window-local coordinate space for
+                # input, capture pixels and focus/scroll geometry. SCREEN
+                # may contain an unavailable/stale AccessKit inner origin.
+                rect = component.get_extents(self.atspi.CoordType.WINDOW) if component else None
                 labels = list(dict.fromkeys(s for s in (node.get_name(), node.get_description()) if s))
                 is_button = node.get_role() in (self.atspi.Role.PUSH_BUTTON,
                                                self.atspi.Role.TOGGLE_BUTTON)
@@ -157,6 +167,7 @@ class Adapter:
                                                is_button, action_count),
                     "focused": bool(states.contains(self.atspi.StateType.FOCUSED)),
                     "offscreen": not states.contains(self.atspi.StateType.SHOWING),
+                    "bounds_coordinate_space": "AT-SPI window pixels",
                     "bounds": [rect.x, rect.y, rect.width, rect.height] if rect else None}))
             for index in reversed(range(node.get_child_count())):
                 child = node.get_child_at_index(index)
@@ -204,11 +215,13 @@ class Adapter:
         if identifier in NAV_IDS:
             window = self.assert_foreground()
             client = client_geometry(run("xwininfo", "-id", window))
-            x, y, w, h = relative_rect(record["bounds"], client)
+            x, y, w, h = client_rect(record["bounds"], client)
             require(not record["offscreen"], "Navigation button is offscreen")
             run("xdotool", "mousemove", "--window", window,
                 str(x + w // 2), str(y + h // 2))
-            self.assert_foreground()
+            require(self.assert_foreground() == window and
+                    client_geometry(run("xwininfo", "-id", window)) == client,
+                    "Window changed before navigation click")
             run("xdotool", "click", "1")
         else:
             action = node.get_action_iface()
@@ -247,11 +260,13 @@ class Adapter:
                 record = unique([record for _, record in pairs if record["id"] == identifier],
                                 "navigation " + identifier)
                 require(record is not None, "Missing navigation " + identifier)
-                rect = relative_rect(record["bounds"], client)
+                rect = client_rect(record["bounds"], client)
                 counts[identifier] = blue_samples(rgb, width, height, rect)
         return {"pid": self.pid, "window_id": window, "width": width, "height": height,
                 "client_width": client[2], "client_height": client[3],
                 "sample_colors": colors, "method": "owned X11 client window",
+                "bounds_coordinate_space": "AT-SPI window pixels",
+                "client_screen_geometry": client,
                 "visual_nav": [key for key, value in counts.items() if value >= 6],
                 "nav_blue_counts": counts}
 
