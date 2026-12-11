@@ -8,6 +8,40 @@ use diskloom_core::{CleanupDisposition, SafetyClass, ScanEvent};
 
 use super::render::NAV_ITEMS;
 
+/// Observe actual rendered layout geometry in an explicit matrix process.
+/// This does not change viewport or DPI, and logs only geometry changes.
+pub(super) fn trace_matrix_viewport(window: &gpui_kit::Window, compact: bool) {
+    use std::sync::{Mutex, OnceLock};
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED.get_or_init(|| {
+        std::env::var("DISKLOOM_UI_WINDOW_SIZE")
+            .is_ok_and(|value| matches!(value.as_str(), "980x640" | "1160x735" | "1320x850"))
+    }) {
+        return;
+    }
+    static LAST: Mutex<Option<(f32, f32, f32, bool)>> = Mutex::new(None);
+    let viewport = window.viewport_size();
+    let current = (
+        viewport.width.as_f32(),
+        viewport.height.as_f32(),
+        window.scale_factor(),
+        compact,
+    );
+    let mut last = LAST.lock().expect("matrix viewport trace");
+    if last.as_ref() != Some(&current) {
+        *last = Some(current);
+        eprintln!(
+            "P7_NATIVE_VIEWPORT {}",
+            serde_json::json!({
+                "width": current.0,
+                "height": current.1,
+                "scale_factor": current.2,
+                "compact": current.3,
+            })
+        );
+    }
+}
+
 pub(super) fn configure(mut app: DiskloomApp) -> DiskloomApp {
     let Ok(scenario) = std::env::var("DISKLOOM_UI_SCENARIO") else {
         return app;

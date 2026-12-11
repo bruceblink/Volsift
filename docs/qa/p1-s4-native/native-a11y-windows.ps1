@@ -31,6 +31,8 @@ public static class VolsiftNativeWindow {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out RECT rect);
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out RECT rect);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
@@ -79,6 +81,17 @@ public static class VolsiftNativeWindow {
         if (-not [VolsiftNativeWindow]::GetWindowRect($handle, [ref]$rect)) { throw "No native window bounds" }
         $width = $rect.Right - $rect.Left
         $height = $rect.Bottom - $rect.Top
+        $client = [VolsiftNativeWindow+RECT]::new()
+        if (-not [VolsiftNativeWindow]::GetClientRect($handle, [ref]$client)) {
+            throw "No native client bounds"
+        }
+        $dpi = [VolsiftNativeWindow]::GetDpiForWindow($handle)
+        if ($dpi -eq 0) { throw "No window DPI" }
+        $clientWidth = $client.Right - $client.Left
+        $clientHeight = $client.Bottom - $client.Top
+        if ($clientWidth -le 0 -or $clientHeight -le 0 -or $clientWidth -gt $width -or $clientHeight -gt $height) {
+            throw "Invalid native client dimensions"
+        }
         if ($width -lt 600 -or $height -lt 400 -or $width -gt 8192 -or $height -gt 8192) { throw "Invalid window dimensions" }
         $bitmap = [System.Drawing.Bitmap]::new($width, $height)
         $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
@@ -128,7 +141,7 @@ public static class VolsiftNativeWindow {
             }
             if ($colors -lt 5) { throw "Blank native window capture" }
             $bitmap.Save($Identifier, [System.Drawing.Imaging.ImageFormat]::Png)
-            ConvertTo-Json -InputObject @{pid=$ProcessId;width=$width;height=$height;method=$method;sample_colors=$colors} -Compress
+            ConvertTo-Json -InputObject @{pid=$ProcessId;width=$width;height=$height;method=$method;sample_colors=$colors;client_width=$clientWidth;client_height=$clientHeight;window_dpi=$dpi} -Compress
         } finally {
             $graphics.Dispose()
             $bitmap.Dispose()
@@ -144,7 +157,18 @@ $matches = @()
 foreach ($element in $elements) {
     $current = $element.Current
     if ($current.ProcessId -ne $ProcessId -or [string]::IsNullOrEmpty($current.AutomationId)) { continue }
-    $rows += @{id=$current.AutomationId;labels=@($current.Name);enabled=$current.IsEnabled;role=$current.ControlType.ProgrammaticName}
+    $row = @{id=$current.AutomationId;labels=@($current.Name);enabled=$current.IsEnabled;role=$current.ControlType.ProgrammaticName}
+    if ($current.AutomationId -ceq "findings-list" -or $current.AutomationId.StartsWith("finding-detail-")) {
+        $rect = $current.BoundingRectangle
+        if (-not $rect.IsEmpty -and -not [double]::IsNaN($rect.X) -and -not [double]::IsInfinity($rect.X) -and
+            -not [double]::IsNaN($rect.Y) -and -not [double]::IsInfinity($rect.Y) -and
+            -not [double]::IsNaN($rect.Width) -and -not [double]::IsInfinity($rect.Width) -and
+            -not [double]::IsNaN($rect.Height) -and -not [double]::IsInfinity($rect.Height)) {
+            $row.bounds = @($rect.X, $rect.Y, $rect.Width, $rect.Height)
+        }
+        $row.offscreen = $current.IsOffscreen
+    }
+    $rows += $row
     if ($current.AutomationId -ceq $Identifier) { $matches += $element }
 }
 if ($Action -eq "invoke") {

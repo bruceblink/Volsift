@@ -237,21 +237,24 @@ jobs:
         run: |
           python3 docs/qa/p1-s4-native/test-native-window-a11y.py
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --features ui-acceptance
-          python3 docs/qa/p1-s4-native/check-native-window-a11y.py \
-            --binary target/release/volsift-desktop \
-            --helper "$RUNNER_TEMP/diskloom-native-a11y" \
-            --output "$RUNNER_TEMP/diskloom-macos-a11y"
+          swiftc -swift-version 5 docs/qa/p1-s4-native/with-macos-display-mode.swift -o "$RUNNER_TEMP/volsift-display-matrix"
+          "$RUNNER_TEMP/volsift-display-matrix" --geometry-self-test
+          "$RUNNER_TEMP/volsift-display-matrix" "$RUNNER_TEMP/diskloom-macos-display.json" "$(command -v python3)" \
+            docs/qa/p1-s4-native/check-native-window-a11y.py \
+            target/release/volsift-desktop "$RUNNER_TEMP/diskloom-native-a11y" "$RUNNER_TEMP/diskloom-macos-a11y"
       - name: Preserve native accessibility evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: p1-s4-macos-a11y
-          path: ${{ runner.temp }}/diskloom-macos-a11y/
+          path: |
+            ${{ runner.temp }}/diskloom-macos-a11y/
+            ${{ runner.temp }}/diskloom-macos-display.json
           if-no-files-found: warn
           retention-days: 14
       - name: Record scope of automated evidence
         run: |
-          echo "Default independent-distribution build/regression, mounted-volume boundary, default-app cleanup/restore and read-only native AX, keyboard and owned-window capture fixture. Optional sandbox compatibility, Developer ID signing/notarization, physical input latency, three-size native visual review and text scaling are separate."
+          echo "Default independent-distribution build/regression, mounted-volume boundary, default-app cleanup/restore and read-only native AX, keyboard and owned-window capture fixture. Optional sandbox compatibility, Developer ID signing/notarization, physical input latency, manual three-size visual review and text scaling are separate."
   windows-native:
     name: Windows native scanner and desktop build
     runs-on: windows-2025
@@ -296,17 +299,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +$env:RUST_TOOLCHAIN build --locked --release -p diskloom-desktop --features ui-acceptance
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python docs/qa/p1-s4-native/check-native-window-a11y.py `
-            --binary target/release/volsift-desktop.exe `
-            --helper docs/qa/p1-s4-native/native-a11y-windows.ps1 `
-            --output "$env:RUNNER_TEMP/diskloom-windows-a11y"
+          & docs/qa/p1-s4-native/with-windows-display-mode.ps1 `
+            -Receipt "$env:RUNNER_TEMP/diskloom-windows-display.json" `
+            -Driver docs/qa/p1-s4-native/check-native-window-a11y.py `
+            -Binary target/release/volsift-desktop.exe `
+            -Helper docs/qa/p1-s4-native/native-a11y-windows.ps1 `
+            -Output "$env:RUNNER_TEMP/diskloom-windows-a11y"
       - name: Preserve native accessibility evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: p1-s4-windows-a11y
-          path: ${{ runner.temp }}/diskloom-windows-a11y/
+          path: |
+            ${{ runner.temp }}/diskloom-windows-a11y/
+            ${{ runner.temp }}/diskloom-windows-display.json
           if-no-files-found: warn
           retention-days: 14
       - name: Record scope of automated evidence
-        run: echo "Windows real candidate scan, native UIA/keyboard and owned-window capture fixture; directory tree capture remains unavailable, and final visual acceptance is separate."
+        run: echo "Windows real candidate scan, native UIA/keyboard and three exact native drawable sizes; directory tree capture remains unavailable, and final visual acceptance is separate."

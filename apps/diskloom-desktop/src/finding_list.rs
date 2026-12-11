@@ -53,6 +53,20 @@ fn path_clipboard_item(path: &Path) -> (ClipboardItem, &'static str) {
 
 /// 一张候选目录卡片，明确区分逻辑长度、完整性与处理方式。
 pub(super) fn finding_card(finding: &Finding, prefix: &str, index: usize, selected: bool) -> Div {
+    finding_card_with_actions(finding, prefix, index, selected, None)
+}
+
+/// Findings keyboard navigation scrolls direct card children. Keep its
+/// action row before arbitrarily long path/reason text so the first visible
+/// portion of a tall card contains the focus target. Other callers keep the
+/// original card content and attach their own actions after it.
+pub(super) fn finding_card_with_actions(
+    finding: &Finding,
+    prefix: &str,
+    index: usize,
+    selected: bool,
+    actions: Option<AnyElement>,
+) -> Div {
     let path = PathText::new(&finding.path);
     v_flex()
         .w_full()
@@ -80,6 +94,7 @@ pub(super) fn finding_card(finding: &Finding, prefix: &str, index: usize, select
                         .child(format!("可信度 {}", confidence_label(finding.confidence))),
                 ),
         )
+        .children(actions)
         .child(selectable_text(format!("{prefix}-path-{index}"), path.text))
         .children(path.encoded.then(|| {
             div()
