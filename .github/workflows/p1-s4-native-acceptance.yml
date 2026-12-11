@@ -138,8 +138,7 @@ jobs:
           fi
           python3 docs/qa/p1-s4-native/test-native-a11y-linux.py
           python3 docs/qa/p1-s4-native/test-native-window-a11y.py
-          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" \
-            bash docs/qa/p1-s4-native/run-linux-text-scale.sh \
+          bash docs/qa/p1-s4-native/run-linux-text-scale.sh \
             target/release/volsift-desktop "$RUNNER_TEMP/volsift-p7-linux-text-scale"
       - name: Preserve Linux enlarged native interaction evidence
         if: always()

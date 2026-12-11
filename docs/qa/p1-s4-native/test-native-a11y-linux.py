@@ -4,11 +4,18 @@ import importlib.util
 from pathlib import Path
 import unittest
 import subprocess
+import tempfile
 from unittest import mock
 
 spec = importlib.util.spec_from_file_location("native_linux", Path(__file__).with_name("native-a11y-linux.py"))
 linux = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(linux)
+
+preflight_spec = importlib.util.spec_from_file_location(
+    "preflight_linux", Path(__file__).with_name("preflight-linux-atspi.py"))
+preflight = importlib.util.module_from_spec(preflight_spec)
+preflight_spec.loader.exec_module(preflight)
+
 
 
 class AdapterTests(unittest.TestCase):
@@ -58,6 +65,39 @@ class AdapterTests(unittest.TestCase):
         with mock.patch.object(adapter, "window", return_value="123"), \
                 mock.patch.object(linux.subprocess, "run", side_effect=[subprocess.CompletedProcess([], 0, "123\n"), subprocess.CompletedProcess([], 0, "123\n")]):
             self.assertEqual(adapter.assert_foreground(), "123")
+
+    def test_status_activation_requires_observed_enabled(self):
+        setter = mock.Mock()
+        self.assertEqual(preflight.enable_status(mock.Mock(side_effect=[False, True]), setter),
+                         {"initial_is_enabled": False, "observed_is_enabled": True})
+        setter.assert_called_once_with(True)
+        setter.reset_mock()
+        preflight.enable_status(mock.Mock(side_effect=[True, True]), setter)
+        setter.assert_not_called()
+        with self.assertRaises(RuntimeError):
+            preflight.enable_status(mock.Mock(side_effect=[False, False]), setter)
+        with self.assertRaises(RuntimeError):
+            preflight.enable_status(mock.Mock(return_value=None), setter)
+
+    def test_preflight_rejects_inherited_bus_and_persistent_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"DISPLAY": ":99", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/private",
+                   "GSETTINGS_BACKEND": "memory"}
+            for key in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
+                        "XDG_DATA_HOME", "XDG_RUNTIME_DIR"):
+                path = Path(tmp) / key
+                path.mkdir(mode=0o700)
+                env[key] = str(path)
+            preflight.verify_profile(env)
+            for changes in ({"AT_SPI_BUS_ADDRESS": "unix:path=/host"},
+                            {"WAYLAND_DISPLAY": "wayland-0"},
+                            {"GSETTINGS_BACKEND": "dconf"},
+                            {"XDG_CONFIG_HOME": env["HOME"]}):
+                with self.subTest(changes=changes), self.assertRaises(RuntimeError):
+                    preflight.verify_profile(dict(env, **changes))
+            Path(env["XDG_RUNTIME_DIR"]).chmod(0o755)
+            with self.assertRaises(RuntimeError):
+                preflight.verify_profile(env)
 
     def test_no_input_outside_private_session(self):
         with mock.patch.dict(linux.os.environ, {}, clear=True):
