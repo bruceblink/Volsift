@@ -19,7 +19,9 @@ use super::{
     semantic_button::SemanticClick,
 };
 
-use super::finding_list::{copy_path_button, finding_card, selectable_text};
+use super::finding_list::{
+    copy_path_button, finding_card, finding_card_with_actions, selectable_text,
+};
 use super::findings_browser::CATEGORIES;
 use super::pages::SIZE_LIMITATION;
 use super::{DiskloomApp, category_label, muted, surface_raised, warning};
@@ -428,56 +430,56 @@ impl DiskloomApp {
                     let finding = self.findings.get(index)?;
                     let selected = self.cleanup_selected.contains(&index);
                     let target = self.detail_target(DetailOrigin::Findings, index, cx);
+                    let actions = h_flex()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(
+                            Button::new(format!("finding-{index}"))
+                                .accessibility_id(format!("finding-detail-{index}"))
+                                .track_focus(&target.focus)
+                                .accessibility_label(format!(
+                                    "查看详情：{}",
+                                    super::path_text::PathText::new(&finding.path).text
+                                ))
+                                .ghost()
+                                .h(px(40.0))
+                                .label("查看详情")
+                                .semantic_click(
+                                    true,
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.open_finding_detail(target.clone(), window, cx)
+                                    }),
+                                ),
+                        )
+                        .child(copy_path_button(format!("finding-copy-{index}"), finding))
+                        .child(
+                            Button::new(format!("finding-preview-{index}"))
+                                .accessibility_id(format!("finding-preview-{index}"))
+                                .disabled(self.cleanup_execution.running)
+                                .ghost()
+                                .h(px(40.0))
+                                .label(if selected {
+                                    "移出预览"
+                                } else {
+                                    "加入预览"
+                                })
+                                .semantic_click(
+                                    !self.cleanup_execution.running,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.toggle_cleanup_item(index, cx)
+                                    }),
+                                ),
+                        )
+                        .into_any_element();
                     Some(
-                        finding_card(
+                        finding_card_with_actions(
                             finding,
                             "finding",
                             index,
                             self.selected_finding == Some(index),
+                            Some(actions),
                         )
-                        .flex_shrink_0()
-                        .child(
-                            h_flex()
-                                .flex_wrap()
-                                .gap(px(8.0))
-                                .child(
-                                    Button::new(format!("finding-{index}"))
-                                        .accessibility_id(format!("finding-detail-{index}"))
-                                        .track_focus(&target.focus)
-                                        .accessibility_label(format!(
-                                            "查看详情：{}",
-                                            super::path_text::PathText::new(&finding.path).text
-                                        ))
-                                        .ghost()
-                                        .h(px(40.0))
-                                        .label("查看详情")
-                                        .semantic_click(
-                                            true,
-                                            cx.listener(move |this, _, window, cx| {
-                                                this.open_finding_detail(target.clone(), window, cx)
-                                            }),
-                                        ),
-                                )
-                                .child(copy_path_button(format!("finding-copy-{index}"), finding))
-                                .child(
-                                    Button::new(format!("finding-preview-{index}"))
-                                        .accessibility_id(format!("finding-preview-{index}"))
-                                        .disabled(self.cleanup_execution.running)
-                                        .ghost()
-                                        .h(px(40.0))
-                                        .label(if selected {
-                                            "移出预览"
-                                        } else {
-                                            "加入预览"
-                                        })
-                                        .semantic_click(
-                                            !self.cleanup_execution.running,
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.toggle_cleanup_item(index, cx)
-                                            }),
-                                        ),
-                                ),
-                        ),
+                        .flex_shrink_0(),
                     )
                 },
             ));

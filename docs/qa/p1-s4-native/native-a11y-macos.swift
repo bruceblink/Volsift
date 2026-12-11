@@ -340,6 +340,9 @@ if args[1] == "capture" {
     let result = try JSONSerialization.data(withJSONObject: [
         "pid": Int(pid), "window_id": number, "width": bitmap.pixelsWide,
         "height": bitmap.pixelsHigh, "method": "macOS owned-window ScreenCaptureKit",
+        "native_width": frame.width, "native_height": frame.height,
+        "capture_scale_x": CGFloat(bitmap.pixelsWide) / frame.width,
+        "capture_scale_y": CGFloat(bitmap.pixelsHigh) / frame.height,
         "window_state": windowState(), "sample_colors": colors.count,
         "visual_nav": visualNav, "nav_blue_counts": blueCounts,
     ], options: [.sortedKeys])
@@ -370,6 +373,23 @@ func focusObservation(_ source: AXUIElement) -> [String: Any] {
     ]
 }
 
+// Only expose geometry needed to verify finding-button reachability.
+// AX coordinates are screen-space points, matching the scroll group.
+func findingGeometry(_ element: AXUIElement) -> [CGFloat]? {
+    guard let position = attribute(element, kAXPositionAttribute),
+          let size = attribute(element, kAXSizeAttribute),
+          CFGetTypeID(position) == AXValueGetTypeID(),
+          CFGetTypeID(size) == AXValueGetTypeID()
+    else { return nil }
+    var origin = CGPoint.zero
+    var extent = CGSize.zero
+    guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+          AXValueGetValue(size as! AXValue, .cgSize, &extent),
+          [origin.x, origin.y, extent.width, extent.height].allSatisfy({ $0.isFinite })
+    else { return nil }
+    return [origin.x, origin.y, extent.width, extent.height]
+}
+
 var nodes: [[String: Any]] = []
 var focusedNodes: [String] = []
 var matches: [AXUIElement] = []
@@ -384,9 +404,15 @@ func visit(_ element: AXUIElement, _ depth: Int) {
         let names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].map { text(element, $0) }.filter { !$0.isEmpty }
         let enabled = attribute(element, kAXEnabledAttribute) as? Bool
         let isFocused = attribute(element, kAXFocusedAttribute) as? Bool
-        nodes.append(["id": identifier, "labels": names, "enabled": enabled ?? true,
-                      "role": text(element, kAXRoleAttribute),
-                      "focused": isFocused.map { $0 as Any } ?? NSNull()])
+        var node: [String: Any] = ["id": identifier, "labels": names, "enabled": enabled ?? true,
+                                   "role": text(element, kAXRoleAttribute),
+                                   "focused": isFocused.map { $0 as Any } ?? NSNull()]
+        if identifier == "findings-list" || identifier.hasPrefix("finding-detail-") {
+            if let rect = findingGeometry(element) {
+                node["bounds"] = rect
+            }
+        }
+        nodes.append(node)
         if isFocused == true {
             var owner: pid_t = 0
             guard AXUIElementGetPid(element, &owner) == .success && owner == pid else {

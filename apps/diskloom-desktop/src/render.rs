@@ -42,6 +42,10 @@ impl Render for DiskloomApp {
         }
         let viewport = window.viewport_size();
         let compact = viewport.width < px(1160.0) || viewport.height < px(735.0);
+        #[cfg(feature = "ui-acceptance")]
+        if self.acceptance_real_scan {
+            super::acceptance::trace_matrix_viewport(window, compact);
+        }
         self.sync_usage_browser(compact, cx);
         self.detail_focus.begin_frame();
         let content = self.page_content(compact, cx);

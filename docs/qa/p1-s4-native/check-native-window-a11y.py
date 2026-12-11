@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import pathlib
 import platform
@@ -86,12 +87,92 @@ def capture_mismatch(data, digest, prior, expected_nav):
         return f"expected rendered {expected_nav}, observed {data.get('visual_nav')!r}"
     return None
 
+WINDOW_SIZES = ((980, 640), (1160, 735), (1320, 850))
+VIEWPORT_PREFIX = "P7_NATIVE_VIEWPORT "
+
+def observed_viewport(log):
+    # The fixture emits this only when the actual rendered viewport changes.
+    # Ignore a partial final line while the desktop is still writing it.
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    for line in reversed(lines):
+        if line.startswith(VIEWPORT_PREFIX):
+            try:
+                return json.loads(line[len(VIEWPORT_PREFIX):])
+            except ValueError:
+                continue
+    return None
+
+def validate_viewport(viewport, requested):
+    require(isinstance(viewport, dict), "No actual rendered viewport observation")
+    w, h = requested
+    for key, expected in (("width", w), ("height", h)):
+        value = viewport.get(key)
+        require(type(value) in (float, int) and math.isfinite(value)
+                and abs(value - expected) <= 0.5,
+                f"Actual viewport {key} mismatch: requested {expected}, observed {value}")
+    require(viewport.get("compact") is (w < 1160 or h < 735),
+            f"Incorrect responsive layout for {requested}: {viewport}")
+    scale = viewport.get("scale_factor")
+    require(type(scale) in (float, int) and math.isfinite(scale) and 0.5 <= scale <= 4,
+            f"Invalid actual scale factor: {scale}")
+
+def validate_native_geometry(data, viewport, system):
+    # Window decorations belong to the native screenshot, not the
+    # logical drawable area. Compare independently measured geometry.
+    w, h, scale = viewport["width"], viewport["height"], viewport["scale_factor"]
+    if system == "Darwin":
+        for key, expected in (("native_width", w), ("native_height", h),
+                              ("capture_scale_x", scale), ("capture_scale_y", scale)):
+            value = data.get(key)
+            tolerance = 0.02 if key.startswith("capture_scale") else 2
+            require(type(value) in (int, float) and math.isfinite(value)
+                    and abs(value - expected) <= tolerance,
+                    f"macOS native geometry mismatch: {key}={value}, expected {expected}")
+        require(abs(data["width"] - w * scale) <= 2 and abs(data["height"] - h * scale) <= 2,
+                "macOS native image is cropped or scaled")
+    elif system == "Windows":
+        dpi = data.get("window_dpi")
+        require(type(dpi) is int and abs(dpi / 96 - scale) <= 0.02,
+                "Windows DPI and GPUI scale disagree")
+        for key, expected in (("client_width", w * scale), ("client_height", h * scale)):
+            value = data.get(key)
+            require(type(value) is int and abs(value - expected) <= 2,
+                    f"Windows native client geometry mismatch: {key}={value}, expected {expected}")
+        require(0 <= data["width"] - data["client_width"] <= 96 * scale
+                and 0 <= data["height"] - data["client_height"] <= 96 * scale,
+                "Windows image does not contain the expected full native client area")
+    else:
+        raise RuntimeError(f"Unsupported native platform: {system}")
+
+def focus_geometry(nodes, identifier, minimum_height=38):
+    # AX/UIA focus is not sufficient: a focused off-scroll control cannot be
+    # considered reachable. Compare the real button and actual scroll group
+    # in the same native coordinate space. This checks in-window visibility,
+    # not whether the entire oversized window fits the host monitor.
+    button = identified(nodes, identifier)
+    group = identified(nodes, "findings-list")
+    require(button is not None and group is not None, "Missing native scroll/focus geometry")
+    inner, outer = button.get("bounds"), group.get("bounds")
+    for rect in (inner, outer):
+        require(isinstance(rect, list) and len(rect) == 4 and
+                all(type(v) in (float, int) and math.isfinite(v) for v in rect) and
+                rect[2] > 0 and rect[3] > 0, f"Invalid native control bounds: {rect}")
+    ix, iy, iw, ih = inner
+    ox, oy, ow, oh = outer
+    require(ih >= minimum_height,
+            f"Focused finding button height is clipped: {ih} < {minimum_height}")
+    require(ix >= ox - 2 and iy >= oy - 2 and
+            ix + iw <= ox + ow + 2 and iy + ih <= oy + oh + 2,
+            f"Focused finding button is outside scroll viewport: {inner} vs {outer}")
+    return {"control": identifier, "button_bounds": inner, "scroll_bounds": outer,
+            "os_offscreen": button.get("offscreen")}
+
 def console_receipt(receipt):
     # Windows redirected consoles may use CP1252 even when the receipt is UTF-8.
     # ASCII JSON escapes preserve every Unicode label on any such console.
     return json.dumps(receipt, ensure_ascii=True)
 
-def run_test(binary, helper, output):
+def run_test(binary, helper, output, requested_size=None):
     system = platform.system()
     require(system in ("Darwin", "Windows"), "Native macOS or Windows is required")
     output.mkdir(parents=True, exist_ok=False)
@@ -99,6 +180,9 @@ def run_test(binary, helper, output):
                "status": "failed", "scope": "actual native fixture window, keyboard and accessibility actions",
                "events": [], "captures": [], "capture_errors": [], "capture_retries": [],
                "fixture_unchanged": False}
+    if requested_size is not None:
+        require(requested_size in WINDOW_SIZES, "Unexpected matrix size")
+        receipt["requested_viewport"] = list(requested_size)
     def save():
         (output / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
     save()
@@ -135,6 +219,10 @@ def run_test(binary, helper, output):
         env = dict(os.environ, GPUI_A11Y_ACTIVE="1", DISKLOOM_UI_TRACE_A11Y="1",
                    DISKLOOM_UI_SCENARIO="real-tree",
                    DISKLOOM_UI_REAL_SCAN_ROOT=str(root), DISKLOOM_UI_PAGE="overview")
+        # Do not inherit an external resize request into a baseline run.
+        env.pop("DISKLOOM_UI_WINDOW_SIZE", None)
+        if requested_size is not None:
+            env["DISKLOOM_UI_WINDOW_SIZE"] = f"{requested_size[0]}x{requested_size[1]}"
         if system == "Darwin":
             env["DISKLOOM_UI_ACTIVATE_WINDOW"] = "1"
         with (output / "desktop.log").open("wb") as log:
@@ -162,6 +250,21 @@ def run_test(binary, helper, output):
                     require(command("key", key) == "keyed", f"Missing native key receipt: {key}")
                     receipt["events"].append({"native_key": key})
                     save()
+                def wait_viewport():
+                    deadline = time.monotonic() + 20
+                    while time.monotonic() < deadline:
+                        require(proc.poll() is None, f"Desktop exited with {proc.returncode}")
+                        viewport = observed_viewport(output / "desktop.log")
+                        try:
+                            validate_viewport(viewport, requested_size)
+                            return viewport
+                        except RuntimeError:
+                            time.sleep(0.2)
+                    receipt["last_viewport"] = observed_viewport(output / "desktop.log")
+                    save()
+                    validate_viewport(receipt["last_viewport"], requested_size)
+                    raise RuntimeError("Native viewport observation timed out")
+
                 def capture(name):
                     path = output / (name + ".png")
                     expected_nav = CAPTURE_NAV[name] if system == "Darwin" else None
@@ -176,10 +279,19 @@ def run_test(binary, helper, output):
                             validate_capture(data, raw, proc.pid)
                             digest = hashlib.sha256(raw).hexdigest()
                             mismatch = capture_mismatch(data, digest, receipt["captures"], expected_nav)
+                            viewport = None
+                            if mismatch is None and requested_size is not None:
+                                viewport = observed_viewport(output / "desktop.log")
+                                try:
+                                    validate_viewport(viewport, requested_size)
+                                    validate_native_geometry(data, viewport, system)
+                                except RuntimeError as exc:
+                                    mismatch = str(exc)
                             if mismatch is None:
                                 receipt["captures"].append(dict(
                                     data, file=path.name, sha256=digest,
                                     expected_visual_nav=expected_nav,
+                                    rendered_viewport=viewport,
                                 ))
                                 break
                             receipt["capture_retries"].append({
@@ -245,21 +357,38 @@ def run_test(binary, helper, output):
                     save()
                 def wait_focus(identifier):
                     deadline = time.monotonic() + 15
+                    last_geometry_error = None
                     while time.monotonic() < deadline:
                         nodes = snapshot()
                         if nodes is not None and last_snapshot.get("focused_id") == identifier:
                             require_focused(last_snapshot, identifier)
+                            geometry = None
+                            if requested_size is not None and identifier.startswith("finding-detail-"):
+                                try:
+                                    # macOS AX uses points; Windows UIA uses
+                                    # device pixels. Reject a clipped sliver,
+                                    # even if its reported rect is contained.
+                                    scale = (receipt["rendered_viewport"]["scale_factor"]
+                                             if system == "Windows" else 1)
+                                    geometry = focus_geometry(nodes, identifier, 38 * scale)
+                                except RuntimeError as exc:
+                                    last_geometry_error = str(exc)
+                                    time.sleep(0.2)
+                                    continue
                             receipt["events"].append({"native_focus_returned": identifier,
-                                                      "focus_observation": last_snapshot.get("focus_observation")})
+                                                      "focus_observation": last_snapshot.get("focus_observation"),
+                                                      "focus_geometry": geometry})
                             save()
                             return
                         time.sleep(0.2)
+                    if last_geometry_error is not None:
+                        receipt["last_focus_geometry_error"] = last_geometry_error
                     receipt["last_focus_observation"] = last_snapshot.get("focus_observation")
                     (output / "last-tree.json").write_text(
                         json.dumps(last_snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
                     save()
-                    raise RuntimeError(f"Native focus did not return to {identifier}: {last_snapshot.get('focused_id')!r}; "
-                                       f"observation={last_snapshot.get('focus_observation')!r}")
+                    raise RuntimeError(f"Native focus did not become reachable at {identifier}: {last_snapshot.get('focused_id')!r}; "
+                                       f"observation={last_snapshot.get('focus_observation')!r}; geometry={last_geometry_error!r}")
 
                 # Wait for the real fixture window before requesting its
                 # activation. Never re-activate or retry a product action
@@ -270,6 +399,9 @@ def run_test(binary, helper, output):
                 save()
                 require_foreground(activation.get("after"), proc.pid)
                 foreground_verified = True
+                if requested_size is not None:
+                    receipt["rendered_viewport"] = wait_viewport()
+                    save()
                 wait("overview-start-scan", "开始只读扫描", enabled=True)
                 wait("usage-chart-unavailable", "选择目录并扫描后")
                 wait("overview-volume-summary", "卷容量")
@@ -403,6 +535,15 @@ def run_test(binary, helper, output):
                         "Duplicate native screenshot evidence")
                 receipt["native_page_captures_verified"] = True
                 receipt["distinct_native_captures_verified"] = True
+                if requested_size is not None:
+                    validate_viewport(observed_viewport(output / "desktop.log"), requested_size)
+                    receipt["exact_viewport_verified"] = True
+                    geometries = [event["focus_geometry"] for event in receipt["events"]
+                                  if event.get("focus_geometry") is not None]
+                    require(len(geometries) == 4 and
+                            [g["control"] for g in geometries] == [primary, secondary, primary, primary],
+                            "Missing actual reachable focus sequence")
+                    receipt["scroll_focus_reachability_verified"] = True
                 receipt["status"] = "passed"
             except Exception as exc:
                 receipt["error"] = str(exc)
@@ -422,10 +563,51 @@ def run_test(binary, helper, output):
     require(receipt["status"] == "passed", "Native accessibility acceptance failed")
     print(console_receipt(receipt))
 
+def run_matrix(binary, helper, output):
+    output.mkdir(parents=True, exist_ok=False)
+    system = platform.system()
+    require(system in ("Darwin", "Windows"), "Native macOS or Windows is required")
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    matrix = {"platform": system, "binary_sha256": digest, "status": "failed",
+              "scope": "three exact native drawable sizes, eight real window captures each",
+              "sizes": []}
+    for w, h in WINDOW_SIZES:
+        directory = output / f"{w}x{h}"
+        failure = None
+        try:
+            run_test(binary, helper, directory, (w, h))
+        except Exception as exc:
+            failure = str(exc)
+        receipt_path = directory / "receipt.json"
+        child = json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.is_file() else {}
+        passed = (failure is None and child.get("status") == "passed"
+                  and child.get("binary_sha256") == digest
+                  and child.get("exact_viewport_verified") is True
+                  and child.get("scroll_focus_reachability_verified") is True
+                  and len(child.get("captures", [])) == 8)
+        matrix["sizes"].append({
+            "requested": [w, h], "receipt": f"{w}x{h}/receipt.json",
+            "rendered_viewport": child.get("rendered_viewport"),
+            "last_viewport": child.get("last_viewport"),
+            "captures": len(child.get("captures", [])),
+            "scroll_focus_reachability_verified": child.get("scroll_focus_reachability_verified", False),
+            "status": "passed" if passed else "failed",
+            "error": failure or (None if passed else "Missing exact-size evidence"),
+        })
+        (output / "matrix.json").write_text(json.dumps(matrix, ensure_ascii=False, indent=2), encoding="utf-8")
+    if len(matrix["sizes"]) == len(WINDOW_SIZES) and all(
+            item["status"] == "passed" for item in matrix["sizes"]):
+        matrix["status"] = "passed"
+    (output / "matrix.json").write_text(json.dumps(matrix, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(console_receipt(matrix))
+    require(matrix["status"] == "passed", "Native three-size matrix failed")
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=pathlib.Path)
     parser.add_argument("--helper", required=True, type=pathlib.Path)
     parser.add_argument("--output", required=True, type=pathlib.Path)
+    parser.add_argument("--window-matrix", action="store_true")
     args = parser.parse_args()
-    run_test(args.binary.resolve(strict=True), args.helper.resolve(strict=True), args.output.resolve())
+    run = run_matrix if args.window_matrix else run_test
+    run(args.binary.resolve(strict=True), args.helper.resolve(strict=True), args.output.resolve())

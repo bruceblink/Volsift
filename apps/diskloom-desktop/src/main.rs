@@ -38,6 +38,21 @@ fn main() {
             cx.set_window_appearance(Some(gpui_kit::WindowAppearance::Dark));
             configure_theme(cx);
             let bounds = Bounds::centered(None, size(px(1320.0), px(850.0)), cx);
+            // Only the explicit real-scan acceptance build may request a
+            // matrix size beyond the host's default centered-window clamp.
+            // The actual native resize result, not this request, is tested.
+            #[cfg(feature = "ui-acceptance")]
+            let acceptance_size =
+                if std::env::var("DISKLOOM_UI_SCENARIO").is_ok_and(|value| value == "real-tree") {
+                    match std::env::var("DISKLOOM_UI_WINDOW_SIZE").as_deref() {
+                        Ok("980x640") => Some(size(px(980.0), px(640.0))),
+                        Ok("1160x735") => Some(size(px(1160.0), px(735.0))),
+                        Ok("1320x850") => Some(size(px(1320.0), px(850.0))),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
             // macOS 保留系统窗口按钮，让内容区延伸到原生标题栏下方。
             let mut titlebar = WindowOptions::default().titlebar.unwrap_or_default();
             titlebar.title = Some(PRODUCT_NAME.into());
@@ -54,6 +69,13 @@ fn main() {
                 |_, cx| cx.new(|_| DiskloomApp::new()),
             )
             .expect("Volsift 窗口启动失败");
+
+            #[cfg(feature = "ui-acceptance")]
+            if let Some(size) = acceptance_size {
+                _window
+                    .update(cx, |_, window, _| window.resize(size))
+                    .expect("native acceptance content resize request");
+            }
 
             // The native AX fixture is launched as a raw executable, not
             // through Finder. Explicitly activate only this test instance.

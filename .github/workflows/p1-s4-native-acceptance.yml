@@ -240,7 +240,7 @@ jobs:
           python3 docs/qa/p1-s4-native/check-native-window-a11y.py \
             --binary target/release/volsift-desktop \
             --helper "$RUNNER_TEMP/diskloom-native-a11y" \
-            --output "$RUNNER_TEMP/diskloom-macos-a11y"
+            --output "$RUNNER_TEMP/diskloom-macos-a11y" --window-matrix
       - name: Preserve native accessibility evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -251,7 +251,7 @@ jobs:
           retention-days: 14
       - name: Record scope of automated evidence
         run: |
-          echo "Default independent-distribution build/regression, mounted-volume boundary, default-app cleanup/restore and read-only native AX, keyboard and owned-window capture fixture. Optional sandbox compatibility, Developer ID signing/notarization, physical input latency, three-size native visual review and text scaling are separate."
+          echo "Default independent-distribution build/regression, mounted-volume boundary, default-app cleanup/restore and read-only native AX, keyboard and owned-window capture fixture. Optional sandbox compatibility, Developer ID signing/notarization, physical input latency, manual three-size visual review and text scaling are separate."
   windows-native:
     name: Windows native scanner and desktop build
     runs-on: windows-2025
@@ -299,7 +299,7 @@ jobs:
           python docs/qa/p1-s4-native/check-native-window-a11y.py `
             --binary target/release/volsift-desktop.exe `
             --helper docs/qa/p1-s4-native/native-a11y-windows.ps1 `
-            --output "$env:RUNNER_TEMP/diskloom-windows-a11y"
+            --output "$env:RUNNER_TEMP/diskloom-windows-a11y" --window-matrix
       - name: Preserve native accessibility evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -309,4 +309,4 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Record scope of automated evidence
-        run: echo "Windows real candidate scan, native UIA/keyboard and owned-window capture fixture; directory tree capture remains unavailable, and final visual acceptance is separate."
+        run: echo "Windows real candidate scan, native UIA/keyboard and three exact native drawable sizes; directory tree capture remains unavailable, and final visual acceptance is separate."

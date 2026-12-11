@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("native_a11y", Path(__file__).with_name("check-native-window-a11y.py"))
 module = importlib.util.module_from_spec(spec)
@@ -89,6 +90,78 @@ class HarnessTests(unittest.TestCase):
                 self.assertIsNotNone(module.capture_mismatch(data, digest, prior, "nav-activity"))
         self.assertIsNone(module.capture_mismatch({}, "new", prior, None))
         self.assertIsNotNone(module.capture_mismatch({}, "old", prior, None))
+
+    def test_matrix_viewport_rejects_clamping_wrong_layout_and_nonfinite_scale(self):
+        viewport = {"width": 1160.0, "height": 735.0, "compact": False, "scale_factor": 1.0}
+        module.validate_viewport(viewport, (1160, 735))
+        for changes in ({"width": 1024}, {"height": 681}, {"compact": True},
+                        {"scale_factor": float("nan")}, {"scale_factor": 0}, {"width": True}):
+            with self.subTest(changes=changes), self.assertRaises(RuntimeError):
+                module.validate_viewport(dict(viewport, **changes), (1160, 735))
+
+    def test_matrix_geometry_checks_actual_native_size_not_only_image_header(self):
+        viewport = {"width": 1320.0, "height": 850.0, "scale_factor": 2.0, "compact": False}
+        mac = {"width": 2640, "height": 1700, "native_width": 1320.0, "native_height": 850.0,
+               "capture_scale_x": 2.0, "capture_scale_y": 2.0}
+        module.validate_native_geometry(mac, viewport, "Darwin")
+        for change in ({"native_width": 1024}, {"width": 1320}, {"capture_scale_x": 1.0}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                module.validate_native_geometry(dict(mac, **change), viewport, "Darwin")
+        windows = {"width": 2660, "height": 1750, "client_width": 2640,
+                   "client_height": 1700, "window_dpi": 192}
+        module.validate_native_geometry(windows, viewport, "Windows")
+        for change in ({"client_height": 1600}, {"window_dpi": 96}, {"width": 2000}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                module.validate_native_geometry(dict(windows, **change), viewport, "Windows")
+
+    def test_viewport_reader_uses_last_complete_actual_observation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "desktop.log"
+            log.write_text('noise\nP7_NATIVE_VIEWPORT {"width":980}\nP7_NATIVE_VIEWPORT {"width":1320}\nP7_NATIVE_VIEWPORT {', encoding="utf-8")
+            self.assertEqual(module.observed_viewport(log), {"width": 1320})
+
+    def test_focus_geometry_rejects_clipped_or_missing_actual_bounds(self):
+        nodes = [{"id": "findings-list", "bounds": [200, 400, 700, 200]},
+                 {"id": "finding-detail-0", "bounds": [220, 420, 100, 40]}]
+        self.assertEqual(module.focus_geometry(nodes, "finding-detail-0")["button_bounds"],
+                         [220, 420, 100, 40])
+        for bounds in ([220, 580, 100, 40], [190, 420, 100, 40], [220, 420, 0, 40],
+                       [220, 420, 100, float("inf")], [220, 420, 100, 2], None):
+            with self.subTest(bounds=bounds), self.assertRaises(RuntimeError):
+                module.focus_geometry([nodes[0], dict(nodes[1], bounds=bounds)], "finding-detail-0")
+        with self.assertRaises(RuntimeError):
+            module.focus_geometry(nodes[1:], "finding-detail-0")
+
+    def test_matrix_requires_all_sizes_and_keeps_failure_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "desktop"
+            binary.write_bytes(b"test fixture")
+            digest = module.hashlib.sha256(binary.read_bytes()).hexdigest()
+            attempted = []
+            def fake_run(binary, helper, output, requested):
+                attempted.append(requested)
+                output.mkdir()
+                passed = requested != (1160, 735)
+                child = {"status": "passed" if passed else "failed", "binary_sha256": digest,
+                         "exact_viewport_verified": passed, "scroll_focus_reachability_verified": passed,
+                         "captures": [{}] * (8 if passed else 0)}
+                if not passed:
+                    child["last_viewport"] = {"width": 1024, "height": 681}
+                (output / "receipt.json").write_text(json.dumps(child), encoding="utf-8")
+                if not passed:
+                    raise RuntimeError("host constrained window")
+            with mock.patch.object(module.platform, "system", return_value="Darwin"), \
+                    mock.patch.object(module, "run_test", side_effect=fake_run), \
+                    mock.patch("builtins.print"):
+                with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
+                    module.run_matrix(binary, root / "helper", root / "output")
+            self.assertEqual(attempted, list(module.WINDOW_SIZES))
+            result = json.loads((root / "output" / "matrix.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual([item["status"] for item in result["sizes"]],
+                             ["passed", "failed", "passed"])
+            self.assertEqual(result["sizes"][1]["last_viewport"], {"width": 1024, "height": 681})
 
     def test_manifest_detects_modified_file_and_created_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
