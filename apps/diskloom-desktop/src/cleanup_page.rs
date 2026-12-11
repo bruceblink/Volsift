@@ -235,7 +235,7 @@ impl DiskloomApp {
                                 Button::new(format!("cleanup-item-{index}"))
                                     .accessibility_id(format!("cleanup-item-{index}"))
                                     .ghost()
-                                    .h(px(40.0))
+                                    .h(super::visual::control_height(40.0))
                                     .disabled(self.cleanup_execution.running)
                                     .label(if selected {
                                         "移出预览"

@@ -438,21 +438,28 @@ def run(binary, helper, picker, output, system_trash=False):
                     wait("settings-depth", "最大深度 31")
                     invoke("entries-down")
                     wait("settings-entries", "最大目录项数 190000")
+                    invoke("settings-text-scale-200")
+                    wait("settings-text-scale", "文字大小 200%")
+                    require(not settings_file.exists(), "Unsaved appearance created settings")
                     invoke("settings-save")
                     wait("settings-status", "设置已保存并回读验证")
                     saved = json.loads(settings_file.read_bytes())
                     require(saved["version"] == 1 and saved["max_depth"] == 31
-                            and saved["max_entries"] == 190000 and saved["include_hidden"] is False,
+                            and saved["max_entries"] == 190000 and saved["include_hidden"] is False
+                            and saved["text_scale_percent"] == 200,
                             "Saved preferences do not match actual UI")
                     scope = saved["default_scope"]
                     require(scope["kind"] == "path" and scope["native"]["platform"] == "unix"
                             and Path(os.fsdecode(bytes(scope["native"]["units"]))) == settings_root,
                             "Saved default scope does not match native picker")
                     saved_digest = digest(settings_file)
-                    event("settings_saved", depth=31, entries=190000, include_hidden=False, default_scope=str(settings_root),
+                    event("settings_saved", depth=31, entries=190000, include_hidden=False,
+                          text_scale_percent=200, default_scope=str(settings_root),
                           settings_sha256=saved_digest)
                     # Unsaved draft must not silently persist.
                     invoke("settings-include-hidden")
+                    invoke("settings-text-scale-100")
+                    wait("settings-text-scale", "文字大小 100%")
                     wait("settings-status", "有待保存的设置")
                     require(digest(settings_file) == saved_digest, "Unsaved settings modified storage")
                     proc.terminate()
@@ -474,8 +481,16 @@ def run(binary, helper, picker, output, system_trash=False):
                     wait("settings-depth", "最大深度 31")
                     wait("settings-entries", "最大目录项数 190000")
                     wait("settings-default-scope", str(settings_root))
+                    wait("settings-text-scale", "文字大小 200%")
                     wait("settings-save", enabled=False)
                     require(digest(settings_file) == saved_digest, "Startup modified settings")
+                    # Restore the session to 100% for the existing scan and
+                    # cleanup-policy regression; do not save the reset.
+                    invoke("settings-text-scale-100")
+                    wait("settings-text-scale", "文字大小 100%")
+                    wait("settings-status", "有待保存的设置")
+                    require(digest(settings_file) == saved_digest, "Unsaved reset modified settings")
+                    receipt["text_scale_persistence_verified"] = True
                     invoke("nav-overview")
                     invoke("overview-start-scan")
                     invoke("nav-scan")

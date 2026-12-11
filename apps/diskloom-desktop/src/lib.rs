@@ -33,6 +33,7 @@ mod settings;
 mod settings_ui;
 pub mod sunburst;
 mod sunburst_chart;
+mod text_scale;
 mod timing;
 mod usage_browser;
 mod usage_browser_view;

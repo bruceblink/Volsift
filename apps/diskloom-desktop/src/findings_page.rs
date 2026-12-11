@@ -200,7 +200,7 @@ impl DiskloomApp {
             .child(
                 Button::new("apply-findings-search")
                     .accessibility_id("apply-findings-search")
-                    .h(px(40.0))
+                    .h(super::visual::control_height(40.0))
                     .primary()
                     .label("搜索")
                     .semantic_click(
@@ -211,7 +211,7 @@ impl DiskloomApp {
             .child(
                 Button::new("reset-findings-filter")
                     .accessibility_id("reset-findings-filter")
-                    .h(px(40.0))
+                    .h(super::visual::control_height(40.0))
                     .ghost()
                     .label("重置")
                     .semantic_click(
@@ -232,7 +232,7 @@ impl DiskloomApp {
         let mut categories = h_flex().flex_wrap().gap(px(4.0)).child(
             Button::new("category-all")
                 .accessibility_id("category-all")
-                .h(px(40.0))
+                .h(super::visual::control_height(40.0))
                 .ghost()
                 .selected(filter.category.is_none())
                 .label(format!("全部 {}", self.findings.len()))
@@ -248,7 +248,7 @@ impl DiskloomApp {
             categories = categories.child(
                 Button::new(format!("category-{index}"))
                     .accessibility_id(format!("category-{index}"))
-                    .h(px(40.0))
+                    .h(super::visual::control_height(40.0))
                     .ghost()
                     .selected(filter.category == Some(category))
                     .label(format!(
@@ -278,7 +278,7 @@ impl DiskloomApp {
             .child(
                 Button::new("filter-confidence")
                     .accessibility_id("filter-confidence")
-                    .h(px(40.0))
+                    .h(super::visual::control_height(40.0))
                     .ghost()
                     .label(format!("可信度：{}", browser.confidence_label()))
                     .semantic_click(
@@ -292,7 +292,7 @@ impl DiskloomApp {
             .child(
                 Button::new("filter-completeness")
                     .accessibility_id("filter-completeness")
-                    .h(px(40.0))
+                    .h(super::visual::control_height(40.0))
                     .ghost()
                     .label(format!("完整性：{}", filter.completeness.label()))
                     .semantic_click(
@@ -306,7 +306,7 @@ impl DiskloomApp {
             .child(
                 Button::new("sort-findings")
                     .accessibility_id("sort-findings")
-                    .h(px(40.0))
+                    .h(super::visual::control_height(40.0))
                     .ghost()
                     .label(format!("排序：{}", filter.sort.label()))
                     .semantic_click(
@@ -344,7 +344,7 @@ impl DiskloomApp {
             .child(
                 Button::new("findings-prev")
                     .accessibility_id("findings-prev")
-                    .h(px(40.0))
+                    .h(super::visual::control_height(40.0))
                     .ghost()
                     .label("上一页")
                     .disabled(browser.page_number() == 1)
@@ -359,7 +359,7 @@ impl DiskloomApp {
             .child(
                 Button::new("findings-next")
                     .accessibility_id("findings-next")
-                    .h(px(40.0))
+                    .h(super::visual::control_height(40.0))
                     .ghost()
                     .label("下一页")
                     .disabled(browser.page_number() == browser.page_count())
@@ -442,7 +442,7 @@ impl DiskloomApp {
                                     super::path_text::PathText::new(&finding.path).text
                                 ))
                                 .ghost()
-                                .h(px(40.0))
+                                .h(super::visual::control_height(40.0))
                                 .label("查看详情")
                                 .semantic_click(
                                     true,
@@ -457,7 +457,7 @@ impl DiskloomApp {
                                 .accessibility_id(format!("finding-preview-{index}"))
                                 .disabled(self.cleanup_execution.running)
                                 .ghost()
-                                .h(px(40.0))
+                                .h(super::visual::control_height(40.0))
                                 .label(if selected {
                                     "移出预览"
                                 } else {
@@ -478,6 +478,7 @@ impl DiskloomApp {
                             index,
                             self.selected_finding == Some(index),
                             Some(actions),
+                            self.settings.text_scale.is_enlarged(),
                         )
                         .flex_shrink_0(),
                     )
@@ -561,6 +562,9 @@ impl DiskloomApp {
             // a sheet. AX and pointer activation do not necessarily focus the
             // opener, so explicitly focus the still-live actual control.
             target.focus.focus(window, cx);
+            let scale = app.read(cx).settings.text_scale;
+            let sheet_width =
+                px(480.0 + 180.0 * (scale.factor() - 1.0)).min(window.viewport_size().width);
             let app = app.downgrade();
             window.open_sheet(cx, move |sheet, _, _| {
                 let close_app = app.clone();
@@ -569,7 +573,7 @@ impl DiskloomApp {
                 let dismiss_target = target.clone();
                 sheet
                     .title("发现项详情")
-                    .size(px(480.0))
+                    .size(sheet_width)
                     .on_close(move |_, window, cx| {
                         finish_detail_close(
                             dismiss_app.clone(),
@@ -588,7 +592,7 @@ impl DiskloomApp {
                                 Button::new("close-finding-detail")
                                     .accessibility_id("close-finding-detail")
                                     .ghost()
-                                    .h(px(40.0))
+                                    .h(super::visual::control_height(40.0))
                                     .label("关闭详情")
                                     .semantic_click(true, move |_, window, cx| {
                                         let app = close_app.clone();

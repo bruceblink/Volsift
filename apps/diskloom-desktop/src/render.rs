@@ -2,20 +2,21 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
     Icon, Selectable as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex, v_flex,
 };
 use gpui_kit::{
-    Context, Div, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    PathBuilder, Render, Styled, Window, canvas as drawing_canvas, div, linear_color_stop,
-    linear_gradient, point, px, rgb,
+    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, PathBuilder, Render, Styled, Window, canvas as drawing_canvas, div,
+    linear_color_stop, linear_gradient, point, px, rgb,
 };
 
 use super::semantic_button::SemanticClick;
 
-use super::visual::text_primary;
+use super::visual::{text_at_base, text_primary};
 use super::{DiskloomApp, border, brand_cyan, canvas, muted, success, surface, warning};
 
 // macOS 的标题栏覆盖客户区。其他平台仍使用各自的原生窗口边框。
@@ -41,10 +42,13 @@ impl Render for DiskloomApp {
             self.ensure_authorization(cx);
         }
         let viewport = window.viewport_size();
-        let compact = viewport.width < px(1160.0) || viewport.height < px(735.0);
+        let compact = self
+            .settings
+            .text_scale
+            .compact_layout(viewport.width.as_f32(), viewport.height.as_f32());
         #[cfg(feature = "ui-acceptance")]
         if self.acceptance_real_scan {
-            super::acceptance::trace_matrix_viewport(window, compact);
+            super::acceptance::trace_matrix_viewport(window, compact, self.settings.text_scale);
         }
         self.sync_usage_browser(compact, cx);
         self.detail_focus.begin_frame();
@@ -58,7 +62,7 @@ impl Render for DiskloomApp {
             .items_stretch()
             .bg(canvas())
             .text_color(text_primary())
-            .text_size(px(14.0))
+            .text_size(text_at_base(14.0))
             // Handle row arrows before nested scroll controls can consume
             // them. The handler requires the actual current detail-button
             // focus, so input fields and other controls retain their keys.
@@ -111,7 +115,7 @@ impl DiskloomApp {
 
 fn sidebar(app: &DiskloomApp, compact: bool, cx: &mut Context<DiskloomApp>) -> Div {
     v_flex()
-        .w(px(if compact { 178.0 } else { 224.0 }))
+        .w(px(app.settings.text_scale.sidebar_width(compact)))
         .h_full()
         .flex_shrink_0()
         .pt(px(TOP_INSET))
@@ -131,7 +135,14 @@ fn sidebar(app: &DiskloomApp, compact: bool, cx: &mut Context<DiskloomApp>) -> D
                         .border_t_1()
                         .border_color(border())
                 }))
-                .child(nav_button(key, label, icon, app.active_page == key, cx))
+                .child(nav_button(
+                    key,
+                    label,
+                    icon,
+                    app.active_page == key,
+                    app.settings.text_scale,
+                    cx,
+                ))
         }))
 }
 
@@ -150,13 +161,13 @@ fn brand(compact: bool) -> Div {
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(if compact { 18.0 } else { 22.0 }))
+                        .text_size(text_at_base(if compact { 18.0 } else { 22.0 }))
                         .whitespace_nowrap()
                         .child(super::PRODUCT_NAME),
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(text_at_base(12.0))
                         .text_color(muted())
                         .whitespace_normal()
                         .child(if compact {
@@ -212,6 +223,7 @@ fn nav_button(
     label: &'static str,
     icon: IconName,
     selected: bool,
+    scale: super::text_scale::TextScale,
     cx: &mut Context<DiskloomApp>,
 ) -> Button {
     let id = format!("nav-{key}");
@@ -226,7 +238,7 @@ fn nav_button(
         )
         .selected(selected)
         .w_full()
-        .h(px(44.0))
+        .h(px(scale.nav_height()))
         .px(px(13.0))
         .child(
             h_flex()
@@ -235,7 +247,7 @@ fn nav_button(
                 .items_center()
                 .gap(px(13.0))
                 .child(Icon::new(icon).size(px(20.0)))
-                .child(div().text_size(px(14.0)).child(label)),
+                .child(div().text_size(text_at_base(14.0)).child(label)),
         )
         .semantic_click(
             true,
@@ -292,12 +304,12 @@ pub(super) fn safety_badge(app: &DiskloomApp) -> Div {
         .border_color(rgb(outline))
         .bg(rgb(fill))
         .text_color(tint)
-        .text_size(px(13.0))
+        .text_size(text_at_base(13.0))
         .child(Icon::new(icon).size(px(16.0)))
         .child(div().whitespace_nowrap().child(title))
 }
 
-fn status_bar(app: &DiskloomApp) -> Div {
+fn status_bar(app: &DiskloomApp) -> AnyElement {
     let color = if app.scan_failed || app.cancel_requested {
         warning()
     } else if app.scanning {
@@ -305,6 +317,47 @@ fn status_bar(app: &DiskloomApp) -> Div {
     } else {
         muted()
     };
+    // Long task/error text must not consume all available height. Keep
+    // the safety indicator outside the scrollable status text at large sizes.
+    if app.settings.text_scale.is_enlarged() {
+        return v_flex()
+            .flex_shrink_0()
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(4.0))
+            .px(px(16.0))
+            .py(px(6.0))
+            .border_t_1()
+            .border_color(border())
+            .text_size(text_at_base(12.0))
+            .child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .max_h(px(64.0))
+                    .whitespace_normal()
+                    .text_color(color)
+                    .child(app.status.clone())
+                    .overflow_y_scrollbar()
+                    .id("scaled-task-status"),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex_wrap()
+                    .gap(px(6.0))
+                    .items_center()
+                    .children((app.entries > 0 || app.warnings > 0).then(|| {
+                        div().whitespace_normal().text_color(muted()).child(format!(
+                            "已检查 {} 项 · 警告 {} 条",
+                            app.entries, app.warnings
+                        ))
+                    }))
+                    .child(safety_badge(app)),
+            )
+            .into_any_element();
+    }
     h_flex()
         .flex_shrink_0()
         .items_center()
@@ -313,7 +366,7 @@ fn status_bar(app: &DiskloomApp) -> Div {
         .py(px(8.0))
         .border_t_1()
         .border_color(border())
-        .text_size(px(12.0))
+        .text_size(text_at_base(12.0))
         .child(
             div()
                 .flex_1()
@@ -329,4 +382,5 @@ fn status_bar(app: &DiskloomApp) -> Div {
             ))
         }))
         .child(safety_badge(app))
+        .into_any_element()
 }

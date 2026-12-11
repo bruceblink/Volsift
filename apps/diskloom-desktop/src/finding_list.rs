@@ -40,7 +40,7 @@ pub(super) fn copy_path_button(id: String, finding: &Finding) -> Button {
     Button::new(id.clone())
         .accessibility_id(id)
         .ghost()
-        .h(px(40.0))
+        .h(super::visual::control_height(40.0))
         .label(label)
         .semantic_click(true, move |_, _, cx| cx.write_to_clipboard(item.clone()))
 }
@@ -53,7 +53,7 @@ fn path_clipboard_item(path: &Path) -> (ClipboardItem, &'static str) {
 
 /// 一张候选目录卡片，明确区分逻辑长度、完整性与处理方式。
 pub(super) fn finding_card(finding: &Finding, prefix: &str, index: usize, selected: bool) -> Div {
-    finding_card_with_actions(finding, prefix, index, selected, None)
+    finding_card_with_actions(finding, prefix, index, selected, None, false)
 }
 
 /// Findings keyboard navigation scrolls direct card children. Keep its
@@ -66,7 +66,13 @@ pub(super) fn finding_card_with_actions(
     index: usize,
     selected: bool,
     actions: Option<AnyElement>,
+    actions_first: bool,
 ) -> Div {
+    let (before, after) = if actions_first {
+        (actions, None)
+    } else {
+        (None, actions)
+    };
     let path = PathText::new(&finding.path);
     v_flex()
         .w_full()
@@ -77,6 +83,7 @@ pub(super) fn finding_card_with_actions(
         .border_1()
         .border_color(if selected { brand_cyan() } else { border() })
         .bg(surface_raised())
+        .children(before)
         .child(
             h_flex()
                 .flex_wrap()
@@ -94,7 +101,7 @@ pub(super) fn finding_card_with_actions(
                         .child(format!("可信度 {}", confidence_label(finding.confidence))),
                 ),
         )
-        .children(actions)
+        .children(after)
         .child(selectable_text(format!("{prefix}-path-{index}"), path.text))
         .children(path.encoded.then(|| {
             div()

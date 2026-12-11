@@ -2,6 +2,7 @@
 //! Reads do not initialize storage. Saves compare the last read bytes under a
 //! cooperating-process lock and use create-new temporary files + atomic replace.
 //! No content, credentials, bookmarks, scan results or cleanup receipts.
+use super::text_scale::TextScale;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, Metadata, OpenOptions},
@@ -169,6 +170,10 @@ pub(super) struct Preferences {
     pub(super) max_entries: usize,
     pub(super) include_hidden: bool,
     pub(super) default_scope: Option<SavedScope>,
+    // A missing field in an existing v1 file means the original 100%.
+    // Omit the default so saving unscaled preferences retains the old shape.
+    #[serde(default, skip_serializing_if = "TextScale::is_default")]
+    pub(super) text_scale_percent: TextScale,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -178,6 +183,7 @@ impl Default for Preferences {
             max_entries: 200_000,
             include_hidden: true,
             default_scope: None,
+            text_scale_percent: TextScale::default(),
         }
     }
 }
@@ -200,6 +206,7 @@ impl Preferences {
         max_entries: usize,
         include_hidden: bool,
         default_scope: Option<SavedScope>,
+        text_scale_percent: TextScale,
     ) -> Self {
         Self {
             version: VERSION,
@@ -207,6 +214,7 @@ impl Preferences {
             max_entries,
             include_hidden,
             default_scope,
+            text_scale_percent,
         }
     }
 
@@ -426,6 +434,7 @@ pub(super) struct SettingsState {
     pub(super) store: Option<Store>,
     pub(super) saved: Option<Loaded>,
     pub(super) default_scope: Option<SavedScope>,
+    pub(super) text_scale: TextScale,
     pub(super) notice: String,
 }
 impl Default for SettingsState {
@@ -436,6 +445,7 @@ impl Default for SettingsState {
             store: None,
             saved: None,
             default_scope: None,
+            text_scale: TextScale::default(),
             notice: "尚未读取本地设置".into(),
         }
     }
@@ -460,6 +470,75 @@ mod tests {
         assert_eq!(saved.preferences, values);
         assert_eq!(store.load().unwrap().preferences, values);
         assert!(store.save(&initial, Preferences::default()).is_err());
+    }
+
+    #[test]
+    fn settings_legacy_text_scale_and_explicit_save_round_trip() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::in_parent(temp.path()).unwrap();
+        let initial = store.load().unwrap();
+        let default_json = serde_json::to_value(&initial.preferences).unwrap();
+        assert!(default_json.get("text_scale_percent").is_none());
+        let legacy: Preferences = serde_json::from_str(
+            r#"{"version":1,"max_depth":32,"max_entries":200000,"include_hidden":true,"default_scope":null}"#,
+        ).unwrap();
+        assert_eq!(legacy, initial.preferences);
+        let mut values = legacy;
+        values.text_scale_percent = TextScale::Larger200;
+        assert_eq!(
+            store.load().unwrap().preferences.text_scale_percent,
+            TextScale::Normal
+        );
+        assert!(!store.directory.exists());
+        let saved = store.save(&initial, values.clone()).unwrap();
+        assert_eq!(saved.preferences, values);
+        let reopened = store.load().unwrap();
+        assert_eq!(
+            reopened.preferences.text_scale_percent,
+            TextScale::Larger200
+        );
+        assert_eq!(
+            reopened.preferences.max_depth,
+            initial.preferences.max_depth
+        );
+        assert_eq!(
+            reopened.preferences.default_scope,
+            initial.preferences.default_scope
+        );
+        assert!(store.save(&initial, values.clone()).is_err());
+        values.text_scale_percent = TextScale::Normal;
+        let reset = store.save(&reopened, values).unwrap();
+        assert_eq!(reset.preferences.text_scale_percent, TextScale::Normal);
+        assert!(
+            serde_json::to_value(&reset.preferences)
+                .unwrap()
+                .get("text_scale_percent")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn invalid_text_scale_is_not_silently_normalized_or_overwritten() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::in_parent(temp.path()).unwrap();
+        let initial = store.load().unwrap();
+        let saved = store.save(&initial, Preferences::default()).unwrap();
+        let path = store.directory.join("settings.json");
+        let mut json = serde_json::to_value(&saved.preferences).unwrap();
+        for value in [
+            serde_json::json!(99),
+            serde_json::json!(201),
+            serde_json::json!(101),
+            serde_json::json!(null),
+            serde_json::json!("200"),
+        ] {
+            json["text_scale_percent"] = value;
+            let raw = serde_json::to_vec(&json).unwrap();
+            fs::write(&path, &raw).unwrap();
+            assert!(store.load().is_err());
+            assert!(store.save(&saved, Preferences::default()).is_err());
+            assert_eq!(fs::read(&path).unwrap(), raw);
+        }
     }
 
     #[test]
