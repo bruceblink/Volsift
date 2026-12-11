@@ -14,25 +14,27 @@ Volsift 是一个本地优先的跨平台磁盘空间分析工具。通过目录
 
 ## 软件界面
 
-以下截图来自 2026-12-10 已通过六项 CI 验收的 Volsift 原生 GPUI Kit 窗口（Linux，1320 × 850），不是设计效果图。macOS 为优先平台；跨平台最终视觉验收仍在 P7 进行。
+以下截图来自 2026-12-11 已通过六项 CI 验收的同一源版本 Volsift 原生 GPUI Kit 窗口，不是设计效果图。macOS 截图使用实际扫描临时验收夹具的独立分发验收构建（1024 × 681）；Linux 大规模真实扫描截图使用 1320 × 850 窗口。跨平台最终视觉验收仍在 P7 进行。
 
-### 磁盘概览与目录空间旭日图
+### macOS 磁盘概览与目录空间旭日图
 
-![Volsift 原生磁盘概览与目录空间旭日图](docs/screenshots/overview.jpg)
+![Volsift macOS 原生磁盘概览与目录空间旭日图](docs/screenshots/macos-overview.png)
 
-实际窗口，使用可复现的示例报告展示真实目录树布局、目录层级及独立卷容量信息。
+### macOS 发现项
 
-### 真实文件系统扫描
+![Volsift macOS 原生发现项列表](docs/screenshots/macos-findings.png)
+
+### macOS 清理预览
+
+![Volsift macOS 原生清理预览](docs/screenshots/macos-cleanup-preview.png)
+
+三张截图来自同一次真实只读扫描及预览交互；验收构建禁用实际清理执行，夹具未被修改。
+
+### Linux 大规模真实文件系统扫描
 
 ![Volsift 20 万目录项真实扫描结果](docs/screenshots/real-scan.jpg)
 
-实际只读扫描 200,000 个目录项的临时验收夹具。显示扫描结果和统计完整性，不将逻辑长度等同于可释放空间。
-
-### 清理预览
-
-![Volsift 原生清理预览界面](docs/screenshots/cleanup-preview.jpg)
-
-实际窗口，使用示例候选报告展示选择、清单复核及清理安全边界。截图所用验收构建禁用真实清理执行。
+实际只读扫描 200,000 个目录项的临时验收夹具。逻辑长度不等同于实际磁盘占用或可释放空间。
 
 [截图来源、文件摘要与验收记录](docs/screenshots/README.md) · [P7 逐页原生窗口验收](docs/prototype-feature-roadmap.md)
 
@@ -59,7 +61,7 @@ crates/diskloom-cli        文本或 JSON 扫描入口
 apps/diskloom-desktop      GPUI Kit 原生桌面界面
 ```
 
-GUI 通过后台扫描服务获取报告。P4 同卷隔离、受控恢复及 macOS 同卷单项系统回收站已验收；P5 会话活动与清理审计、P6 设置与重启恢复已验收。P7 原生交互与可访问性首轮已合并，整体视觉、键盘与文本放大验收继续实施。macOS 沙箱兼容配置保持只读。扫描事件通过有界通道按批更新界面，并显式让出调度，避免扫描线程阻塞窗口。
+GUI 通过后台扫描服务获取报告。P4 同卷隔离、受控恢复及 macOS 同卷单项系统回收站已验收；P5 会话活动与清理审计、P6 设置与重启恢复已验收。P7 第二轮布局、macOS/Windows 原生键盘及各八张实际窗口截图、Linux 三档 21 张窗口截图已验收并合并；macOS/Windows 三档尺寸、200% 文本放大、跨平台极端路径及完整滚动可达性仍需验收。macOS 沙箱兼容配置保持只读。扫描事件通过有界通道按批更新界面，并显式让出调度，避免扫描线程阻塞窗口。
 
 ## GPUI Kit 版本
 
