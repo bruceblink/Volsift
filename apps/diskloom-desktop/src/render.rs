@@ -59,6 +59,7 @@ impl Render for DiskloomApp {
             // them. The handler requires the actual current detail-button
             // focus, so input fields and other controls retain their keys.
             .capture_key_down(cx.listener(Self::findings_key_down))
+            .capture_key_down(cx.listener(Self::usage_key_down))
             .on_key_down(cx.listener(Self::handle_escape))
             .child(sidebar(self, compact, cx))
             .child(

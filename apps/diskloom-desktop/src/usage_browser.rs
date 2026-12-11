@@ -600,6 +600,64 @@ mod tests {
         assert!(!browser.matches(token));
     }
     #[test]
+    fn nested_keyboard_navigation_clears_selection_and_keeps_current_view() {
+        let mut builder =
+            UsageBuilder::new(Path::new("/fixture"), 20, TreeLimits::default()).unwrap();
+        let root = builder.root_id();
+        builder.enumerated(root);
+        let project = builder
+            .push(root, OsStr::new("project"), UsageKind::Directory, None)
+            .unwrap();
+        builder.enumerated(project);
+        let target = builder
+            .push(project, OsStr::new("target"), UsageKind::Directory, None)
+            .unwrap();
+        builder.enumerated(target);
+        builder
+            .push(target, OsStr::new("artifact"), UsageKind::File, Some(8192))
+            .unwrap();
+        let secondary = builder
+            .push(project, OsStr::new("secondary"), UsageKind::Directory, None)
+            .unwrap();
+        builder.enumerated(secondary);
+        builder
+            .push(
+                secondary,
+                OsStr::new("artifact"),
+                UsageKind::File,
+                Some(1024),
+            )
+            .unwrap();
+        let tree = builder.finish();
+        let mut browser = UsageBrowser::default();
+        browser.sync(1, &tree, 280.0);
+        assert_eq!(browser.selected(), None);
+        assert!(browser.move_selection(&tree, true));
+        assert_eq!(browser.selected(), Some(Target::Node(project)));
+        assert!(browser.activate(&tree, browser.selected().unwrap()));
+        let project_token = browser.token().unwrap();
+        assert_eq!(browser.breadcrumbs(&tree), [root, project]);
+        assert_eq!(browser.selected(), None);
+        browser.sync(1, &tree, 280.0);
+        assert!(browser.matches(project_token));
+        assert!(browser.move_selection(&tree, true));
+        assert_eq!(browser.selected(), Some(Target::Node(target)));
+        assert_eq!(browser.selected_page_row(&tree), Some(0));
+        assert!(browser.hover(&tree, HoverSource::List, Some(Target::Node(secondary))));
+        assert_eq!(browser.selected(), Some(Target::Node(target)));
+        assert!(browser.activate(&tree, browser.selected().unwrap()));
+        assert_eq!(browser.breadcrumbs(&tree), [root, project, target]);
+        assert_eq!(browser.selected(), None);
+        assert!(browser.back(&tree));
+        assert_eq!(browser.breadcrumbs(&tree), [root, project]);
+        assert_eq!(browser.selected(), None);
+        assert!(browser.back(&tree));
+        assert_eq!(browser.breadcrumbs(&tree), [root]);
+        assert_eq!(browser.selected(), None);
+        assert!(!browser.back(&tree));
+    }
+
+    #[test]
     fn hover_and_keyboard_are_bounded_and_cross_linked() {
         let (tree, dir, file, _) = fixture();
         let root = tree.root_id();
