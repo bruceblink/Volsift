@@ -275,6 +275,7 @@ jobs:
       - name: Native accessibility window interaction
         run: |
           python3 docs/qa/p1-s4-native/test-native-window-a11y.py
+          python3 docs/qa/p1-s4-native/test-macos-reachability.py
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --features ui-acceptance
           cargo +"$RUST_TOOLCHAIN" clippy --locked --release -p diskloom-desktop --features ui-acceptance --all-targets --no-deps -- -D warnings
           swiftc -swift-version 5 docs/qa/p1-s4-native/with-macos-display-mode.swift -o "$RUNNER_TEMP/volsift-display-matrix"
