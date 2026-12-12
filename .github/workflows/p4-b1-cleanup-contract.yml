@@ -26,6 +26,16 @@ on:
       - '.github/scripts/**'
       - '!**/*.md'
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Native test platform (macOS is the required development platform)
+        type: choice
+        default: macos
+        options:
+          - macos
+          - linux
+          - windows
+          - all
 
 permissions:
   contents: read
@@ -45,7 +55,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        # Automatic PRs run the complete contract on the primary macOS host.
+        # Manual compatibility runs preserve the existing platform recipes.
+        os: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["macos-15"]' || inputs.platform == 'all' && '["macos-15","ubuntu-24.04","windows-2025"]' || inputs.platform == 'linux' && '["ubuntu-24.04"]' || inputs.platform == 'windows' && '["windows-2025"]' || '["macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -57,23 +69,19 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
+          if [ "$RUNNER_OS" = Linux ] || [ "$RUNNER_OS" = macOS ]; then
             rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
           else
             rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           fi
           rustc +"$RUST_TOOLCHAIN" -Vv
-      - name: Linux complete cleanup and scan-access regressions
-        if: runner.os == 'Linux'
+      - name: Complete cleanup and scan-access regressions
+        if: runner.os == 'Linux' || runner.os == 'macOS'
         run: |
           cargo +"$RUST_TOOLCHAIN" fmt --all -- --check
           cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup -p diskloom-access -p diskloom-core -p diskloom-scanner -p diskloom-cli -p diskloom-rules -- --nocapture
           cargo +"$RUST_TOOLCHAIN" clippy --locked -p diskloom-cleanup --all-targets --no-deps -- -D warnings
           python3 packaging/macos/check-entitlements.py
-      - name: macOS authorization, filesystem, plan and journal contracts
-        if: runner.os == 'macOS'
-        run: |
-          cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-cleanup --lib -- access::tests:: filesystem::tests:: filesystem::plan::tests:: filesystem::plan::journal:: --nocapture
       - name: Actual native system Trash fixture
         if: runner.os == 'macOS'
         run: |
