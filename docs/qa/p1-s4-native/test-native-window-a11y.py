@@ -92,12 +92,23 @@ class HarnessTests(unittest.TestCase):
         self.assertIsNotNone(module.capture_mismatch({}, "old", prior, None))
 
     def test_matrix_viewport_rejects_clamping_wrong_layout_and_nonfinite_scale(self):
-        viewport = {"width": 1160.0, "height": 735.0, "compact": False, "scale_factor": 1.0}
+        viewport = {"width": 1160.0, "height": 735.0, "compact": False, "scale_factor": 1.0,
+                    "text_scale_percent": 100, "rem_size_px": 16.0}
         module.validate_viewport(viewport, (1160, 735))
         for changes in ({"width": 1024}, {"height": 681}, {"compact": True},
                         {"scale_factor": float("nan")}, {"scale_factor": 0}, {"width": True}):
             with self.subTest(changes=changes), self.assertRaises(RuntimeError):
                 module.validate_viewport(dict(viewport, **changes), (1160, 735))
+
+    def test_actual_text_scale_is_independent_of_window_size_and_native_dpi(self):
+        base = {"width": 980, "height": 640, "compact": True, "scale_factor": 1.0,
+                "text_scale_percent": 200, "rem_size_px": 32.0}
+        module.validate_viewport(base, (980, 640), 200, 1.0)
+        for changes in ({"rem_size_px": 16}, {"text_scale_percent": 100},
+                        {"scale_factor": 2.0}, {"width": 1960},
+                        {"rem_size_px": float("nan")}, {"compact": False}):
+            with self.subTest(changes=changes), self.assertRaises(RuntimeError):
+                module.validate_viewport(dict(base, **changes), (980, 640), 200, 1.0)
 
     def test_matrix_geometry_checks_actual_native_size_not_only_image_header(self):
         viewport = {"width": 1320.0, "height": 850.0, "scale_factor": 2.0, "compact": False}
@@ -113,6 +124,15 @@ class HarnessTests(unittest.TestCase):
         for change in ({"client_height": 1600}, {"window_dpi": 96}, {"width": 2000}):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 module.validate_native_geometry(dict(windows, **change), viewport, "Windows")
+
+    def test_linux_geometry_requires_unscaled_complete_drawable(self):
+        viewport = {"width": 980.0, "height": 640.0, "scale_factor": 1.0}
+        data = {"width": 980, "height": 640, "client_width": 980, "client_height": 640}
+        module.validate_native_geometry(data, viewport, "Linux")
+        for change in ({"width": 979}, {"height": 639}, {"client_width": 960},
+                       {"width": 1960, "client_width": 1960}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                module.validate_native_geometry(dict(data, **change), viewport, "Linux")
 
     def test_viewport_reader_uses_last_complete_actual_observation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,13 +159,14 @@ class HarnessTests(unittest.TestCase):
             binary.write_bytes(b"test fixture")
             digest = module.hashlib.sha256(binary.read_bytes()).hexdigest()
             attempted = []
-            def fake_run(binary, helper, output, requested):
-                attempted.append(requested)
+            def fake_run(binary, helper, output, requested, text_percent=100):
+                attempted.append((requested, text_percent))
                 output.mkdir()
                 passed = requested != (1160, 735)
                 child = {"status": "passed" if passed else "failed", "binary_sha256": digest,
                          "exact_viewport_verified": passed, "scroll_focus_reachability_verified": passed,
-                         "captures": [{}] * (8 if passed else 0)}
+                         "captures": [{}] * (8 if passed else 0),
+                         "text_scale_verified": text_percent == 200 and passed}
                 if not passed:
                     child["last_viewport"] = {"width": 1024, "height": 681}
                 (output / "receipt.json").write_text(json.dumps(child), encoding="utf-8")
@@ -156,12 +177,39 @@ class HarnessTests(unittest.TestCase):
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
-            self.assertEqual(attempted, list(module.WINDOW_SIZES))
+            self.assertEqual(attempted, [(size, 100) for size in module.WINDOW_SIZES]
+                             + [(module.WINDOW_SIZES[0], 200)])
             result = json.loads((root / "output" / "matrix.json").read_text(encoding="utf-8"))
             self.assertEqual(result["status"], "failed")
             self.assertEqual([item["status"] for item in result["sizes"]],
                              ["passed", "failed", "passed"])
             self.assertEqual(result["sizes"][1]["last_viewport"], {"width": 1024, "height": 681})
+            self.assertEqual(result["text_scale_200"]["status"], "passed")
+
+    def test_matrix_rejects_failed_scaled_run_despite_baseline_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "desktop"
+            binary.write_bytes(b"test fixture")
+            digest = module.hashlib.sha256(binary.read_bytes()).hexdigest()
+
+            def fake_run(binary, helper, output, requested, text_percent=100):
+                output.mkdir()
+                child = {"status": "passed", "binary_sha256": digest,
+                         "exact_viewport_verified": True,
+                         "scroll_focus_reachability_verified": True,
+                         "captures": [{}] * 8, "text_scale_verified": False}
+                (output / "receipt.json").write_text(json.dumps(child), encoding="utf-8")
+
+            with mock.patch.object(module.platform, "system", return_value="Windows"), \
+                    mock.patch.object(module, "run_test", side_effect=fake_run), \
+                    mock.patch("builtins.print"):
+                with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
+                    module.run_matrix(binary, root / "helper", root / "output")
+            result = json.loads((root / "output" / "matrix.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["status"], "failed")
+            self.assertTrue(all(item["status"] == "passed" for item in result["sizes"]))
+            self.assertEqual(result["text_scale_200"]["status"], "failed")
 
     def test_manifest_detects_modified_file_and_created_directory(self):
         with tempfile.TemporaryDirectory() as tmp:

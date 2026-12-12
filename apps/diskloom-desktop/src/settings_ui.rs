@@ -3,6 +3,8 @@
 use super::{
     DiskloomApp,
     settings::{Loaded, Preferences, SavedScope, Store},
+    text_scale::TextScale,
+    visual::apply_text_scale,
 };
 use gpui_kit::{AppContext as _, Context};
 
@@ -20,6 +22,7 @@ impl DiskloomApp {
             self.scan_entry_limit,
             self.include_hidden,
             self.settings.default_scope.clone(),
+            self.settings.text_scale,
         )
     }
 
@@ -73,7 +76,7 @@ impl DiskloomApp {
                     this.settings.busy = false;
                     match result {
                         Ok((store, loaded, root)) => {
-                            this.apply_loaded_preferences(&loaded);
+                            this.apply_loaded_preferences(&loaded, cx);
                             this.settings.store = Some(store);
                             this.settings.saved = Some(loaded);
                             this.settings.notice = "已读取本地设置；不会自动扫描".into();
@@ -117,11 +120,24 @@ impl DiskloomApp {
         cx.notify();
     }
 
-    fn apply_loaded_preferences(&mut self, loaded: &Loaded) {
+    fn apply_loaded_preferences(&mut self, loaded: &Loaded, cx: &mut Context<Self>) {
         self.scan_depth = loaded.preferences.max_depth;
         self.scan_entry_limit = loaded.preferences.max_entries;
         self.include_hidden = loaded.preferences.include_hidden;
         self.settings.default_scope = loaded.preferences.default_scope.clone();
+        self.settings.text_scale = loaded.preferences.text_scale_percent;
+        apply_text_scale(self.settings.text_scale, cx);
+    }
+
+    /// Session appearance changes immediately; the existing explicit Save
+    /// operation is the only path that persists this preference.
+    pub(super) fn set_text_scale(&mut self, scale: TextScale, cx: &mut Context<Self>) {
+        if !self.settings_editable() || self.settings.text_scale == scale {
+            return;
+        }
+        self.settings.text_scale = scale;
+        apply_text_scale(scale, cx);
+        cx.notify();
     }
 
     pub(super) fn set_hidden_policy(&mut self, include: bool) {
@@ -180,7 +196,7 @@ impl DiskloomApp {
                     this.settings.busy = false;
                     match result {
                         Ok(saved) => {
-                            this.apply_loaded_preferences(&saved);
+                            this.apply_loaded_preferences(&saved, cx);
                             this.settings.saved = Some(saved);
                             this.settings.notice =
                                 "设置已保存并回读验证；下次扫描使用当前参数".into();

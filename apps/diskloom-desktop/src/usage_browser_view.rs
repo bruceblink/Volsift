@@ -377,7 +377,7 @@ impl DiskloomApp {
             line = line.child(
                 Button::new(format!("usage-crumb-{i}"))
                     .ghost()
-                    .h(px(30.0))
+                    .h(super::visual::control_height(30.0))
                     .max_w(px(240.0))
                     .accessibility_id(format!("usage-crumb-{i}"))
                     .accessibility_label(format!("返回目录 {name}"))
@@ -458,7 +458,7 @@ impl DiskloomApp {
                             .ghost()
                             .w_full()
                             .min_w(px(0.0))
-                            .h(px(48.0))
+                            .h(super::visual::control_height(48.0))
                             .px(px(8.0))
                             .border_1()
                             .border_color(if highlighted || selected == Some(target) {
@@ -555,7 +555,7 @@ impl DiskloomApp {
                     .child(
                         Button::new("usage-keyboard")
                             .ghost()
-                            .h(px(30.0))
+                            .h(super::visual::control_height(30.0))
                             .label("键盘浏览")
                             .accessibility_id("usage-keyboard")
                             .accessibility_label("键盘浏览；上下键选择，Enter 打开，Escape 返回")
@@ -578,7 +578,7 @@ impl DiskloomApp {
                 .child(
                     Button::new("usage-close-group")
                         .ghost()
-                        .h(px(30.0))
+                        .h(super::visual::control_height(30.0))
                         .label("返回目录列表")
                         .accessibility_id("usage-close-group")
                         .semantic_click_deferred(
@@ -614,7 +614,7 @@ impl DiskloomApp {
                     .child(
                         Button::new("usage-prev")
                             .ghost()
-                            .h(px(30.0))
+                            .h(super::visual::control_height(30.0))
                             .label("上一页")
                             .disabled(page == 0)
                             .accessibility_id("usage-prev")
@@ -641,7 +641,7 @@ impl DiskloomApp {
                     .child(
                         Button::new("usage-next")
                             .ghost()
-                            .h(px(30.0))
+                            .h(super::visual::control_height(30.0))
                             .label("下一页")
                             .disabled(page + 1 >= pages)
                             .accessibility_id("usage-next")
@@ -715,7 +715,7 @@ impl DiskloomApp {
                 .child(
                     Button::new("usage-copy-path")
                         .ghost()
-                        .h(px(30.0))
+                        .h(super::visual::control_height(30.0))
                         .label(label)
                         .accessibility_label(label)
                         .accessibility_id("usage-copy-path")
@@ -753,7 +753,7 @@ impl DiskloomApp {
                         .child(
                             Button::new("usage-candidate-detail")
                                 .ghost()
-                                .h(px(32.0))
+                                .h(super::visual::control_height(32.0))
                                 .label("发现项详情")
                                 .accessibility_id("usage-candidate-detail")
                                 .track_focus(&opener.focus)
@@ -775,7 +775,7 @@ impl DiskloomApp {
                         .child(
                             Button::new("usage-candidate-select")
                                 .ghost()
-                                .h(px(32.0))
+                                .h(super::visual::control_height(32.0))
                                 .label(if selected {
                                     "移出清理预览"
                                 } else {
@@ -864,7 +864,7 @@ impl DiskloomApp {
                     .child(
                         Button::new("usage-back")
                             .ghost()
-                            .h(px(30.0))
+                            .h(super::visual::control_height(30.0))
                             .label("返回上级")
                             .disabled(!has_parent)
                             .accessibility_id("usage-back")

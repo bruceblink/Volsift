@@ -16,7 +16,8 @@ use super::overview::{OverviewSummary, candidate_legend};
 use super::path_text::PathText;
 use super::semantic_button::SemanticClick;
 use super::visual::{
-    border, brand_cyan, capacity_gradient, muted, success, surface, surface_raised, warning,
+    border, brand_cyan, capacity_gradient, muted, success, surface, surface_raised, text_at_base,
+    warning,
 };
 use super::volume::{VolumeInfo, format_bytes, used_fraction};
 use super::{DiskloomApp, completeness_label};
@@ -28,7 +29,7 @@ impl DiskloomApp {
         let volume = self
             .selected_volume
             .and_then(|index| self.volumes.get(index));
-        let mut page = v_flex()
+        let page = v_flex()
             .flex_1()
             .size_full()
             .min_w(px(0.0))
@@ -36,22 +37,21 @@ impl DiskloomApp {
             .overflow_hidden()
             .gap(px(12.0))
             .px(px(if side_by_side { 32.0 } else { 24.0 }))
-            .py(px(20.0))
-            .child(self.overview_heading())
+            .py(px(20.0));
+        let heading = self.overview_heading();
+        let actions = h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(12.0))
             .child(
-                h_flex()
-                    .w_full()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(self.directory_picker(cx)),
-                    )
-                    .child(self.scan_action(cx).min_w(px(168.0))),
-            );
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(self.directory_picker(cx)),
+            )
+            .child(self.scan_action(cx).min_w(px(168.0)));
+
         let volume_card = v_flex()
             .id("overview-volume-summary")
             .role(Role::Group)
@@ -87,22 +87,45 @@ impl DiskloomApp {
             .child(self.finding_list(&overview.top_indices, side_by_side, cx))
             .child(candidate_legend(&overview))
             .child(self.scan_report());
-        page = page.child(
-            scroll
-                .pr(px(8.0))
-                .pb(px(16.0))
-                .overflow_y_scrollbar()
-                .id("page-scroll-overview"),
-        );
-        page.into_any_element()
+        if self.settings.text_scale.is_enlarged() {
+            page.child(
+                v_flex()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap(px(12.0))
+                    .pr(px(8.0))
+                    .pb(px(16.0))
+                    .child(heading)
+                    .child(actions)
+                    .child(scroll.flex_shrink_0())
+                    .overflow_y_scrollbar()
+                    .id("scaled-overview-scroll"),
+            )
+            .into_any_element()
+        } else {
+            page.child(heading)
+                .child(actions)
+                .child(
+                    scroll
+                        .pr(px(8.0))
+                        .pb(px(16.0))
+                        .overflow_y_scrollbar()
+                        .id("page-scroll-overview"),
+                )
+                .into_any_element()
+        }
     }
 
     fn overview_heading(&self) -> AnyElement {
-        h_flex()
-            .w_full()
-            .min_w(px(0.0))
-            .items_start()
-            .gap(px(16.0))
+        let heading = h_flex().w_full().min_w(px(0.0)).items_start().gap(px(16.0));
+        let heading = if self.settings.text_scale.is_enlarged() {
+            heading.flex_wrap()
+        } else {
+            heading
+        };
+        heading
             .child(
                 v_flex()
                     .flex_1()
@@ -110,7 +133,7 @@ impl DiskloomApp {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_size(px(32.0))
+                            .text_size(text_at_base(32.0))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child("磁盘概览"),
                     )
@@ -208,8 +231,8 @@ impl DiskloomApp {
                     .accessibility_id("overview-cycle-volume")
                     .ghost()
                     .disabled(!self.can_cycle_volume())
-                    .h(px(40.0))
-                    .w(px(40.0))
+                    .h(super::visual::control_height(40.0))
+                    .w(super::visual::control_height(40.0))
                     .justify_center()
                     .icon(Icon::new(IconName::ArrowRightLeft))
                     .accessibility_label("切换容量显示卷")
@@ -224,8 +247,8 @@ impl DiskloomApp {
                     .accessibility_id("overview-refresh-volumes")
                     .ghost()
                     .disabled(!self.can_refresh_volumes())
-                    .h(px(40.0))
-                    .w(px(40.0))
+                    .h(super::visual::control_height(40.0))
+                    .w(super::visual::control_height(40.0))
                     .justify_center()
                     .icon(Icon::new(IconName::RefreshCw))
                     .tooltip("刷新卷容量")
@@ -265,7 +288,7 @@ impl DiskloomApp {
         let selector = Button::new("overview-choose-directory")
             .accessibility_id("overview-choose-directory")
             .ghost()
-            .h(px(44.0))
+            .h(super::visual::control_height(44.0))
             .flex_1()
             .min_w(px(0.0))
             .border_1()
@@ -308,8 +331,8 @@ impl DiskloomApp {
                 Button::new("overview-copy-root-path")
                     .accessibility_id("overview-copy-root-path")
                     .ghost()
-                    .h(px(40.0))
-                    .w(px(40.0))
+                    .h(super::visual::control_height(40.0))
+                    .w(super::visual::control_height(40.0))
                     .justify_center()
                     .icon(IconName::Copy)
                     .accessibility_label(label)

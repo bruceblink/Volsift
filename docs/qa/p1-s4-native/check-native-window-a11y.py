@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native AX/UIA, keyboard and owned-window capture test on disposable hosted runners."""
+"""Native AX/UIA/AT-SPI, keyboard and owned-window capture on disposable runners."""
 import argparse
 import hashlib
 import json
@@ -102,7 +102,7 @@ def observed_viewport(log):
                 continue
     return None
 
-def validate_viewport(viewport, requested):
+def validate_viewport(viewport, requested, text_percent=100, expected_dpi_scale=None):
     require(isinstance(viewport, dict), "No actual rendered viewport observation")
     w, h = requested
     for key, expected in (("width", w), ("height", h)):
@@ -110,11 +110,22 @@ def validate_viewport(viewport, requested):
         require(type(value) in (float, int) and math.isfinite(value)
                 and abs(value - expected) <= 0.5,
                 f"Actual viewport {key} mismatch: requested {expected}, observed {value}")
-    require(viewport.get("compact") is (w < 1160 or h < 735),
+    require(text_percent in (100, 125, 150, 175, 200), "Unsupported test text scale")
+    require(viewport.get("compact") is (text_percent != 100 or w < 1160 or h < 735),
             f"Incorrect responsive layout for {requested}: {viewport}")
+    require(type(viewport.get("text_scale_percent")) is int and
+            viewport["text_scale_percent"] == text_percent,
+            f"Actual text preference mismatch: {viewport}")
+    rem = viewport.get("rem_size_px")
+    require(type(rem) in (float, int) and math.isfinite(rem)
+            and abs(rem - 16 * text_percent / 100) <= 0.01,
+            f"Actual rendered REM size mismatch: {viewport}")
     scale = viewport.get("scale_factor")
     require(type(scale) in (float, int) and math.isfinite(scale) and 0.5 <= scale <= 4,
             f"Invalid actual scale factor: {scale}")
+    if expected_dpi_scale is not None:
+        require(abs(scale - expected_dpi_scale) <= 0.001,
+                f"Text enlargement changed native DPI: {viewport}")
 
 def validate_native_geometry(data, viewport, system):
     # Window decorations belong to the native screenshot, not the
@@ -141,6 +152,14 @@ def validate_native_geometry(data, viewport, system):
         require(0 <= data["width"] - data["client_width"] <= 96 * scale
                 and 0 <= data["height"] - data["client_height"] <= 96 * scale,
                 "Windows image does not contain the expected full native client area")
+    elif system == "Linux":
+        for key, expected in (("client_width", w * scale), ("client_height", h * scale)):
+            value = data.get(key)
+            require(type(value) is int and abs(value - expected) <= 2,
+                    f"X11 client geometry mismatch: {key}={value}, expected {expected}")
+        require(data["width"] == data["client_width"] and
+                data["height"] == data["client_height"],
+                "X11 screenshot must contain exactly the native drawable")
     else:
         raise RuntimeError(f"Unsupported native platform: {system}")
 
@@ -172,14 +191,22 @@ def console_receipt(receipt):
     # ASCII JSON escapes preserve every Unicode label on any such console.
     return json.dumps(receipt, ensure_ascii=True)
 
-def run_test(binary, helper, output, requested_size=None):
+def run_test(binary, helper, output, requested_size=None, text_percent=100):
     system = platform.system()
-    require(system in ("Darwin", "Windows"), "Native macOS or Windows is required")
+    require(system in ("Darwin", "Windows", "Linux"), "Unsupported native platform")
+    if system == "Linux":
+        require(requested_size == WINDOW_SIZES[0] and text_percent == 200,
+                "Linux AT-SPI driver is scoped to the 200% minimum-window case")
+        require(os.environ.get("VOLSIFT_QA_ISOLATED_X11") == "1",
+                "Private X11/DBus wrapper required")
     output.mkdir(parents=True, exist_ok=False)
     receipt = {"platform": system, "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                "status": "failed", "scope": "actual native fixture window, keyboard and accessibility actions",
                "events": [], "captures": [], "capture_errors": [], "capture_retries": [],
                "fixture_unchanged": False}
+    require(text_percent in (100, 200), "Unexpected native test text scale")
+    require(text_percent == 100 or requested_size is not None, "Scaled test requires fixed viewport")
+    receipt["requested_text_scale"] = text_percent
     if requested_size is not None:
         require(requested_size in WINDOW_SIZES, "Unexpected matrix size")
         receipt["requested_viewport"] = list(requested_size)
@@ -206,6 +233,9 @@ def run_test(binary, helper, output, requested_size=None):
         save()
     with tempfile.TemporaryDirectory(prefix="diskloom-native-a11y-") as tmp:
         root = pathlib.Path(tmp).resolve()
+        if system == "Linux":
+            root = root / "fixture"
+            root.mkdir()
         (root / "project" / "target").mkdir(parents=True)
         (root / "project" / "Cargo.toml").write_text("[package]\nname='fixture'\n", encoding="utf-8")
         (root / "project" / "target" / "artifact.bin").write_bytes(b"x" * 8192)
@@ -225,6 +255,15 @@ def run_test(binary, helper, output, requested_size=None):
             env["DISKLOOM_UI_WINDOW_SIZE"] = f"{requested_size[0]}x{requested_size[1]}"
         if system == "Darwin":
             env["DISKLOOM_UI_ACTIVATE_WINDOW"] = "1"
+        if system == "Linux":
+            env.pop("WAYLAND_DISPLAY", None)
+            for name, key in (("home", "HOME"), ("config", "XDG_CONFIG_HOME"),
+                              ("data", "XDG_DATA_HOME"), ("cache", "XDG_CACHE_HOME")):
+                directory = pathlib.Path(tmp) / name
+                directory.mkdir(mode=0o700)
+                env[key] = str(directory)
+            env.update(LIBGL_ALWAYS_SOFTWARE="1",
+                       VK_ICD_FILENAMES="/usr/share/vulkan/icd.d/lvp_icd.json")
         with (output / "desktop.log").open("wb") as log:
             proc = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=subprocess.STDOUT)
             try:
@@ -232,6 +271,12 @@ def run_test(binary, helper, output, requested_size=None):
                     require(proc.poll() is None, f"Desktop exited with {proc.returncode}")
                     if system == "Darwin":
                         cmd = [str(helper), action, str(proc.pid)]
+                        if identifier is not None:
+                            cmd.append(identifier)
+                        if action == "capture":
+                            cmd.append(visual_nav or "-")
+                    elif system == "Linux":
+                        cmd = ["/usr/bin/python3", str(helper), action, str(proc.pid)]
                         if identifier is not None:
                             cmd.append(identifier)
                         if action == "capture":
@@ -250,24 +295,24 @@ def run_test(binary, helper, output, requested_size=None):
                     require(command("key", key) == "keyed", f"Missing native key receipt: {key}")
                     receipt["events"].append({"native_key": key})
                     save()
-                def wait_viewport():
+                def wait_viewport(expected_percent=100, expected_dpi_scale=None):
                     deadline = time.monotonic() + 20
                     while time.monotonic() < deadline:
                         require(proc.poll() is None, f"Desktop exited with {proc.returncode}")
                         viewport = observed_viewport(output / "desktop.log")
                         try:
-                            validate_viewport(viewport, requested_size)
+                            validate_viewport(viewport, requested_size, expected_percent, expected_dpi_scale)
                             return viewport
                         except RuntimeError:
                             time.sleep(0.2)
                     receipt["last_viewport"] = observed_viewport(output / "desktop.log")
                     save()
-                    validate_viewport(receipt["last_viewport"], requested_size)
+                    validate_viewport(receipt["last_viewport"], requested_size, expected_percent, expected_dpi_scale)
                     raise RuntimeError("Native viewport observation timed out")
 
                 def capture(name):
                     path = output / (name + ".png")
-                    expected_nav = CAPTURE_NAV[name] if system == "Darwin" else None
+                    expected_nav = CAPTURE_NAV[name] if system in ("Darwin", "Linux") else None
                     try:
                         # Retry observation of the same window only when
                         # its actual pixels still show an old state. Never
@@ -283,7 +328,8 @@ def run_test(binary, helper, output, requested_size=None):
                             if mismatch is None and requested_size is not None:
                                 viewport = observed_viewport(output / "desktop.log")
                                 try:
-                                    validate_viewport(viewport, requested_size)
+                                    validate_viewport(viewport, requested_size, text_percent,
+                                                      receipt["initial_viewport"]["scale_factor"])
                                     validate_native_geometry(data, viewport, system)
                                 except RuntimeError as exc:
                                     mismatch = str(exc)
@@ -320,7 +366,7 @@ def run_test(binary, helper, output, requested_size=None):
                         return None
                     data = json.loads(raw)
                     require(data["pid"] == proc.pid, "Wrong process")
-                    if system == "Darwin" and foreground_verified:
+                    if system in ("Darwin", "Linux") and foreground_verified:
                         receipt["last_window_state"] = data.get("window_state")
                         try:
                             require_foreground(data.get("window_state"), proc.pid)
@@ -365,12 +411,12 @@ def run_test(binary, helper, output, requested_size=None):
                             geometry = None
                             if requested_size is not None and identifier.startswith("finding-detail-"):
                                 try:
-                                    # macOS AX uses points; Windows UIA uses
-                                    # device pixels. Reject a clipped sliver,
+                                    # macOS AX uses points; Windows UIA and Linux
+                                    # AT-SPI use device pixels. Reject a clipped sliver,
                                     # even if its reported rect is contained.
                                     scale = (receipt["rendered_viewport"]["scale_factor"]
-                                             if system == "Windows" else 1)
-                                    geometry = focus_geometry(nodes, identifier, 38 * scale)
+                                             if system in ("Windows", "Linux") else 1)
+                                    geometry = focus_geometry(nodes, identifier, 38 * scale * text_percent / 100)
                                 except RuntimeError as exc:
                                     last_geometry_error = str(exc)
                                     time.sleep(0.2)
@@ -400,7 +446,25 @@ def run_test(binary, helper, output, requested_size=None):
                 require_foreground(activation.get("after"), proc.pid)
                 foreground_verified = True
                 if requested_size is not None:
-                    receipt["rendered_viewport"] = wait_viewport()
+                    initial = wait_viewport()
+                    receipt["initial_viewport"] = initial
+                    receipt["rendered_viewport"] = initial
+                    save()
+                if text_percent == 200:
+                    # Exercise the actual product setting; no fixture-only
+                    # font override or synthetic screenshot scaling.
+                    invoke("nav-settings")
+                    wait("settings-text-scale", "文字大小 100%")
+                    receipt["text_scale_transitions"] = [initial]
+                    for percent in (125, 150, 175, 200):
+                        invoke(f"settings-text-scale-{percent}")
+                        wait("settings-text-scale", f"文字大小 {percent}%")
+                        observation = wait_viewport(percent, initial["scale_factor"])
+                        receipt["text_scale_transitions"].append(observation)
+                        save()
+                    receipt["rendered_viewport"] = observation
+                    invoke("nav-overview")
+                    wait("settings-text-scale", absent=True)
                     save()
                 wait("overview-start-scan", "开始只读扫描", enabled=True)
                 wait("usage-chart-unavailable", "选择目录并扫描后")
@@ -417,7 +481,7 @@ def run_test(binary, helper, output, requested_size=None):
                 wait("overview-start-scan", "重新只读扫描", enabled=True)
                 wait("scan-phase", absent=True)
                 capture("03-overview-report")
-                if system == "Darwin":
+                if system in ("Darwin", "Linux"):
                     wait("usage-row-0-0", "project；目录")
                     invoke("usage-row-0-0")
                     wait("usage-crumb-1", "project")
@@ -521,7 +585,17 @@ def run_test(binary, helper, output, requested_size=None):
                 invoke("settings-include-hidden")
                 wait("settings-hidden-policy", "包含隐藏目录")
                 wait("settings-save", enabled=False)
+                wait("settings-text-scale", f"文字大小 {text_percent}%")
                 capture("08-settings")
+                if text_percent == 200:
+                    validate_viewport(observed_viewport(output / "desktop.log"), requested_size, 200,
+                                      initial["scale_factor"])
+                    invoke("settings-text-scale-100")
+                    wait("settings-text-scale", "文字大小 100%")
+                    receipt["restored_text_viewport"] = wait_viewport(100, initial["scale_factor"])
+                    receipt["text_scale_transitions"].append(receipt["restored_text_viewport"])
+                    receipt["text_scale_verified"] = True
+                    save()
                 invoke("nav-overview")
                 wait("overview-start-scan", "重新只读扫描", enabled=True)
                 receipt["page_navigation_verified"] = True
@@ -536,7 +610,8 @@ def run_test(binary, helper, output, requested_size=None):
                 receipt["native_page_captures_verified"] = True
                 receipt["distinct_native_captures_verified"] = True
                 if requested_size is not None:
-                    validate_viewport(observed_viewport(output / "desktop.log"), requested_size)
+                    validate_viewport(observed_viewport(output / "desktop.log"), requested_size, 100,
+                                      receipt["initial_viewport"]["scale_factor"])
                     receipt["exact_viewport_verified"] = True
                     geometries = [event["focus_geometry"] for event in receipt["events"]
                                   if event.get("focus_geometry") is not None]
@@ -569,7 +644,7 @@ def run_matrix(binary, helper, output):
     require(system in ("Darwin", "Windows"), "Native macOS or Windows is required")
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     matrix = {"platform": system, "binary_sha256": digest, "status": "failed",
-              "scope": "three exact native drawable sizes, eight real window captures each",
+              "scope": "three exact native drawable sizes at 100%, plus 200% minimum-window interaction",
               "sizes": []}
     for w, h in WINDOW_SIZES:
         directory = output / f"{w}x{h}"
@@ -595,7 +670,31 @@ def run_matrix(binary, helper, output):
             "error": failure or (None if passed else "Missing exact-size evidence"),
         })
         (output / "matrix.json").write_text(json.dumps(matrix, ensure_ascii=False, indent=2), encoding="utf-8")
-    if len(matrix["sizes"]) == len(WINDOW_SIZES) and all(
+    # Preserve all existing three-size results and add a separate scaled
+    # fixture run. A failed enlarged run cannot be masked by baseline passes.
+    directory = output / "text-scale-200"
+    failure = None
+    try:
+        run_test(binary, helper, directory, WINDOW_SIZES[0], 200)
+    except Exception as exc:
+        failure = str(exc)
+    receipt_path = directory / "receipt.json"
+    child = json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.is_file() else {}
+    passed = (failure is None and child.get("status") == "passed"
+              and child.get("binary_sha256") == digest
+              and child.get("exact_viewport_verified") is True
+              and child.get("scroll_focus_reachability_verified") is True
+              and child.get("text_scale_verified") is True
+              and len(child.get("captures", [])) == 8)
+    matrix["text_scale_200"] = {
+        "requested": list(WINDOW_SIZES[0]), "receipt": "text-scale-200/receipt.json",
+        "rendered_viewport": child.get("rendered_viewport"),
+        "restored_text_viewport": child.get("restored_text_viewport"),
+        "captures": len(child.get("captures", [])),
+        "status": "passed" if passed else "failed",
+        "error": failure or (None if passed else "Missing scaled native evidence"),
+    }
+    if passed and len(matrix["sizes"]) == len(WINDOW_SIZES) and all(
             item["status"] == "passed" for item in matrix["sizes"]):
         matrix["status"] = "passed"
     (output / "matrix.json").write_text(json.dumps(matrix, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -607,7 +706,15 @@ if __name__ == "__main__":
     parser.add_argument("--binary", required=True, type=pathlib.Path)
     parser.add_argument("--helper", required=True, type=pathlib.Path)
     parser.add_argument("--output", required=True, type=pathlib.Path)
-    parser.add_argument("--window-matrix", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--window-matrix", action="store_true")
+    modes.add_argument("--linux-text-scale", action="store_true")
     args = parser.parse_args()
-    run = run_matrix if args.window_matrix else run_test
-    run(args.binary.resolve(strict=True), args.helper.resolve(strict=True), args.output.resolve())
+    binary, helper, output = (args.binary.resolve(strict=True), args.helper.resolve(strict=True),
+                              args.output.resolve())
+    if args.linux_text_scale:
+        require(platform.system() == "Linux", "Linux native case requires Linux")
+        run_test(binary, helper, output, WINDOW_SIZES[0], 200)
+    else:
+        run = run_matrix if args.window_matrix else run_test
+        run(binary, helper, output)

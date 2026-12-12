@@ -9,12 +9,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, div, px, relative,
 };
 
 use super::semantic_button::SemanticClick;
 
 use super::finding_list::selectable_text;
+use super::text_scale::TextScale;
+use super::visual::text_at_base;
 
 fn activity_detail_line(id: &'static str, text: String) -> impl IntoElement {
     div()
@@ -180,7 +182,7 @@ impl DiskloomApp {
                     .child(
                         Button::new("view-scan-warnings")
                             .accessibility_id("view-scan-warnings")
-                            .h(px(40.0))
+                            .h(super::visual::control_height(40.0))
                             .ghost()
                             .disabled(self.warning_log.is_empty())
                             .label("查看当前警告")
@@ -227,7 +229,7 @@ impl DiskloomApp {
             body = body.child(
                 Button::new("view-scan-results")
                     .accessibility_id("view-scan-results")
-                    .h(px(40.0))
+                    .h(super::visual::control_height(40.0))
                     .ghost()
                     .label(if self.scan_failed {
                         "查看已收到的结果"
@@ -516,6 +518,7 @@ impl DiskloomApp {
             .unwrap_or_else(|| "未设置默认目录".into());
         let body = v_flex()
             .gap(px(16.0))
+            .child(self.appearance_settings(cx))
             .child(
                 v_flex()
                     .gap(px(10.0))
@@ -591,15 +594,59 @@ impl DiskloomApp {
                     .semantic_click(can_save, cx.listener(|this, _, _, cx| this.save_settings(cx))))
                 .child(Button::new("settings-reload").accessibility_id("settings-reload").ghost().label("重新读取已保存设置").disabled(!can_reload)
                     .semantic_click(can_reload, cx.listener(|this, _, _, cx| this.load_settings(cx)))))
-            .child(div().whitespace_normal().text_color(muted()).child("调整参数立即用于下一次手动扫描；显式保存后重启保留。重新读取会放弃未保存的设置。默认范围不自动启动扫描。"));
+            .child(div().whitespace_normal().text_color(muted()).child("文字大小即时应用；扫描参数用于下一次手动扫描。显式保存后重启保留。重新读取会放弃未保存的设置。默认范围不自动启动扫描。"));
         #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
         let body = body.child(self.authorization_panel(cx));
         self.panel(
             "设置",
-            "调整下一次扫描参数并显式保存。任务运行、目录选择或保存期间不能修改。",
+            "调整文字大小与下一次扫描参数并显式保存。任务运行、目录选择或保存期间不能修改。",
             body,
             Some(controls.into_any_element()),
         )
+    }
+
+    fn appearance_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let editable = self.settings_editable();
+        let selected = self.settings.text_scale;
+        v_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(8.0))
+            .p(px(18.0))
+            .rounded(px(12.0))
+            .bg(surface_raised())
+            .child("外观与可访问性")
+            .child(activity_detail_line(
+                "settings-text-scale",
+                format!("文字大小 {}%", selected.percent()),
+            ))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .children(TextScale::ALL.map(|scale| {
+                        let id = format!("settings-text-scale-{}", scale.percent());
+                        Button::new(id.clone())
+                            .accessibility_id(id)
+                            .accessibility_label(format!("文字大小 {}%", scale.percent()))
+                            .ghost()
+                            .selected(selected == scale)
+                            .disabled(!editable)
+                            .label(format!("{}%", scale.percent()))
+                            .semantic_click(
+                                editable,
+                                cx.listener(move |this, _, _, cx| this.set_text_scale(scale, cx)),
+                            )
+                    })),
+            )
+            .child(
+                div().whitespace_normal().text_color(muted()).child(
+                    "文字大小不改变显示器分辨率、扫描范围或清理权限。选择 100% 恢复默认字号。",
+                ),
+            )
+            .into_any_element()
     }
 
     fn scan_limits(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -708,7 +755,7 @@ impl DiskloomApp {
                         Button::new("choose-directory")
                             .accessibility_id("choose-directory")
                             .ghost()
-                            .h(px(44.0))
+                            .h(super::visual::control_height(44.0))
                             .disabled(!self.can_choose_directory())
                             .label(if self.choosing_directory {
                                 "等待目录选择…"
@@ -738,7 +785,7 @@ impl DiskloomApp {
             Button::new(cancel_id)
                 .accessibility_id(cancel_id)
                 .secondary()
-                .h(px(44.0))
+                .h(super::visual::control_height(44.0))
                 .disabled(!self.can_request_cancel())
                 .label(self.scan_cancel_label())
                 .semantic_click(
@@ -749,7 +796,7 @@ impl DiskloomApp {
             Button::new(start_id)
                 .accessibility_id(start_id)
                 .primary()
-                .h(px(44.0))
+                .h(super::visual::control_height(44.0))
                 .icon(IconName::Play)
                 .disabled(!self.can_start_scan())
                 .label(self.scan_start_label())
@@ -768,6 +815,80 @@ impl DiskloomApp {
         body: impl IntoElement,
         controls: Option<AnyElement>,
     ) -> AnyElement {
+        // Enlarged fixed headers can otherwise consume the whole window.
+        // Keep the findings list as its own direct-row scroll container;
+        // other pages scroll the title, controls and body together.
+        if self.settings.text_scale.is_enlarged() {
+            let header = v_flex()
+                .w_full()
+                .min_w(px(0.0))
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(text_at_base(26.0))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .whitespace_normal()
+                        .text_color(muted())
+                        .child(description),
+                )
+                .children(controls);
+            let page = v_flex()
+                .flex_1()
+                .h_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .gap(px(10.0))
+                .px(px(28.0))
+                .py(px(16.0))
+                .bg(canvas());
+            if self.active_page == "findings" {
+                return page
+                    .child(
+                        header
+                            .max_h(relative(0.40))
+                            .min_h(px(0.0))
+                            .flex_shrink_0()
+                            .pr(px(8.0))
+                            .overflow_y_scrollbar()
+                            .id("scaled-findings-header"),
+                    )
+                    .child(body)
+                    .into_any_element();
+            }
+            return page
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .w_full()
+                        .min_w(px(0.0))
+                        .gap(px(10.0))
+                        .pr(px(8.0))
+                        .pb(px(16.0))
+                        .child(header.flex_shrink_0())
+                        .child(v_flex().w_full().min_w(px(0.0)).flex_shrink_0().child(body))
+                        .overflow_y_scrollbar()
+                        .id(if self.active_page == "cleanup" {
+                            format!(
+                                "scaled-page-scroll-cleanup-{:?}-{}-{}-{}",
+                                self.cleanup_review.revision,
+                                self.cleanup_page_number(),
+                                self.cleanup_review.selected_only,
+                                self.cleanup_review.confirmed
+                            )
+                        } else {
+                            format!("scaled-page-scroll-{}", self.active_page)
+                        }),
+                )
+                .into_any_element();
+        }
         // Findings owns one tracked scroll container with direct report
         // rows. Do not add a second scrolling parent around those rows.
         let scroll = if self.active_page == "findings" {
@@ -808,7 +929,7 @@ impl DiskloomApp {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(26.0))
+                    .text_size(text_at_base(26.0))
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(title),
             )

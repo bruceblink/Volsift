@@ -1,7 +1,34 @@
 //! 从原型提取的画布、控件和文字配色，供所有页面共享。
 
 use gpui_kit::component::{Theme, ThemeMode, ThemeToken};
-use gpui_kit::{App, Background, Rgba, linear_color_stop, linear_gradient, px, rgb};
+use gpui_kit::{App, Background, Rems, Rgba, linear_color_stop, linear_gradient, px, rgb};
+
+use super::text_scale::TextScale;
+
+/// The default typography baseline in logical pixels. GPUI Kit's root
+/// uses the theme font size as its REM unit. Keep product-specific text
+/// relative to this baseline, not to the physical display's DPI.
+const BASE_FONT_PX: f32 = 16.0;
+
+/// Express an existing 100% font size in REM units without changing its
+/// default logical size. The later text-scale setting will change the
+/// theme baseline; all these text roles then inherit the same scale.
+pub(super) fn text_at_base(logical_px: f32) -> Rems {
+    Rems(logical_px / BASE_FONT_PX)
+}
+
+/// Preserve 100% control geometry while allowing text-bearing controls to
+/// grow with the shared REM unit. Do not scale charts or monitor DPI.
+pub(super) fn control_height(logical_px: f32) -> Rems {
+    text_at_base(logical_px)
+}
+
+pub(super) fn apply_text_scale(scale: TextScale, cx: &mut App) {
+    let font_size = px(BASE_FONT_PX * scale.factor());
+    if Theme::global(cx).font_size != font_size {
+        Theme::update(cx, |theme| theme.font_size = font_size);
+    }
+}
 
 pub(super) fn canvas() -> Rgba {
     rgb(0x171A20)
@@ -47,6 +74,7 @@ pub(super) fn warning() -> Rgba {
 pub fn configure_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {
+        theme.font_size = px(BASE_FONT_PX);
         theme.radius = px(10.0);
         theme.background = canvas().into();
         theme.foreground = text_primary().into();
@@ -94,4 +122,19 @@ pub(super) fn capacity_gradient(angle: f32) -> Background {
         linear_color_stop(brand_cyan(), 0.0),
         linear_color_stop(brand_lime(), 1.0),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_text_preserves_baseline_and_scales_without_dpi_changes() {
+        for base_px in [12.0, 13.0, 14.0, 18.0, 22.0, 26.0, 32.0] {
+            for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                let actual = text_at_base(base_px).to_pixels(px(BASE_FONT_PX * scale));
+                assert_eq!(actual, px(base_px * scale));
+            }
+        }
+    }
 }

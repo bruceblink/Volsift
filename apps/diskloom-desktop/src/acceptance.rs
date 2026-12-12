@@ -10,7 +10,11 @@ use super::render::NAV_ITEMS;
 
 /// Observe actual rendered layout geometry in an explicit matrix process.
 /// This does not change viewport or DPI, and logs only geometry changes.
-pub(super) fn trace_matrix_viewport(window: &gpui_kit::Window, compact: bool) {
+pub(super) fn trace_matrix_viewport(
+    window: &gpui_kit::Window,
+    compact: bool,
+    scale: super::text_scale::TextScale,
+) {
     use std::sync::{Mutex, OnceLock};
     static ENABLED: OnceLock<bool> = OnceLock::new();
     if !*ENABLED.get_or_init(|| {
@@ -19,26 +23,32 @@ pub(super) fn trace_matrix_viewport(window: &gpui_kit::Window, compact: bool) {
     }) {
         return;
     }
-    static LAST: Mutex<Option<(f32, f32, f32, bool)>> = Mutex::new(None);
+    #[derive(PartialEq, serde::Serialize)]
+    struct ViewportObservation {
+        width: f32,
+        height: f32,
+        scale_factor: f32,
+        compact: bool,
+        text_scale_percent: u16,
+        rem_size_px: f32,
+    }
+    static LAST: Mutex<Option<ViewportObservation>> = Mutex::new(None);
     let viewport = window.viewport_size();
-    let current = (
-        viewport.width.as_f32(),
-        viewport.height.as_f32(),
-        window.scale_factor(),
+    let current = ViewportObservation {
+        width: viewport.width.as_f32(),
+        height: viewport.height.as_f32(),
+        scale_factor: window.scale_factor(),
         compact,
-    );
+        text_scale_percent: scale.percent(),
+        rem_size_px: window.rem_size().as_f32(),
+    };
     let mut last = LAST.lock().expect("matrix viewport trace");
     if last.as_ref() != Some(&current) {
-        *last = Some(current);
         eprintln!(
             "P7_NATIVE_VIEWPORT {}",
-            serde_json::json!({
-                "width": current.0,
-                "height": current.1,
-                "scale_factor": current.2,
-                "compact": current.3,
-            })
+            serde_json::to_string(&current).expect("serialize viewport geometry")
         );
+        *last = Some(current);
     }
 }
 

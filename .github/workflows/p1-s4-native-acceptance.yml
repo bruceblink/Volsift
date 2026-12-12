@@ -35,6 +35,16 @@ on:
       - '.github/actions/**'
       - '.github/scripts/**'
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Native test platform (macOS is the required development platform)
+        type: choice
+        default: macos
+        options:
+          - macos
+          - linux
+          - windows
+          - all
 
 permissions:
   contents: read
@@ -56,6 +66,8 @@ defaults:
 
 jobs:
   linux-release:
+    # Compatibility runs are explicit; an automatic PR never schedules Linux.
+    if: github.event_name == 'workflow_dispatch' && (inputs.platform == 'linux' || inputs.platform == 'all')
     name: Linux Release native response
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -123,6 +135,31 @@ jobs:
           dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" \
             python3 docs/qa/p1-s4-native/capture-p7-pages.py \
             --binary target/release/volsift-desktop --output "$RUNNER_TEMP/volsift-p7-pages"
+      - name: Linux 200% text scale native interaction
+        run: |
+          packages=(at-spi2-core python3-gi gir1.2-atspi-2.0 x11-utils)
+          missing=()
+          for package in "${packages[@]}"; do
+            if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            sudo apt-get update
+            sudo apt-get install -y "${missing[@]}"
+          fi
+          python3 docs/qa/p1-s4-native/test-native-a11y-linux.py
+          python3 docs/qa/p1-s4-native/test-native-window-a11y.py
+          bash docs/qa/p1-s4-native/run-linux-text-scale.sh \
+            target/release/volsift-desktop "$RUNNER_TEMP/volsift-p7-linux-text-scale"
+      - name: Preserve Linux enlarged native interaction evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p7-linux-native-text-scale
+          path: ${{ runner.temp }}/volsift-p7-linux-text-scale/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Preserve P7 page and window-size evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -143,6 +180,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   macos-native:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'macos' || inputs.platform == 'all'
     name: macOS native build and regression
     runs-on: macos-15
     timeout-minutes: 45
@@ -157,7 +195,7 @@ jobs:
           xcodebuild -version
           abi=$( { xcodebuild -version; xcrun --sdk macosx --show-sdk-version; sw_vers; } | shasum -a 256)
           echo "VOLSIFT_NATIVE_ABI=${abi%% *}" >> "$GITHUB_ENV"
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
           rustup default "$RUST_TOOLCHAIN"
           rustc -Vv
       - name: Restore Rust dependency compilation cache
@@ -194,6 +232,7 @@ jobs:
           retention-days: 14
       - name: Native desktop independent-distribution build and tests
         run: |
+          cargo +"$RUST_TOOLCHAIN" fmt --all -- --check
           python3 packaging/macos/check-entitlements.py
           cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-desktop --no-default-features --lib
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --no-default-features
@@ -237,6 +276,7 @@ jobs:
         run: |
           python3 docs/qa/p1-s4-native/test-native-window-a11y.py
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --features ui-acceptance
+          cargo +"$RUST_TOOLCHAIN" clippy --locked --release -p diskloom-desktop --features ui-acceptance --all-targets --no-deps -- -D warnings
           swiftc -swift-version 5 docs/qa/p1-s4-native/with-macos-display-mode.swift -o "$RUNNER_TEMP/volsift-display-matrix"
           "$RUNNER_TEMP/volsift-display-matrix" --geometry-self-test
           "$RUNNER_TEMP/volsift-display-matrix" "$RUNNER_TEMP/diskloom-macos-display.json" "$(command -v python3)" \
@@ -254,8 +294,9 @@ jobs:
           retention-days: 14
       - name: Record scope of automated evidence
         run: |
-          echo "Default independent-distribution build/regression, mounted-volume boundary, default-app cleanup/restore and read-only native AX, keyboard and owned-window capture fixture. Optional sandbox compatibility, Developer ID signing/notarization, physical input latency, manual three-size visual review and text scaling are separate."
+          echo "Default independent-distribution build/regression, mounted-volume boundary, default-app cleanup/restore and read-only native AX, keyboard and owned-window capture fixture. Three exact drawable sizes at 100% plus 200% minimum-window interaction; screenshot content review, full scrolling/Tab coverage, physical input latency and Developer ID signing/notarization are separate."
   windows-native:
+    if: github.event_name == 'workflow_dispatch' && (inputs.platform == 'windows' || inputs.platform == 'all')
     name: Windows native scanner and desktop build
     runs-on: windows-2025
     timeout-minutes: 45
