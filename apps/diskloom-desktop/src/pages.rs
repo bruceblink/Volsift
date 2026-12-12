@@ -807,6 +807,27 @@ impl DiskloomApp {
         }
     }
 
+    /// Expose the actual bounded settings viewport, not its potentially
+    /// much taller scrolling content. The wrapper is not a new scroll area
+    /// or a tab stop, and does not change any control's action.
+    fn settings_scroll_viewport(&self, scroll: AnyElement) -> AnyElement {
+        if self.active_page != "settings" {
+            return scroll;
+        }
+        v_flex()
+            .id("settings-scroll-viewport")
+            .role(Role::Group)
+            .accessibility_id("settings-scroll-viewport")
+            .aria_label("设置滚动区域")
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .child(scroll)
+            .into_any_element()
+    }
+
     /// 页面标题和操作保持可见，其余内容使用独立的纵向滚动区域。
     pub(super) fn panel(
         &self,
@@ -862,31 +883,31 @@ impl DiskloomApp {
                     .child(body)
                     .into_any_element();
             }
+            let scroll = v_flex()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .min_w(px(0.0))
+                .gap(px(10.0))
+                .pr(px(8.0))
+                .pb(px(16.0))
+                .child(header.flex_shrink_0())
+                .child(v_flex().w_full().min_w(px(0.0)).flex_shrink_0().child(body))
+                .overflow_y_scrollbar()
+                .id(if self.active_page == "cleanup" {
+                    format!(
+                        "scaled-page-scroll-cleanup-{:?}-{}-{}-{}",
+                        self.cleanup_review.revision,
+                        self.cleanup_page_number(),
+                        self.cleanup_review.selected_only,
+                        self.cleanup_review.confirmed
+                    )
+                } else {
+                    format!("scaled-page-scroll-{}", self.active_page)
+                })
+                .into_any_element();
             return page
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .w_full()
-                        .min_w(px(0.0))
-                        .gap(px(10.0))
-                        .pr(px(8.0))
-                        .pb(px(16.0))
-                        .child(header.flex_shrink_0())
-                        .child(v_flex().w_full().min_w(px(0.0)).flex_shrink_0().child(body))
-                        .overflow_y_scrollbar()
-                        .id(if self.active_page == "cleanup" {
-                            format!(
-                                "scaled-page-scroll-cleanup-{:?}-{}-{}-{}",
-                                self.cleanup_review.revision,
-                                self.cleanup_page_number(),
-                                self.cleanup_review.selected_only,
-                                self.cleanup_review.confirmed
-                            )
-                        } else {
-                            format!("scaled-page-scroll-{}", self.active_page)
-                        }),
-                )
+                .child(self.settings_scroll_viewport(scroll))
                 .into_any_element();
         }
         // Findings owns one tracked scroll container with direct report
@@ -941,7 +962,7 @@ impl DiskloomApp {
                     .child(description),
             )
             .children(controls)
-            .child(scroll)
+            .child(self.settings_scroll_viewport(scroll))
             .into_any_element()
     }
 }

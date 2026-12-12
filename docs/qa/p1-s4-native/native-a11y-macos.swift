@@ -106,10 +106,11 @@ if args.count == 2 && args[1] == "trust-check" {
     exit(0)
 }
 guard (args.count == 3 || args.count == 4 ||
-       (args.count == 5 && args[1] == "capture")),
+       (args.count == 5 && ["capture", "wheel"].contains(args[1]))),
       let pid = Int32(args[2]), pid > 0,
-      ["list", "invoke", "activate-window", "key", "capture"].contains(args[1])
-else { fail("usage: list PID | invoke PID ID | activate-window PID | key PID KEY | capture PID PATH NAV_ID_OR_DASH") }
+      ["list", "reachability-list", "invoke", "seed-focus", "activate-window",
+       "key", "wheel", "capture"].contains(args[1])
+else { fail("usage: list/reachability-list PID | invoke/seed-focus PID ID | activate-window PID | key PID KEY | wheel PID VIEWPORT DIRECTION | capture PID PATH NAV_ID_OR_DASH") }
 guard AXIsProcessTrusted() else { fail("Accessibility trust unavailable; no permission requested or modified") }
 let app = AXUIElementCreateApplication(pid)
 guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement],
@@ -181,7 +182,8 @@ let hosted = environment["GITHUB_ACTIONS"] == "true" &&
     environment["RUNNER_ENVIRONMENT"] == "github-hosted" &&
     environment["RUNNER_OS"] == "macOS"
 if args[1] == "key" {
-    let keys: [String: CGKeyCode] = ["down": 125, "up": 126, "enter": 36, "escape": 53]
+    let keys: [String: CGKeyCode] = ["down": 125, "up": 126, "enter": 36,
+                                       "escape": 53, "tab": 48, "shift-tab": 48]
     guard args.count == 4, let code = keys[args[3]],
           isFocused(windowState()), CGPreflightPostEventAccess(),
           let source = CGEventSource(stateID: hosted ? .combinedSessionState : .privateState),
@@ -191,7 +193,8 @@ if args[1] == "key" {
     // Previously both events were created at once and queued back-to-back;
     // the receipt proved only posting, not application delivery. Do not
     // synthesize repeats or retry an action that failed its state assertion.
-    down.flags = []
+    let keyFlags: CGEventFlags = args[3] == "shift-tab" ? .maskShift : []
+    down.flags = keyFlags
     down.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
     guard isFocused(windowState()) else { fail("Focus changed before key input") }
     if hosted {
@@ -202,7 +205,7 @@ if args[1] == "key" {
     Thread.sleep(forTimeInterval: 0.09)
     guard let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
     else { fail("Unable to create native key release") }
-    up.flags = []
+    up.flags = keyFlags
     up.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
     if hosted {
         up.post(tap: .cgSessionEventTap)
@@ -373,7 +376,7 @@ func focusObservation(_ source: AXUIElement) -> [String: Any] {
     ]
 }
 
-// Only expose geometry needed to verify finding-button reachability.
+// Native AX screen-space geometry; broad collection is opt-in for P7.
 // AX coordinates are screen-space points, matching the scroll group.
 func findingGeometry(_ element: AXUIElement) -> [CGFloat]? {
     guard let position = attribute(element, kAXPositionAttribute),
@@ -393,7 +396,7 @@ func findingGeometry(_ element: AXUIElement) -> [CGFloat]? {
 var nodes: [[String: Any]] = []
 var focusedNodes: [String] = []
 var matches: [AXUIElement] = []
-let wanted = args.count == 4 ? args[3] : ""
+let wanted = args.count >= 4 && args[1] != "capture" ? args[3] : ""
 var count = 0
 func visit(_ element: AXUIElement, _ depth: Int) {
     guard depth <= 48 else { fail("Accessibility depth budget exceeded") }
@@ -407,7 +410,8 @@ func visit(_ element: AXUIElement, _ depth: Int) {
         var node: [String: Any] = ["id": identifier, "labels": names, "enabled": enabled ?? true,
                                    "role": text(element, kAXRoleAttribute),
                                    "focused": isFocused.map { $0 as Any } ?? NSNull()]
-        if identifier == "findings-list" || identifier.hasPrefix("finding-detail-") {
+        if args[1] == "reachability-list" || identifier == "findings-list" ||
+            identifier.hasPrefix("finding-detail-") {
             if let rect = findingGeometry(element) {
                 node["bounds"] = rect
             }
@@ -427,7 +431,61 @@ func visit(_ element: AXUIElement, _ depth: Int) {
     }
 }
 visit(windows[0], 0)
-if args[1] == "invoke" {
+if args[1] == "seed-focus" {
+    // Setup only. Never use AX focus to stand in for a Tab event.
+    guard args.count == 4, wanted == "nav-overview", matches.count == 1,
+          attribute(matches[0], kAXEnabledAttribute) as? Bool != false,
+          isFocused(windowState()) else { fail("Invalid native focus seed") }
+    var owner: pid_t = 0
+    guard AXUIElementGetPid(matches[0], &owner) == .success, owner == pid else {
+        fail("Focus seed does not belong to fixture")
+    }
+    let result = AXUIElementSetAttributeValue(matches[0], kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    guard result == .success else { fail("AX focus seed failed: \(result.rawValue)") }
+    print("seeded")
+} else if args[1] == "wheel" {
+    // Only disposable GitHub-hosted sessions, and only the actual owned
+    // settings viewport. No caller-supplied screen coordinates.
+    guard hosted, args.count == 5, wanted == "settings-scroll-viewport",
+          ["up", "down"].contains(args[4]), matches.count == 1,
+          isFocused(windowState()), CGPreflightPostEventAccess(),
+          let raw = findingGeometry(matches[0]), let windowRaw = findingGeometry(windows[0])
+    else { fail("Native wheel input requires the owned hosted settings viewport") }
+    var owner: pid_t = 0
+    guard AXUIElementGetPid(matches[0], &owner) == .success, owner == pid else {
+        fail("Wheel viewport does not belong to fixture")
+    }
+    let rect = CGRect(x: raw[0], y: raw[1], width: raw[2], height: raw[3])
+    let frame = CGRect(x: windowRaw[0], y: windowRaw[1], width: windowRaw[2], height: windowRaw[3])
+    let point = CGPoint(x: rect.midX, y: rect.midY)
+    guard rect.width >= 80, rect.height >= 80, frame.contains(rect),
+          CGDisplayBounds(CGMainDisplayID()).contains(point),
+          let source = CGEventSource(stateID: .combinedSessionState),
+          let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                             mouseCursorPosition: point, mouseButton: .left),
+          let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel,
+                              wheelCount: 1, wheel1: args[4] == "down" ? -280 : 280,
+                              wheel2: 0, wheel3: 0)
+    else { fail("Invalid native wheel geometry or event") }
+    guard isFocused(windowState()) else { fail("Focus changed before wheel input") }
+    move.post(tap: .cgSessionEventTap)
+    Thread.sleep(forTimeInterval: 0.06)
+    guard isFocused(windowState()), let cursor = CGEvent(source: nil)?.location,
+          abs(cursor.x - point.x) <= 2, abs(cursor.y - point.y) <= 2,
+          findingGeometry(matches[0]) == raw, findingGeometry(windows[0]) == windowRaw
+    else { fail("Wheel target geometry or pointer changed") }
+    event.location = point
+    event.flags = []
+    event.post(tap: .cgSessionEventTap)
+    Thread.sleep(forTimeInterval: 0.08)
+    guard isFocused(windowState()) else { fail("Focus changed after wheel input") }
+    let data = try JSONSerialization.data(withJSONObject: [
+        "pid": Int(pid), "viewport": wanted, "direction": args[4],
+        "bounds": raw, "window_bounds": windowRaw,
+        "point": [cursor.x, cursor.y], "posted": true,
+    ], options: [.sortedKeys])
+    print(String(decoding: data, as: UTF8.self))
+} else if args[1] == "invoke" {
     guard args.count == 4, matches.count == 1 else { fail("Expected exactly one identified action") }
     guard attribute(matches[0], kAXEnabledAttribute) as? Bool != false else { fail("Action disabled") }
     guard isFocused(windowState()) else { fail("Native test window lost foreground focus before AXPress") }
@@ -452,13 +510,19 @@ if args[1] == "invoke" {
     // return no match. The driver still requires the precise expected ID.
     let state = windowState()
     let focusedId = isFocused(state) && candidates.count == 1 ? candidates.first! : ""
-    let data = try JSONSerialization.data(withJSONObject: [
+    var response: [String: Any] = [
         "pid": Int(pid), "nodes": nodes, "window_state": state,
         "focused_id": focusedId,
         "focus_observation": [
             "routes": observations, "focused_nodes": focusedNodes,
             "candidates": candidates.sorted(),
         ],
-    ], options: [.sortedKeys])
+    ]
+    if args[1] == "reachability-list" {
+        guard let bounds = findingGeometry(windows[0]) else { fail("Missing native window bounds") }
+        response["window_bounds"] = bounds
+        response["coordinate_space"] = "macOS AX screen points"
+    }
+    let data = try JSONSerialization.data(withJSONObject: response, options: [.sortedKeys])
     print(String(decoding: data, as: UTF8.self))
 }
