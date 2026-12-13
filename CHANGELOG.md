@@ -27,3 +27,5 @@
 - 正式 macOS 应用包、架构支持、Developer ID 签名、Hardened Runtime、Apple 公证、DMG 和安装/升级验收尚未完成。不声称有已发布安装包或容器镜像。
 
 详细阶段、证据及边界见 [开发路线](docs/prototype-feature-roadmap.md)。
+
+开发版发行采用手动 CI/CD、DMG、SHA-256 和 GitHub Pre-release；可信签名、公证及商业认证延期。
