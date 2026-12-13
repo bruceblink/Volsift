@@ -4,11 +4,14 @@
 
 Volsift 是一个本地优先的跨平台磁盘空间分析工具。通过目录容量可视化、开发产物识别和可复核的清理计划，帮助用户了解存储空间的使用情况。名称来自 Volume（存储卷）与 Sift（筛选、辨识）。
 
-项目以 macOS 为优先平台，采用 Rust 和 GPUI Kit 实现原生桌面界面，并提供只读命令行扫描。2026-12-09 确定采用 macOS 独立分发，不上架 Mac App Store。正式发行采用 Developer ID 签名、Hardened Runtime 和 Apple 公证；开发主线集中于安全清理与恢复。
+项目以 macOS 为优先平台，采用 Rust 和 GPUI Kit 实现原生桌面界面，并提供只读命令行扫描。2026-12-09 确定采用 macOS 独立分发，不上架 Mac App Store。商业发行计划采用 Developer ID 签名、Hardened Runtime 和 Apple 公证；开发主线集中于安全清理与恢复。
 
 - [项目仓库](https://github.com/bruceblink/Volsift)
 - [开发路线图](docs/prototype-feature-roadmap.md)
 - [产品身份与迁移](docs/product-identity.md)
+- [变更日志](CHANGELOG.md)
+- [macOS 构建与部署手册](docs/deployment.md)
+- [Release 发布规范](docs/release-policy.md)
 
 本项目采用独立实现，不复制或整合其他磁盘工具的受限源码、资源或品牌。原开发名为 Diskloom；正式商标及 Apple App ID 注册仍待核验。
 
@@ -67,6 +70,16 @@ GUI 通过后台扫描服务获取报告。P4 同卷隔离、受控恢复及 mac
 
 自 2026-12-12 起，常规 PR 自动运行 macOS 原生验收及完整清理安全契约；Linux 和 Windows 不再默认消耗 CI 运行资源。两套 GitHub Actions 工作流的手动运行入口均提供 platform 参数（macos、linux、windows、all），默认 macos。其他平台的失败与未运行项目仍单独记录；任何影响 macOS 或共享正确性、安全契约的缺陷仍须修复。签名、公证与发行另行验收。
 
+## v0.1.0 已知发行问题
+
+首个预览版已发布，但收到 macOS 下载后“已损坏，无法打开”的报告。建议暂时不要使用该安装包进行真实清理。摘要验证不代表 Gatekeeper 认可；本地开发构建仍可使用。详见 [部署手册的诊断与修复说明](docs/deployment.md#v010-下载后无法打开的已知问题)。可信签名及公证延期不等于可以省略应用包完整性签名和首次启动验收。
+
+## 版本与发布状态
+
+Cargo 工作区当前版本为 `0.1.1`，为修复版开发候选；已发布的首版仍为 v0.1.0 Developer Preview。冻结版本说明见 [CHANGELOG.md](CHANGELOG.md)；实际发布状态及下载资产以 [GitHub Releases](https://github.com/bruceblink/Volsift/releases) 为准，不以版本标题代替发行验收。未完成的 P7 增量不纳入首版。P7 第四轮 macOS 原生验收已完成；第五轮设置页滚动及 Tab 键可达性 PR #67 尚未完成原生验收（清理安全契约通过，原生交互失败）。第六轮极端路径、完整发布构建和签名、公证验收仍待完成。
+
+开发预览发行必须先完成独立版本准备 PR，合并后对精确 `main` 提交运行两套 macOS CI 和 DMG 安装副本验收，生成候选产物。真实 Mac 下载、签名、首次打开及再次启动和只读扫描验收后，手动晋级同一候选 DMG；仅通过源提交、测试记录、摘要和产物门禁后才创建 Tag `vMAJOR.MINOR.PATCH`。GitHub Release 先保持草稿，核验下载资产及摘要，再公开为 Pre-release。当前不提供容器镜像；若未来增加镜像，须另验不可变 digest；可信签名和来源证明延期至商业发行。详见 [Release 发布规范](docs/release-policy.md) 与 [macOS 构建与部署手册](docs/deployment.md)。
+
 ## GPUI Kit 版本
 
 桌面层使用 `gpui-kit 0.11.0`，由 GPUI Kit 提供 GPUI、平台和组件库依赖。界面状态与扫描核心保持独立，当前已接入后台扫描、平台目录选择和卷级容量读取。
@@ -115,7 +128,7 @@ packaging/macos/build-debug-app.sh --open
 
 ## macOS 独立分发
 
-Volsift 不上架 Mac App Store。正式版本使用默认桌面构建，不要求启用 App Sandbox。规划采用独立官网销售、Developer ID Application 签名、Hardened Runtime、Apple 公证和 DMG 分发；后续可接入 FastSpring 支付及 Homebrew Cask 安装。购买平台、证书、签名、公证和发布尚未实施或验收，不属于本次发行策略切换。
+Volsift 不上架 Mac App Store。正式版本使用默认桌面构建，不要求启用 App Sandbox。规划采用独立官网销售、Developer ID Application 签名、Hardened Runtime、Apple 公证和 DMG 分发；后续可接入 FastSpring 支付及 Homebrew Cask 安装。购买平台、正式发行打包自动化、签名凭据、公证和发布尚未验收；当前本地命令只构建二进制；发行工作流负责开发版 DMG，商业签名及公证延期。发行步骤及阻塞条件见 [macOS 构建与部署手册](docs/deployment.md)。
 
 ```bash
 cargo build --locked --release -p diskloom-desktop --no-default-features
@@ -148,3 +161,9 @@ cargo test --workspace
 详见 [2026-12-03 Linux 原生 UI 验收](docs/qa/2026-12-03-ui-acceptance.md)。这些历史记录使用原开发名及当时的文件名，保留以供追溯；不代表新身份的真实签名授权、最终视觉或发行验收已经完成。
 
 清理计划与独立复核的本轮证据见 [2026-12-03 P4-A 验收记录](docs/qa/2026-12-03-cleanup-review.md)。该记录区分工程测试、真实 Linux 交互、合成边界场景和未验收平台。
+
+开发阶段发行以 [Release 发布规范](docs/release-policy.md) 为准：可信签名、公证、SBOM 和来源证明不是开发版门禁；商业发行仍须另行验收。
+
+### macOS 应用图标
+
+原生应用包使用与侧栏一致的青蓝三层叠片标志。图标由仓库内 `packaging/macos/render-app-icon.py` 确定性生成，`build-app-icon.sh` 使用 macOS 自带 `iconutil` 转为多分辨率 `Volsift.icns`。完整资源在发行包签名前写入；实际 DMG 验收检查资源完整性及签名。不会修改现有 v0.1.1 候选包。

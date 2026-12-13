@@ -46,7 +46,9 @@ mkdir -p "$stage/Volsift.app/Contents/MacOS"
 install -m 755 "$build_root/$target/release/volsift-desktop" \
   "$stage/Volsift.app/Contents/MacOS/Volsift"
 python3 packaging/macos/write-info-plist.py "$stage/Volsift.app/Contents/Info.plist" "$version"
+bash packaging/macos/build-app-icon.sh "$stage/Volsift.app"
 plutil -lint "$stage/Volsift.app/Contents/Info.plist"
+test "$(plutil -extract CFBundleIconFile raw "$stage/Volsift.app/Contents/Info.plist")" = Volsift.icns
 # Refuse collisions rather than delete a pre-existing candidate.
 if [[ -e "$app" || -L "$app" ]]; then
   echo "Candidate appeared during build; no overwrite performed." >&2

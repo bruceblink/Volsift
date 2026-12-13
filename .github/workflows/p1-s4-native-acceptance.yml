@@ -4,36 +4,50 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'apps/**'
+      - 'apps/diskloom-desktop/**'
       - 'crates/**'
+      - '.github/release-request.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.cargo/**'
       - 'rust-toolchain*'
-      - 'packaging/**'
+      - 'packaging/macos/build-development-dmg.sh'
+      - 'packaging/macos/write-info-plist.py'
+      - 'packaging/macos/render-app-icon.py'
+      - 'packaging/macos/build-app-icon.sh'
+      - 'packaging/macos/check-entitlements.py'
+      - 'packaging/macos/entitlements/**'
       - 'docs/qa/p1-s4-native/**/*.py'
       - 'docs/qa/p1-s4-native/**/*.swift'
-      - 'docs/qa/p1-s4-native/**/*.ps1'
       - 'docs/qa/p1-s4-native/**/*.sh'
-      - 'docs/qa/p1-s4-native/fixtures/**'
-      - 'docs/qa/*.py'
+      # These current drivers are only used by the manual Linux/Windows jobs.
+      - '!docs/qa/p1-s4-native/native-a11y-linux.py'
+      - '!docs/qa/p1-s4-native/test-native-a11y-linux.py'
+      - '!docs/qa/p1-s4-native/preflight-linux-atspi.py'
+      - '!docs/qa/p1-s4-native/run-linux-text-scale.sh'
+      - '!docs/qa/p1-s4-native/check-bind-mount.py'
+      - '!docs/qa/p1-s4-native/capture-large-tree.py'
+      - '!docs/qa/p1-s4-native/capture-p7-pages.py'
+      - '!docs/qa/p1-s4-native/performance_gate.py'
+      - '!docs/qa/p1-s4-native/test-performance-gate.py'
       - '.github/workflows/p1-s4-native-acceptance.yml'
       - '.github/actions/**'
-      - '.github/scripts/**'
       - '!**/*.md'
-  # PR caches are scoped to their merge refs. Seed the reusable main cache
-  # when dependency/configuration inputs change, not on every source merge.
-  push:
-    branches: [main]
-    paths:
-      - 'Cargo.toml'
-      - '**/Cargo.toml'
-      - 'Cargo.lock'
-      - '.cargo/**'
-      - 'rust-toolchain*'
-      - '.github/workflows/p1-s4-native-acceptance.yml'
-      - '.github/actions/**'
-      - '.github/scripts/**'
+      - 'docs/qa/p1-s4-native/fixtures/**'
+  # No standalone main-push run. A version request already invokes this
+  # workflow on exact main through release.yml. Manual dispatch also remains.
+  workflow_call:
+    inputs:
+      platform:
+        type: string
+        default: macos
+      prepare_release:
+        type: boolean
+        default: false
+    outputs:
+      accepted_sha:
+        description: Exact source accepted by the macOS job
+        value: ${{ jobs.macos-native.outputs.accepted_sha }}
   workflow_dispatch:
     inputs:
       platform:
@@ -50,7 +64,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: p1-s4-native-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -182,6 +196,8 @@ jobs:
   macos-native:
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'macos' || inputs.platform == 'all'
     name: macOS native build and regression
+    outputs:
+      accepted_sha: ${{ steps.accepted.outputs.sha }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -209,7 +225,11 @@ jobs:
           cache-workspace-crates: 'false'
           cache-on-failure: 'false'
           save-if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
-      - name: Native scanner, CLI and access regressions
+      - name: Native scanner, CLI and access regressions (standalone)
+        # Product PRs trigger the portable contract for the same shared
+        # inputs; release candidates invoke it explicitly. Keep standalone
+        # manual native runs self-contained. Native-only probes below stay on.
+        if: github.event_name != 'pull_request' && inputs.prepare_release != true
         run: cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-core -p diskloom-scanner -p diskloom-cli -p diskloom-access
       - name: Native unprivileged permission regressions
         run: |
@@ -237,6 +257,18 @@ jobs:
           cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-desktop --no-default-features --lib
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --no-default-features
           shasum -a 256 target/release/volsift-desktop
+      - name: Verify development DMG and install disposable app
+        run: bash packaging/macos/build-development-dmg.sh "$RUNNER_TEMP/volsift-development-release" "$RUNNER_TEMP/volsift-installed"
+      - name: Preserve bundle integrity and Gatekeeper diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macos-development-bundle-diagnostics
+          path: |
+            ${{ runner.temp }}/volsift-installed/bundle-integrity-diagnostics/tamper-check.txt
+            ${{ runner.temp }}/volsift-installed/bundle-integrity-diagnostics/gatekeeper-assessment.txt
+          if-no-files-found: warn
+          retention-days: 14
       - name: Read-only sandbox compatibility type check
         run: cargo +"$RUST_TOOLCHAIN" check --locked --release -p diskloom-desktop --features mas-sandbox --lib
       - name: Actual native cleanup and recovery window
@@ -245,7 +277,7 @@ jobs:
           swiftc -swift-version 5 docs/qa/p1-s4-native/native-cleanup-picker-macos.swift -o "$RUNNER_TEMP/volsift-native-picker"
           VOLSIFT_NATIVE_PICKER_TEST_BINARY="$RUNNER_TEMP/volsift-native-picker" python3 docs/qa/p1-s4-native/test-native-cleanup-macos.py
           python3 docs/qa/p1-s4-native/check-native-cleanup-macos.py \
-            --binary target/release/volsift-desktop \
+            --binary "$RUNNER_TEMP/volsift-installed/Volsift.app/Contents/MacOS/Volsift" \
             --helper "$RUNNER_TEMP/diskloom-native-a11y" \
             --picker "$RUNNER_TEMP/volsift-native-picker" \
             --output "$RUNNER_TEMP/volsift-native-cleanup"
@@ -260,7 +292,7 @@ jobs:
       - name: Actual native system Trash window
         run: |
           python3 docs/qa/p1-s4-native/check-native-cleanup-macos.py \
-            --binary target/release/volsift-desktop \
+            --binary "$RUNNER_TEMP/volsift-installed/Volsift.app/Contents/MacOS/Volsift" \
             --helper "$RUNNER_TEMP/diskloom-native-a11y" \
             --picker "$RUNNER_TEMP/volsift-native-picker" \
             --output "$RUNNER_TEMP/volsift-native-system-trash" --system-trash
@@ -296,6 +328,17 @@ jobs:
       - name: Record scope of automated evidence
         run: |
           echo "Default independent-distribution build/regression, mounted-volume boundary, default-app cleanup/restore and read-only native AX, keyboard and owned-window capture fixture. Three exact drawable sizes at 100% plus 200% minimum-window interaction; screenshot content review, full scrolling/Tab coverage, physical input latency and Developer ID signing/notarization are separate."
+      - name: Preserve accepted release candidate
+        if: inputs.prepare_release == true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: development-release
+          path: ${{ runner.temp }}/volsift-development-release/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Record accepted source
+        id: accepted
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   windows-native:
     if: github.event_name == 'workflow_dispatch' && (inputs.platform == 'windows' || inputs.platform == 'all')
     name: Windows native scanner and desktop build

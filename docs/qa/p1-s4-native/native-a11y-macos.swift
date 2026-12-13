@@ -464,7 +464,7 @@ if args[1] == "seed-focus" {
           let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
                              mouseCursorPosition: point, mouseButton: .left),
           let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel,
-                              wheelCount: 1, wheel1: args[4] == "down" ? -280 : 280,
+                              wheelCount: 1, wheel1: (args[4] == "down" ? -1 : 1) * Int32(min(280, max(48, rect.height * 0.6))),
                               wheel2: 0, wheel3: 0)
     else { fail("Invalid native wheel geometry or event") }
     guard isFocused(windowState()) else { fail("Focus changed before wheel input") }

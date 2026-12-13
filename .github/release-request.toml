@@ -1,0 +1,3 @@
+# Build a candidate only. Publication requires a separate actual-Mac receipt.
+version = "0.1.1"
+publish = false

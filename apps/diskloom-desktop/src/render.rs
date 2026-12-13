@@ -51,6 +51,9 @@ impl Render for DiskloomApp {
             super::acceptance::trace_matrix_viewport(window, compact, self.settings.text_scale);
         }
         self.sync_usage_browser(compact, cx);
+        if self.active_page != "settings" {
+            self.settings_reveal.leave();
+        }
         self.detail_focus.begin_frame();
         let content = self.page_content(compact, cx);
         self.detail_focus.finish_frame();

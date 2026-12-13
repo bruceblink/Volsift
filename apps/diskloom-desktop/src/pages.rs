@@ -16,7 +16,7 @@ use super::semantic_button::SemanticClick;
 
 use super::finding_list::selectable_text;
 use super::text_scale::TextScale;
-use super::visual::text_at_base;
+use super::visual::TextRole;
 
 fn activity_detail_line(id: &'static str, text: String) -> impl IntoElement {
     div()
@@ -28,6 +28,51 @@ fn activity_detail_line(id: &'static str, text: String) -> impl IntoElement {
         .whitespace_normal()
         .child(selectable_text(format!("{id}-text"), text))
 }
+fn settings_section(title: &'static str) -> gpui_kit::Div {
+    v_flex()
+        .w_full()
+        .min_w(px(0.0))
+        .gap(px(10.0))
+        .p(px(16.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(border())
+        .bg(surface())
+        .child(
+            TextRole::Section
+                .element()
+                .pb(px(6.0))
+                .border_b_1()
+                .border_color(border())
+                .child(title),
+        )
+}
+
+/// Preserve the existing native accessibility label and value contract while
+/// giving the visible field name and its current value separate text roles.
+fn settings_value_line(
+    id: &'static str,
+    title: &'static str,
+    value: String,
+    accessible: String,
+    role: TextRole,
+) -> impl IntoElement {
+    v_flex()
+        .id(id)
+        .role(Role::Label)
+        .accessibility_id(id)
+        .aria_label(accessible.clone())
+        .aria_value(accessible)
+        .w_full()
+        .min_w(px(0.0))
+        .gap(px(3.0))
+        .child(TextRole::Field.element().child(title))
+        .child(
+            role.element()
+                .child(selectable_text(format!("{id}-text"), value)),
+        )
+}
+
 use super::{
     DiskloomApp, border, brand_cyan, canvas, completeness_label, muted, success, surface,
     surface_raised, warning,
@@ -150,8 +195,8 @@ impl DiskloomApp {
                     .p(px(12.0))
                     .rounded(px(8.0))
                     .bg(surface_raised())
-                    .child(div().text_color(muted()).whitespace_normal().child(label))
-                    .child(div().text_lg().whitespace_normal().child(value.to_string())),
+                    .child(TextRole::Field.element().child(label))
+                    .child(TextRole::Metric.element().child(value.to_string())),
             );
         }
         metrics.into_any_element()
@@ -172,11 +217,9 @@ impl DiskloomApp {
                     .gap(px(8.0))
                     .items_center()
                     .child(
-                        div()
+                        TextRole::Section
+                            .element()
                             .flex_1()
-                            .min_w(px(0.0))
-                            .text_lg()
-                            .whitespace_normal()
                             .child(format!("最近警告 · 共 {} 条", self.warnings)),
                     )
                     .child(
@@ -462,9 +505,9 @@ impl DiskloomApp {
             ActivityFilter::All | ActivityFilter::Warning
         ) {
             body = body.child(
-                div()
+                TextRole::Section
+                    .element()
                     .mt(px(12.0))
-                    .text_lg()
                     .child(format!("当前扫描警告 · {} 条", self.warnings)),
             );
             if self.warning_log.is_empty() {
@@ -520,58 +563,63 @@ impl DiskloomApp {
             .gap(px(16.0))
             .child(self.appearance_settings(cx))
             .child(
-                v_flex()
-                    .gap(px(10.0))
-                    .p(px(18.0))
-                    .rounded(px(12.0))
-                    .bg(surface())
-                    .child("扫描范围")
+                settings_section("扫描范围")
+                    .child(TextRole::Field.element().child("当前扫描目录"))
                     .child(selectable_text(
                         "settings-root".to_owned(),
                         self.root_label(),
                     ))
                     .child(
-                        Button::new("settings-choose-directory")
+                        self.settings_reveal.button("settings-choose-directory", Button::new("settings-choose-directory")
                             .accessibility_id("settings-choose-directory")
-                            .ghost()
+                            .secondary()
                             .disabled(!self.can_choose_directory())
                             .label(if cfg!(feature = "mas-sandbox") {
                                 "添加授权目录"
                             } else {
                                 "选择扫描目录"
                             })
-                            .semantic_click(self.can_choose_directory(), cx.listener(|this, _, _, cx| this.choose_directory(cx))),
+                            .semantic_click(self.can_choose_directory(), cx.listener(|this, _, _, cx| this.choose_directory(cx))), true, cx),
                     )
-                    .child(activity_detail_line("settings-default-scope", format!("默认范围：{default}")))
+                    .child(settings_value_line(
+                        "settings-default-scope",
+                        "默认扫描范围",
+                        default.clone(),
+                        format!("默认范围：{default}"),
+                        TextRole::Value,
+                    ))
                     .child(h_flex().flex_wrap().gap(px(8.0))
-                        .child(Button::new("settings-set-default").accessibility_id("settings-set-default")
-                            .ghost().label("将当前目录设为默认范围").disabled(!can_default)
-                            .semantic_click(can_default, cx.listener(|this, _, _, cx| { this.choose_default_scope(); cx.notify(); })))
-                        .child(Button::new("settings-clear-default").accessibility_id("settings-clear-default")
-                            .ghost().label("取消默认范围").disabled(!can_clear_default)
-                            .semantic_click(can_clear_default, cx.listener(|this, _, _, cx| { this.clear_default_scope(); cx.notify(); }))))
-                    .child(activity_detail_line("settings-hidden-policy", super::settings::hidden_label(self.include_hidden).to_owned()))
+                        .child(self.settings_reveal.button("settings-set-default", Button::new("settings-set-default").accessibility_id("settings-set-default")
+                            .secondary().label("将当前目录设为默认范围").disabled(!can_default)
+                            .semantic_click(can_default, cx.listener(|this, _, _, cx| { this.choose_default_scope(); cx.notify(); })), true, cx))
+                        .child(self.settings_reveal.button("settings-clear-default", Button::new("settings-clear-default").accessibility_id("settings-clear-default")
+                            .secondary().label("取消默认范围").disabled(!can_clear_default)
+                            .semantic_click(can_clear_default, cx.listener(|this, _, _, cx| { this.clear_default_scope(); cx.notify(); })), true, cx)))
+                    .child(settings_value_line(
+                        "settings-hidden-policy",
+                        "隐藏目录策略",
+                        super::settings::hidden_label(self.include_hidden).to_owned(),
+                        super::settings::hidden_label(self.include_hidden).to_owned(),
+                        TextRole::Value,
+                    ))
                     .child(h_flex().flex_wrap().gap(px(8.0))
                         .children([true, false].map(|include| {
                             let id = if include { "settings-include-hidden" } else { "settings-exclude-hidden" };
-                            Button::new(id).accessibility_id(id).ghost().selected(self.include_hidden == include)
+                            let selected = self.include_hidden == include;
+                            let button = Button::new(id).accessibility_id(id);
+                            let button = if selected { button.primary() } else { button.secondary() };
+                            self.settings_reveal.button(id, button.selected(selected)
                                 .disabled(!editable).label(super::settings::hidden_label(include))
-                                .semantic_click(editable, cx.listener(move |this, _, _, cx| { this.set_hidden_policy(include); cx.notify(); }))
+                                .semantic_click(editable, cx.listener(move |this, _, _, cx| { this.set_hidden_policy(include); cx.notify(); })), true, cx)
                         })))
-                    .child(div().whitespace_normal().text_color(muted()).child("排除隐藏子目录（点号开头及 macOS/Windows 系统隐藏标记）；显式根目录始终读取，隐藏文件仍统计。实际跳过目录时报告不完整，不能用于清理。")),
+                    .child(TextRole::Description.element().child("排除隐藏子目录（点号开头及 macOS/Windows 系统隐藏标记）；显式根目录始终读取，隐藏文件仍统计。实际跳过目录时报告不完整，不能用于清理。")),
             )
             .child(self.scan_limits(cx))
             .child(
-                v_flex()
-                    .gap(px(8.0))
-                    .p(px(18.0))
-                    .rounded(px(12.0))
-                    .bg(surface_raised())
-                    .child("本地数据")
+                settings_section("本地数据")
                     .child(
-                        div()
-                            .text_color(muted())
-                            .whitespace_normal()
+                        TextRole::Description
+                            .element()
                             .child("扫描内容不会上传。活动与预览选择保存在当前应用会话中。"),
                     )
                     .child(
@@ -579,22 +627,22 @@ impl DiskloomApp {
                             .text_color(success())
                             .child("设置与持久清理收据独立保存；清除会话活动不删除收据。"),
                     )
-                    .child(Button::new("settings-open-activity").accessibility_id("settings-open-activity")
-                        .ghost().label("查看或清除会话活动")
+                    .child(self.settings_reveal.button("settings-open-activity", Button::new("settings-open-activity").accessibility_id("settings-open-activity")
+                        .secondary().label("查看或清除会话活动")
                         .semantic_click(true, cx.listener(|this, _, _, cx| {
                             this.active_page = "activity".to_owned();
                             this.set_activity_filter(super::ActivityFilter::All);
                             cx.notify();
-                        }))),
+                        })), true, cx)),
             );
         let controls = v_flex().flex_shrink_0().gap(px(6.0))
             .child(activity_detail_line("settings-status", status))
             .child(h_flex().flex_wrap().gap(px(8.0))
-                .child(Button::new("settings-save").accessibility_id("settings-save").primary().label("保存设置").disabled(!can_save)
-                    .semantic_click(can_save, cx.listener(|this, _, _, cx| this.save_settings(cx))))
-                .child(Button::new("settings-reload").accessibility_id("settings-reload").ghost().label("重新读取已保存设置").disabled(!can_reload)
-                    .semantic_click(can_reload, cx.listener(|this, _, _, cx| this.load_settings(cx)))))
-            .child(div().whitespace_normal().text_color(muted()).child("文字大小即时应用；扫描参数用于下一次手动扫描。显式保存后重启保留。重新读取会放弃未保存的设置。默认范围不自动启动扫描。"));
+                .child(self.settings_reveal.button("settings-save", Button::new("settings-save").accessibility_id("settings-save").primary().label("保存设置").disabled(!can_save)
+                    .semantic_click(can_save, cx.listener(|this, _, _, cx| this.save_settings(cx))), self.settings.text_scale.is_enlarged(), cx))
+                .child(self.settings_reveal.button("settings-reload", Button::new("settings-reload").accessibility_id("settings-reload").secondary().label("重新读取已保存设置").disabled(!can_reload)
+                    .semantic_click(can_reload, cx.listener(|this, _, _, cx| this.load_settings(cx))), self.settings.text_scale.is_enlarged(), cx)))
+            .child(TextRole::Description.element().child("文字大小即时应用；扫描参数用于下一次手动扫描。显式保存后重启保留。重新读取会放弃未保存的设置。默认范围不自动启动扫描。"));
         #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
         let body = body.child(self.authorization_panel(cx));
         self.panel(
@@ -608,17 +656,13 @@ impl DiskloomApp {
     fn appearance_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let editable = self.settings_editable();
         let selected = self.settings.text_scale;
-        v_flex()
-            .w_full()
-            .min_w(px(0.0))
-            .gap(px(8.0))
-            .p(px(18.0))
-            .rounded(px(12.0))
-            .bg(surface_raised())
-            .child("外观与可访问性")
-            .child(activity_detail_line(
+        settings_section("外观与可访问性")
+            .child(settings_value_line(
                 "settings-text-scale",
+                "文字大小",
+                format!("{}%", selected.percent()),
                 format!("文字大小 {}%", selected.percent()),
+                TextRole::Metric,
             ))
             .child(
                 h_flex()
@@ -628,21 +672,33 @@ impl DiskloomApp {
                     .gap(px(8.0))
                     .children(TextScale::ALL.map(|scale| {
                         let id = format!("settings-text-scale-{}", scale.percent());
-                        Button::new(id.clone())
+                        let button = Button::new(id.clone())
                             .accessibility_id(id)
-                            .accessibility_label(format!("文字大小 {}%", scale.percent()))
-                            .ghost()
-                            .selected(selected == scale)
-                            .disabled(!editable)
-                            .label(format!("{}%", scale.percent()))
-                            .semantic_click(
-                                editable,
-                                cx.listener(move |this, _, _, cx| this.set_text_scale(scale, cx)),
-                            )
+                            .accessibility_label(format!("文字大小 {}%", scale.percent()));
+                        let button = if selected == scale {
+                            button.primary()
+                        } else {
+                            button.secondary()
+                        };
+                        self.settings_reveal.button(
+                            &format!("settings-text-scale-{}", scale.percent()),
+                            button
+                                .selected(selected == scale)
+                                .disabled(!editable)
+                                .label(format!("{}%", scale.percent()))
+                                .semantic_click(
+                                    editable,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.set_text_scale(scale, cx)
+                                    }),
+                                ),
+                            true,
+                            cx,
+                        )
                     })),
             )
             .child(
-                div().whitespace_normal().text_color(muted()).child(
+                TextRole::Description.element().child(
                     "文字大小不改变显示器分辨率、扫描范围或清理权限。选择 100% 恢复默认字号。",
                 ),
             )
@@ -654,72 +710,97 @@ impl DiskloomApp {
         let depth_up = self.settings_editable() && self.scan_depth < 64;
         let entries_down = self.settings_editable() && self.scan_entry_limit > 10_000;
         let entries_up = self.settings_editable() && self.scan_entry_limit < 1_000_000;
-        v_flex()
-            .gap(px(12.0))
-            .p(px(18.0))
-            .rounded(px(12.0))
-            .bg(surface_raised())
-            .child("扫描限制")
-            .child(activity_detail_line(
+        settings_section("扫描限制")
+            .child(settings_value_line(
                 "settings-depth",
+                "最大扫描深度",
+                self.scan_depth.to_string(),
                 format!("最大深度 {}", self.scan_depth),
+                TextRole::Metric,
             ))
             .child(
                 h_flex()
                     .flex_wrap()
                     .gap(px(8.0))
                     .child(
-                        Button::new("depth-down")
-                            .accessibility_id("depth-down")
-                            .ghost()
-                            .disabled(!depth_down)
-                            .label("减少深度")
-                            .semantic_click(
-                                depth_down,
-                                cx.listener(|this, _, _, cx| this.adjust_scan_depth(-1, cx)),
-                            ),
+                        self.settings_reveal.button(
+                            "depth-down",
+                            Button::new("depth-down")
+                                .accessibility_id("depth-down")
+                                .secondary()
+                                .disabled(!depth_down)
+                                .label("减少深度")
+                                .semantic_click(
+                                    depth_down,
+                                    cx.listener(|this, _, _, cx| this.adjust_scan_depth(-1, cx)),
+                                ),
+                            true,
+                            cx,
+                        ),
                     )
                     .child(
-                        Button::new("depth-up")
-                            .accessibility_id("depth-up")
-                            .ghost()
-                            .disabled(!depth_up)
-                            .label("增加深度")
-                            .semantic_click(
-                                depth_up,
-                                cx.listener(|this, _, _, cx| this.adjust_scan_depth(1, cx)),
-                            ),
+                        self.settings_reveal.button(
+                            "depth-up",
+                            Button::new("depth-up")
+                                .accessibility_id("depth-up")
+                                .secondary()
+                                .disabled(!depth_up)
+                                .label("增加深度")
+                                .semantic_click(
+                                    depth_up,
+                                    cx.listener(|this, _, _, cx| this.adjust_scan_depth(1, cx)),
+                                ),
+                            true,
+                            cx,
+                        ),
                     ),
             )
-            .child(activity_detail_line(
+            .child(settings_value_line(
                 "settings-entries",
+                "最大目录项数",
+                self.scan_entry_limit.to_string(),
                 format!("最大目录项数 {}", self.scan_entry_limit),
+                TextRole::Metric,
             ))
             .child(
                 h_flex()
                     .flex_wrap()
                     .gap(px(8.0))
                     .child(
-                        Button::new("entries-down")
-                            .accessibility_id("entries-down")
-                            .ghost()
-                            .disabled(!entries_down)
-                            .label("减少 10,000")
-                            .semantic_click(
-                                entries_down,
-                                cx.listener(|this, _, _, cx| this.adjust_entry_limit(-10_000, cx)),
-                            ),
+                        self.settings_reveal.button(
+                            "entries-down",
+                            Button::new("entries-down")
+                                .accessibility_id("entries-down")
+                                .secondary()
+                                .disabled(!entries_down)
+                                .label("减少 10,000")
+                                .semantic_click(
+                                    entries_down,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.adjust_entry_limit(-10_000, cx)
+                                    }),
+                                ),
+                            true,
+                            cx,
+                        ),
                     )
                     .child(
-                        Button::new("entries-up")
-                            .accessibility_id("entries-up")
-                            .ghost()
-                            .disabled(!entries_up)
-                            .label("增加 10,000")
-                            .semantic_click(
-                                entries_up,
-                                cx.listener(|this, _, _, cx| this.adjust_entry_limit(10_000, cx)),
-                            ),
+                        self.settings_reveal.button(
+                            "entries-up",
+                            Button::new("entries-up")
+                                .accessibility_id("entries-up")
+                                .secondary()
+                                .disabled(!entries_up)
+                                .label("增加 10,000")
+                                .semantic_click(
+                                    entries_up,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.adjust_entry_limit(10_000, cx)
+                                    }),
+                                ),
+                            true,
+                            cx,
+                        ),
                     ),
             )
             .into_any_element()
@@ -807,13 +888,8 @@ impl DiskloomApp {
         }
     }
 
-    /// Expose the actual bounded settings viewport, not its potentially
-    /// much taller scrolling content. The wrapper is not a new scroll area
-    /// or a tab stop, and does not change any control's action.
-    fn settings_scroll_viewport(&self, scroll: AnyElement) -> AnyElement {
-        if self.active_page != "settings" {
-            return scroll;
-        }
+    /// Single real bounded viewport, shared by wheel input and focus reveal.
+    fn settings_scroll_viewport(&self, content: impl IntoElement) -> AnyElement {
         v_flex()
             .id("settings-scroll-viewport")
             .role(Role::Group)
@@ -823,8 +899,12 @@ impl DiskloomApp {
             .min_h(px(0.0))
             .w_full()
             .min_w(px(0.0))
-            .overflow_hidden()
-            .child(scroll)
+            .pr(px(8.0))
+            .pb(px(16.0))
+            .overflow_y_scroll()
+            .track_scroll(&self.settings_reveal.scroll)
+            .child(content)
+            .vertical_scrollbar(&self.settings_reveal.scroll)
             .into_any_element()
     }
 
@@ -844,18 +924,11 @@ impl DiskloomApp {
                 .w_full()
                 .min_w(px(0.0))
                 .gap(px(10.0))
+                .child(TextRole::Page.element().flex_shrink_0().child(title))
                 .child(
-                    div()
+                    TextRole::Description
+                        .element()
                         .flex_shrink_0()
-                        .text_size(text_at_base(26.0))
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .whitespace_normal()
-                        .text_color(muted())
                         .child(description),
                 )
                 .children(controls);
@@ -883,37 +956,53 @@ impl DiskloomApp {
                     .child(body)
                     .into_any_element();
             }
-            let scroll = v_flex()
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .min_w(px(0.0))
-                .gap(px(10.0))
-                .pr(px(8.0))
-                .pb(px(16.0))
-                .child(header.flex_shrink_0())
-                .child(v_flex().w_full().min_w(px(0.0)).flex_shrink_0().child(body))
-                .overflow_y_scrollbar()
-                .id(if self.active_page == "cleanup" {
-                    format!(
-                        "scaled-page-scroll-cleanup-{:?}-{}-{}-{}",
-                        self.cleanup_review.revision,
-                        self.cleanup_page_number(),
-                        self.cleanup_review.selected_only,
-                        self.cleanup_review.confirmed
-                    )
-                } else {
-                    format!("scaled-page-scroll-{}", self.active_page)
-                })
-                .into_any_element();
+            if self.active_page == "settings" {
+                let content = v_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex_shrink_0()
+                    .gap(px(10.0))
+                    .child(header)
+                    .child(body);
+                return page
+                    .child(self.settings_scroll_viewport(content))
+                    .into_any_element();
+            }
             return page
-                .child(self.settings_scroll_viewport(scroll))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .w_full()
+                        .min_w(px(0.0))
+                        .gap(px(10.0))
+                        .pr(px(8.0))
+                        .pb(px(16.0))
+                        .child(header.flex_shrink_0())
+                        .child(v_flex().w_full().min_w(px(0.0)).flex_shrink_0().child(body))
+                        .overflow_y_scrollbar()
+                        .id(if self.active_page == "cleanup" {
+                            format!(
+                                "scaled-page-scroll-cleanup-{:?}-{}-{}-{}",
+                                self.cleanup_review.revision,
+                                self.cleanup_page_number(),
+                                self.cleanup_review.selected_only,
+                                self.cleanup_review.confirmed
+                            )
+                        } else {
+                            format!("scaled-page-scroll-{}", self.active_page)
+                        }),
+                )
                 .into_any_element();
         }
         // Findings owns one tracked scroll container with direct report
         // rows. Do not add a second scrolling parent around those rows.
         let scroll = if self.active_page == "findings" {
             body.into_any_element()
+        } else if self.active_page == "settings" {
+            self.settings_scroll_viewport(
+                v_flex().w_full().min_w(px(0.0)).flex_shrink_0().child(body),
+            )
         } else {
             v_flex()
                 .flex_1()
@@ -947,22 +1036,15 @@ impl DiskloomApp {
             .px(px(28.0))
             .py(px(16.0))
             .bg(canvas())
+            .child(TextRole::Page.element().flex_shrink_0().child(title))
             .child(
-                div()
+                TextRole::Description
+                    .element()
                     .flex_shrink_0()
-                    .text_size(text_at_base(26.0))
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .whitespace_normal()
-                    .text_color(muted())
                     .child(description),
             )
             .children(controls)
-            .child(self.settings_scroll_viewport(scroll))
+            .child(scroll)
             .into_any_element()
     }
 }

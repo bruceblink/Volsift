@@ -109,6 +109,18 @@ def visible(data, identifier, text_percent):
         return False
 
 
+def needed_direction(bounds, viewport):
+    x, y, w, h = rect(bounds)
+    vx, vy, vw, vh = rect(viewport)
+    require(x >= vx - 1 and x + w <= vx + vw + 1 and h <= vh + 1,
+            "Control cannot be fully revealed by vertical scrolling")
+    if y < vy - 1:
+        return "up"
+    if y + h > vy + vh + 1:
+        return "down"
+    raise RuntimeError("Control is vertically visible but failed geometry validation")
+
+
 def movement(before, after, direction):
     delta = rect(after)[1] - rect(before)[1]
     return delta <= -2 if direction == "down" else delta >= 2
@@ -183,17 +195,26 @@ def settings_probe_passed(child):
                     for digest in hashes) and len(set(hashes)) == len(hashes),
                 "Invalid or duplicate settings capture evidence")
         wheel = probe.get("wheel", [])
+        phases = {"seek-top": TOP, "seek-bottom": BOTTOM, "return-top": TOP}
+        phase_order = list(phases)
+        observed_phases = []
         for event in wheel:
             direction = event.get("direction")
-            require((direction, event.get("target")) in (("up", TOP), ("down", BOTTOM))
+            phase = event.get("phase")
+            require(phase in phases and event.get("target") == phases[phase]
+                    and direction == needed_direction(event.get("before"), viewport)
                     and movement(event.get("before"), event.get("after"), direction),
                     "Missing observed native wheel movement")
+            observed_phases.append(phase_order.index(phase))
             validate_wheel(event["posted"], probe["pid"], viewport, window, direction)
+        require(observed_phases == sorted(observed_phases), "Invalid wheel phase order")
         if overflow:
-            directions = [event["direction"] for event in wheel]
             require(probe.get("wheel_round_trip_verified") is True and
-                    "down" in directions and "up" in directions[directions.index("down") + 1:],
+                    any(e["phase"] == "seek-bottom" and e["direction"] == "down" for e in wheel) and
+                    any(e["phase"] == "return-top" and e["direction"] == "up" for e in wheel),
                     "Missing actual wheel round trip")
+        else:
+            require(all(e["phase"] == "seek-top" for e in wheel), "Unexpected wheel phase")
         return True
     except (RuntimeError, TypeError, KeyError, AttributeError):
         return False
@@ -236,7 +257,7 @@ def run_settings_probe(command, pid, text_percent, probe, save, capture):
                 raise RuntimeError(reason)
             time.sleep(0.2)
 
-    def scroll_to(identifier, direction):
+    def scroll_to(identifier, phase):
         for _ in range(MAX_WHEEL_STEPS + 1):
             data = read()
             if visible(data, identifier, text_percent):
@@ -245,9 +266,10 @@ def run_settings_probe(command, pid, text_percent, probe, save, capture):
                     f"Native wheel budget exhausted: {identifier}")
             before = rect(node(data, identifier).get("bounds"))
             window, viewport = validate_snapshot(data, pid, expected_window)
+            direction = needed_direction(before, viewport)
             posted = json.loads(command("wheel", VIEWPORT, direction))
             validate_wheel(posted, pid, viewport, window, direction)
-            event = {"target": identifier, "direction": direction,
+            event = {"target": identifier, "phase": phase, "direction": direction,
                      "before": before, "posted": posted}
             probe["wheel"].append(event)
             save()
@@ -278,7 +300,7 @@ def run_settings_probe(command, pid, text_percent, probe, save, capture):
         probe["viewport_bounds"] = node(initial, VIEWPORT)["bounds"]
         save()
 
-        top = scroll_to(TOP, "up")
+        top = scroll_to(TOP, "seek-top")
         probe["top_geometry"] = control_geometry(top, TOP, text_percent)
         overflow = not visible(top, BOTTOM, text_percent)
         require(text_percent != 200 or overflow,
@@ -288,13 +310,13 @@ def run_settings_probe(command, pid, text_percent, probe, save, capture):
         capture("top", probe["captures"])
         if overflow:
             first = len(probe["wheel"])
-            bottom = scroll_to(BOTTOM, "down")
+            bottom = scroll_to(BOTTOM, "seek-bottom")
             require(len(probe["wheel"]) > first, "Missing downward wheel movement")
             probe["bottom_geometry"] = control_geometry(bottom, BOTTOM, text_percent)
             save()
             capture("bottom", probe["captures"])
             first = len(probe["wheel"])
-            scroll_to(TOP, "up")
+            scroll_to(TOP, "return-top")
             require(len(probe["wheel"]) > first, "Missing upward wheel movement")
             probe["wheel_round_trip_verified"] = True
         else:

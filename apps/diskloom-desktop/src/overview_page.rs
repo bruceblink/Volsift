@@ -16,7 +16,7 @@ use super::overview::{OverviewSummary, candidate_legend};
 use super::path_text::PathText;
 use super::semantic_button::SemanticClick;
 use super::visual::{
-    border, brand_cyan, capacity_gradient, muted, success, surface, surface_raised, text_at_base,
+    TextRole, border, brand_cyan, capacity_gradient, muted, success, surface, surface_raised,
     warning,
 };
 use super::volume::{VolumeInfo, format_bytes, used_fraction};
@@ -131,16 +131,10 @@ impl DiskloomApp {
                     .flex_1()
                     .min_w(px(0.0))
                     .gap(px(4.0))
+                    .child(TextRole::Page.element().child("磁盘概览"))
                     .child(
-                        div()
-                            .text_size(text_at_base(32.0))
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child("磁盘概览"),
-                    )
-                    .child(
-                        div()
-                            .text_color(muted())
-                            .whitespace_normal()
+                        TextRole::Description
+                            .element()
                             .child("了解磁盘空间使用情况，开始一次只读扫描发现可清理的内容。"),
                     ),
             )
@@ -202,18 +196,9 @@ impl DiskloomApp {
                     .flex_1()
                     .min_w(px(0.0))
                     .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .whitespace_normal()
-                            .child(
-                                volume.map_or_else(
-                                    || "未选择卷".to_owned(),
-                                    |item| item.name.clone(),
-                                ),
-                            ),
-                    )
+                    .child(TextRole::Section.element().child(
+                        volume.map_or_else(|| "未选择卷".to_owned(), |item| item.name.clone()),
+                    ))
                     .child(
                         div()
                             .text_color(muted())

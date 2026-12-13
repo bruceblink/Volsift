@@ -24,6 +24,7 @@ class FakeNative:
         self.key_moves = key_moves
         self.reveal = reveal
         self.offset = 0
+        self.header_height = 0
         self.focused = ""
         self.order = reach.NAVIGATION + reach.SETTINGS
         self.tab_order = self.order
@@ -36,7 +37,7 @@ class FakeNative:
             return [112, 135 + reach.NAVIGATION.index(ident) * 65, 175,
                     60 if self.percent == 200 else 44]
         if ident in reach.SETTINGS:
-            return [350, 220 + reach.SETTINGS.index(ident) * self.spacing - self.offset,
+            return [350, 220 + self.header_height + reach.SETTINGS.index(ident) * self.spacing - self.offset,
                     200, self.height]
         return [350, 204, 150, self.height]
 
@@ -104,6 +105,29 @@ class ReachabilityTests(unittest.TestCase):
                 self.assertTrue(probe["wheel_round_trip_verified"])
                 self.assertEqual(sum(action == "key" for action, _, _ in native.calls), 38)
                 self.assertEqual(sum(action == "seed-focus" for action, _, _ in native.calls), 1)
+
+    def test_first_control_below_viewport_requires_downward_seek(self):
+        native = FakeNative(200)
+        native.header_height = 550
+        native.limit += native.header_height
+        probe = {}
+        self.run_case(native, probe)
+        self.assertEqual(probe["wheel"][0]["direction"], "down")
+        self.assertEqual(probe["wheel"][0]["phase"], "seek-top")
+        child = {"requested_text_scale": 200, "settings_reachability": probe}
+        self.assertTrue(reach.settings_probe_passed(child))
+        damaged = copy.deepcopy(child)
+        damaged["settings_reachability"]["wheel"] = [
+            event for event in probe["wheel"] if event["phase"] != "return-top"
+        ]
+        self.assertFalse(reach.settings_probe_passed(damaged))
+
+    def test_wheel_direction_is_derived_from_measured_geometry(self):
+        viewport = [320, 200, 740, 480]
+        self.assertEqual(reach.needed_direction([350, 150, 200, 56], viewport), "up")
+        self.assertEqual(reach.needed_direction([350, 670, 200, 56], viewport), "down")
+        with self.assertRaises(RuntimeError):
+            reach.needed_direction([100, 300, 200, 56], viewport)
 
     def test_posted_wheel_without_observed_movement_fails_without_retry(self):
         native = FakeNative(wheel_moves=False)
