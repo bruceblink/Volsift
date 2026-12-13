@@ -16,6 +16,7 @@ use super::finding_list::{copy_path_button, finding_card, selectable_text};
 use super::overview::format_logical_bytes;
 use super::pages::SIZE_LIMITATION;
 use super::path_text::PathText;
+use super::visual::TextRole;
 use super::{DiskloomApp, border, muted, success, surface, surface_raised, warning};
 
 fn destination_label(destination: CleanupDestination) -> &'static str {
@@ -89,13 +90,12 @@ impl DiskloomApp {
             .border_1()
             .border_color(border())
             .child(
-                div()
-                    .text_lg()
-                    .whitespace_normal()
+                TextRole::Section
+                    .element()
                     .text_color(if can_review { success() } else { warning() })
                     .child(status),
             )
-            .child(div().whitespace_normal().child(format!(
+            .child(TextRole::Value.element().child(format!(
                 "已选择 {} 项 · 逻辑长度之和 {} · {} 字节 · 部分统计 {} 项",
                 assessment.selected_count,
                 format_logical_bytes(assessment.logical_bytes),
@@ -145,7 +145,7 @@ impl DiskloomApp {
             .map(|(index, target)| {
                 Button::new(format!("cleanup-destination-{index}"))
                     .accessibility_id(format!("cleanup-destination-{index}"))
-                    .ghost()
+                    .secondary()
                     .selected(destination == target)
                     .disabled(self.cleanup_execution.running)
                     .label(destination_label(target))
@@ -166,7 +166,7 @@ impl DiskloomApp {
             .child(
                 v_flex()
                     .gap(px(8.0))
-                    .child(div().child("规划目标"))
+                    .child(TextRole::Section.element().child("规划目标"))
                     .child(target_controls)
                     .child(div().whitespace_normal().text_color(muted()).child(
                         match destination {
@@ -414,7 +414,7 @@ impl DiskloomApp {
                         format_logical_bytes(assessment.logical_bytes),
                         assessment.logical_bytes,
                     )))
-                    .child(div().child("报告的扫描范围"))
+                    .child(TextRole::Field.element().child("报告的扫描范围"))
                     .child(selectable_text("cleanup-review-root".to_owned(), PathText::new(plan.root()).text))
                     .child(div().whitespace_normal().child(format!("规划目标：{}", destination_label(plan.destination()))))
                     .child(div().whitespace_normal().text_color(muted()).child(
@@ -602,7 +602,7 @@ impl DiskloomApp {
         let available = self.direct_action_available();
         let mut history = v_flex().w_full().min_w(px(0.0)).gap(px(8.0))
             .p(px(12.0)).rounded(px(12.0)).border_1().border_color(border()).bg(surface())
-            .child(div().text_lg().child("持久清理收据与恢复"))
+            .child(TextRole::Section.element().child("持久清理收据与恢复"))
             .child(div().whitespace_normal().text_color(muted())
                 .child("读取历史不会移动文件。恢复需要重新选择两个原始目录、复核实际位置，再独立确认单项恢复。"))
             .child(Button::new("load-direct-history")
@@ -739,7 +739,7 @@ impl DiskloomApp {
             } else {
                 Vec::new()
             };
-            history = history.child(div().whitespace_normal().child("本次实际位置复核结果"));
+            history = history.child(TextRole::Field.element().child("本次实际位置复核结果"));
             for entry in review.entries() {
                 let index = entry.source_index;
                 let mut row = v_flex()
