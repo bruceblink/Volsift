@@ -6,6 +6,13 @@ on:
       - '.github/workflows/release.yml'
       - '.github/scripts/release-check.py'
       - '.github/scripts/test_release_check.py'
+      - '.github/scripts/verify-development-assets.sh'
+      - '.github/release-request.toml'
+      - 'packaging/macos/build-development-dmg.sh'
+  push:
+    branches: [main]
+    paths:
+      - '.github/release-request.toml'
   workflow_dispatch:
     inputs:
       version:
@@ -20,7 +27,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: volsift-development-release
+  group: volsift-development-release-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   cancel-in-progress: false
 jobs:
   gate-tests:
@@ -30,50 +37,92 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s .github/scripts -p test_release_check.py -v
-  candidate:
-    if: github.event_name == 'workflow_dispatch'
+      - name: Test asset integrity gate
+        env:
+          VERSION: 0.1.0
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d)
+          printf 'test image\n' > "$fixture/Volsift-0.1.0-macos-arm64.dmg"
+          printf '%s\n' "$GITHUB_SHA" > "$fixture/SOURCE_COMMIT"
+          (cd "$fixture" && sha256sum Volsift-0.1.0-macos-arm64.dmg SOURCE_COMMIT > SHA256SUMS)
+          bash .github/scripts/verify-development-assets.sh "$fixture"
+          printf 'corrupt' >> "$fixture/Volsift-0.1.0-macos-arm64.dmg"
+          if bash .github/scripts/verify-development-assets.sh "$fixture"; then exit 1; fi
+          (cd "$fixture" && sha256sum Volsift-0.1.0-macos-arm64.dmg SOURCE_COMMIT > SHA256SUMS)
+          touch "$fixture/unexpected"
+          if bash .github/scripts/verify-development-assets.sh "$fixture"; then exit 1; fi
+          rm "$fixture/unexpected"
+          printf '%s\n' old > "$fixture/SOURCE_COMMIT"
+          (cd "$fixture" && sha256sum Volsift-0.1.0-macos-arm64.dmg SOURCE_COMMIT > SHA256SUMS)
+          if bash .github/scripts/verify-development-assets.sh "$fixture"; then exit 1; fi
+  intent:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: gate-tests
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.request.outputs.version }}
+      publish: ${{ steps.request.outputs.publish }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Validate prepared version and exact-main CI
+      - id: request
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-        run: python3 .github/scripts/release-check.py
-      - name: Build development DMG
-        env:
-          VERSION: ${{ inputs.version }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
         run: |
-          set -euo pipefail
-          rustup toolchain install 1.99.1 --profile minimal
-          cargo +1.99.1 build --locked --release -p diskloom-desktop --no-default-features
-          stage=$(mktemp -d)
-          app="$stage/Volsift.app"
-          mkdir -p "$app/Contents/MacOS" dist
-          install -m 755 target/release/volsift-desktop "$app/Contents/MacOS/Volsift"
-          python3 packaging/macos/write-info-plist.py "$app/Contents/Info.plist" "$VERSION"
-          plutil -lint "$app/Contents/Info.plist"
-          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$VERSION"
-          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "$VERSION"
-          arch=$(uname -m)
-          test "$(lipo -archs "$app/Contents/MacOS/Volsift")" = "$arch"
-          dmg="Volsift-$VERSION-macos-$arch.dmg"
-          hdiutil create -volname Volsift -srcfolder "$stage" -format UDZO "dist/$dmg"
-          hdiutil verify "dist/$dmg"
-          printf '%s\n' "$GITHUB_SHA" > dist/SOURCE_COMMIT
-          (cd dist && shasum -a 256 "$dmg" SOURCE_COMMIT > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+          python3 - <<'PY'
+          import os, pathlib, subprocess, sys, tomllib
+          if os.environ["GITHUB_EVENT_NAME"] == "push":
+              data = tomllib.loads(pathlib.Path(".github/release-request.toml").read_text())
+              if set(data) != {"version", "publish"} or type(data["version"]) is not str or type(data["publish"]) is not bool:
+                  raise SystemExit("invalid release request")
+              version, publish = data["version"], data["publish"]
+          else:
+              version, publish = os.environ["INPUT_VERSION"], os.environ["INPUT_PUBLISH"] == "true"
+          subprocess.run([sys.executable, ".github/scripts/release-check.py", "--mode", "preflight"],
+                         env=dict(os.environ, VERSION=version), check=True)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("version=" + version, file=output)
+              print("publish=" + str(publish).lower(), file=output)
+          PY
+  native:
+    needs: intent
+    uses: ./.github/workflows/p1-s4-native-acceptance.yml
+    with:
+      platform: macos
+      prepare_release: true
+  cleanup:
+    needs: intent
+    uses: ./.github/workflows/p4-b1-cleanup-contract.yml
+    with:
+      platform: macos
+  candidate:
+    needs: [intent, native, cleanup]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: development-release
-          path: dist/
-          if-no-files-found: error
+          path: dist
+      - name: Verify candidate and both exact-source acceptance outputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.intent.outputs.version }}
+          NATIVE_ACCEPTED_SHA: ${{ needs.native.outputs.accepted_sha }}
+          CLEANUP_ACCEPTED_SHA: ${{ needs.cleanup.outputs.accepted_sha }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/release-check.py --mode same-run
+          bash .github/scripts/verify-development-assets.sh dist
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: candidate
+    if: needs.intent.outputs.publish == 'true'
+    needs: [intent, native, cleanup, candidate]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -86,24 +135,33 @@ jobs:
         with:
           name: development-release
           path: dist
-      - name: Recheck gate and publish verified prerelease
+      - name: Recheck exact-source gates and publish verified prerelease
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ needs.intent.outputs.version }}
+          NATIVE_ACCEPTED_SHA: ${{ needs.native.outputs.accepted_sha }}
+          CLEANUP_ACCEPTED_SHA: ${{ needs.cleanup.outputs.accepted_sha }}
         run: |
           set -euo pipefail
-          python3 .github/scripts/release-check.py
-          (cd dist && sha256sum -c SHA256SUMS)
-          test "$(cat dist/SOURCE_COMMIT)" = "$GITHUB_SHA"
+          python3 .github/scripts/release-check.py --mode same-run
+          bash .github/scripts/verify-development-assets.sh dist
+          python3 - <<'PY'
+          import os, pathlib, re
+          changelog = pathlib.Path("CHANGELOG.md").read_text()
+          match = re.search(r"^## " + re.escape(os.environ["VERSION"]) + r"(?:[^\S\n][^\n]*)?\n(.*?)(?=^## |\Z)", changelog, re.M | re.S)
+          if not match:
+              raise SystemExit("missing frozen release notes")
+          pathlib.Path("release-notes.md").write_text("Development preview; not Developer ID signed or Apple notarized. macOS only; use disposable test directories. Source: " + os.environ["GITHUB_SHA"] + "\n\n" + match.group(1))
+          PY
           tag="v$VERSION"
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
-          gh release create "$tag" --verify-tag --draft --prerelease --title "Volsift $VERSION (development preview)" --notes "Development preview; not Developer ID signed or Apple notarized. Source: $GITHUB_SHA" dist/*
+          gh release create "$tag" --verify-tag --draft --prerelease --title "Volsift $VERSION (development preview)" --notes-file release-notes.md dist/*
           gh release download "$tag" --dir verified
           diff -r dist verified
-          (cd verified && sha256sum -c SHA256SUMS)
+          bash .github/scripts/verify-development-assets.sh verified
           gh release edit "$tag" --draft=false
-          test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == true')" = true
+          test "$(gh release view "$tag" --json tagName,isDraft,isPrerelease --jq '.tagName == "'"$tag"'" and .isDraft == false and .isPrerelease == true')" = true
           gh release download "$tag" --dir published
           diff -r dist published
-          (cd published && sha256sum -c SHA256SUMS)
+          bash .github/scripts/verify-development-assets.sh published

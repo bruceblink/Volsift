@@ -43,15 +43,33 @@ class ReleaseGateTests(unittest.TestCase):
     def command(self, args, **kwargs):
         return self.tags if "/tags?" in args[3] else self.releases
 
-    def execute(self):
+    def execute(self, mode="manual"):
         with patch.dict(os.environ,self.env,clear=True), patch.object(gate,"api",side_effect=self.api), patch.object(subprocess,"check_output",side_effect=self.command):
-            gate.main()
+            gate.main(mode)
 
     def reject(self):
         with self.assertRaises(SystemExit):
             self.execute()
 
     def test_success(self): self.execute()
+    def test_same_run_success(self):
+        self.env.update(NATIVE_ACCEPTED_SHA="abc", CLEANUP_ACCEPTED_SHA="abc")
+        self.missing=True
+        self.execute("same-run")
+    def test_same_run_missing_proof(self):
+        with self.assertRaises(SystemExit):
+            self.execute("same-run")
+    def test_same_run_wrong_cleanup_sha(self):
+        self.env.update(NATIVE_ACCEPTED_SHA="abc", CLEANUP_ACCEPTED_SHA="old")
+        with self.assertRaises(SystemExit):
+            self.execute("same-run")
+    def test_same_run_wrong_native_sha(self):
+        self.env.update(NATIVE_ACCEPTED_SHA="old", CLEANUP_ACCEPTED_SHA="abc")
+        with self.assertRaises(SystemExit):
+            self.execute("same-run")
+    def test_preflight_does_not_require_ci(self):
+        self.missing=True
+        self.execute("preflight")
     def test_wrong_branch(self):
         self.env["GITHUB_REF"]="refs/heads/other"
         self.reject()

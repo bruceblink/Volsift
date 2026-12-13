@@ -1,4 +1,5 @@
 """Fail closed unless the exact main commit has passed both macOS gates."""
+import argparse
 import json
 import os
 import pathlib
@@ -13,7 +14,7 @@ def require(condition, message):
     if not condition:
         raise SystemExit(message)
 
-def main():
+def main(mode="manual"):
     version = os.environ["VERSION"]
     sha = os.environ["GITHUB_SHA"]
     repo = os.environ["GITHUB_REPOSITORY"]
@@ -34,6 +35,13 @@ def main():
     refs = subprocess.check_output(["gh", "api", "--paginate", f"{prefix}/tags?per_page=100", "--jq", ".[].name"], text=True).splitlines()
     releases = subprocess.check_output(["gh", "api", "--paginate", f"{prefix}/releases?per_page=100", "--jq", ".[].tag_name"], text=True).splitlines()
     require(f"v{version}" not in refs + releases, "version already allocated")
+    if mode == "preflight":
+        return
+    if mode == "same-run":
+        require(os.environ.get("NATIVE_ACCEPTED_SHA") == sha, "native acceptance SHA missing or mismatched")
+        require(os.environ.get("CLEANUP_ACCEPTED_SHA") == sha, "cleanup acceptance SHA missing or mismatched")
+        return
+    require(mode == "manual", "unknown acceptance mode")
     for workflow, job in [
         ("p1-s4-native-acceptance.yml", "macOS native build and regression"),
         ("p4-b1-cleanup-contract.yml", "P4-B1 portable contract (macos-15)"),
@@ -48,4 +56,6 @@ def main():
         print(f"Verified {workflow}: {run['id']} / {matches[0]['id']}")
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=("manual", "preflight", "same-run"), default="manual")
+    main(parser.parse_args().mode)

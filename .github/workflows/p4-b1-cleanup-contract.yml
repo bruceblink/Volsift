@@ -16,6 +16,7 @@ on:
       - 'crates/diskloom-core/**'
       - 'crates/diskloom-scanner/**'
       - 'crates/diskloom-rules/**'
+      - '.github/release-request.toml'
       - 'Cargo.toml'
       - '**/Cargo.toml'
       - 'Cargo.lock'
@@ -25,6 +26,15 @@ on:
       - '.github/actions/**'
       - '.github/scripts/**'
       - '!**/*.md'
+  workflow_call:
+    inputs:
+      platform:
+        type: string
+        default: macos
+    outputs:
+      accepted_sha:
+        description: Exact source accepted by the macOS contract
+        value: ${{ jobs.portable-contract.outputs.accepted_sha }}
   workflow_dispatch:
     inputs:
       platform:
@@ -41,7 +51,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: p4-b1-cleanup-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -51,6 +61,8 @@ env:
 
 jobs:
   portable-contract:
+    outputs:
+      accepted_sha: ${{ steps.accepted.outputs.sha }}
     name: P4-B1 portable contract (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -123,3 +135,7 @@ jobs:
           retention-days: 14
       - name: Record acceptance boundary
         run: echo "Portable authorization preflight and isolated Unix real quarantine/restore, journal and native permission-denial fixtures; no desktop production integration or permission elevation."
+      - name: Record accepted macOS source
+        if: runner.os == 'macOS'
+        id: accepted
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

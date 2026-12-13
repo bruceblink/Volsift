@@ -8,23 +8,24 @@ macOS 14+ 为开发目标，实际发行支持范围以测试证据为准。当�
 
 ## 开发版发行
 
-按 [发布规范](release-policy.md) 完成版本准备 PR 和审查，合并后锁定 main SHA。使用已认证 GitHub CLI：
+按 [发布规范](release-policy.md) 完成独立版本准备 PR，冻结版本与 CHANGELOG。若已获得明确发版授权，可在版本准备 PR 中写入 `.github/release-request.toml`，例如：
 
-```bash
-gh workflow run p1-s4-native-acceptance.yml --ref main -f platform=macos
-gh workflow run p4-b1-cleanup-contract.yml --ref main -f platform=macos
+```toml
+version = "0.1.0"
+publish = true
 ```
 
-核对两个工作流的实际 head SHA 与必验 macOS job 均成功。然后执行候选构建（版本仅为示例，须替换为已准备版本）：
+此文件仅用于已授权的版本准备；合并至 main 后触发完整发行流水线。普通 PR、其他文件变更不触发发布。也可在已认证 GitHub CLI 手动构建候选：
 
 ```bash
 gh workflow run release.yml --ref main -f version=0.1.0 -f publish=false
 ```
 
-下载候选产物，核对 SOURCE_COMMIT、SHA256SUMS、DMG 架构及实际 macOS 安装启动和临时夹具回归。确认无阻塞且明确授权发行后：
+明确发行授权后手动设置 publish=true。两种方式都必须在同一次运行中对最终 main 的精确 SHA 完成原生和清理 CI。候选包由通过真实原生测试的默认 Release 二进制生成，挂载、复制和完整性验收；不重新构建另一份资产用于发布。核对实际工作流、源 SHA、架构、临时夹具验收与 GitHub Pre-release 状态。下载资产后执行：
 
 ```bash
-gh workflow run release.yml --ref main -f version=0.1.0 -f publish=true
+shasum -a 256 -c SHA256SUMS
+cat SOURCE_COMMIT
 ```
 
-发布运行重新构建并校验自身资产，不能以此前候选替代本次校验。GitHub Pre-release 资产包含 DMG、SOURCE_COMMIT、SHA256SUMS。下载后执行 `shasum -a 256 -c SHA256SUMS`。不关闭 Gatekeeper，不声称已签名或公证。失败不重打 Tag 或覆盖资产。商业发行所需签名、公证和正式安装升级流程延期。
+仅支持实际验收架构。不能声明开发包已签名、公证或通过正式安装升级认证；不关闭 Gatekeeper，不对真实用户数据执行验收清理。失败不移动 Tag 或覆盖公开资产。商业发行所需签名、公证和正式安装升级流程延期。
