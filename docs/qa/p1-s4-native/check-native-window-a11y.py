@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import time
 
+from macos_reachability import run_settings_probe, settings_probe_passed
+
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -275,6 +277,9 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                             cmd.append(identifier)
                         if action == "capture":
                             cmd.append(visual_nav or "-")
+                        elif action == "wheel":
+                            require(visual_nav in ("up", "down"), "Invalid native wheel direction")
+                            cmd.append(visual_nav)
                     elif system == "Linux":
                         cmd = ["/usr/bin/python3", str(helper), action, str(proc.pid)]
                         if identifier is not None:
@@ -587,6 +592,35 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                 wait("settings-save", enabled=False)
                 wait("settings-text-scale", f"文字大小 {text_percent}%")
                 capture("08-settings")
+                if system == "Darwin" and requested_size == WINDOW_SIZES[0]:
+                    probe = receipt["settings_reachability"] = {}
+
+                    def capture_settings_position(name, captures):
+                        path = output / f"p7-settings-{name}.png"
+                        for attempt in range(6):
+                            time.sleep(0.35 if attempt == 0 else 0.5)
+                            data = json.loads(command("capture", str(path), "nav-settings"))
+                            raw = path.read_bytes()
+                            validate_capture(data, raw, proc.pid)
+                            digest = hashlib.sha256(raw).hexdigest()
+                            viewport = observed_viewport(output / "desktop.log")
+                            validate_viewport(viewport, requested_size, text_percent,
+                                              initial["scale_factor"])
+                            validate_native_geometry(data, viewport, system)
+                            mismatch = capture_mismatch(data, digest, captures, "nav-settings")
+                            if mismatch is None:
+                                captures.append(dict(data, file=path.name, sha256=digest,
+                                                     rendered_viewport=viewport))
+                                save()
+                                return
+                            probe.setdefault("capture_retries", []).append(
+                                {"position": name, "attempt": attempt + 1, "reason": mismatch})
+                            path.unlink()
+                            save()
+                        raise RuntimeError(f"Settings scroll screenshot did not reach {name}")
+
+                    run_settings_probe(command, proc.pid, text_percent, probe, save,
+                                       capture_settings_position)
                 if text_percent == 200:
                     validate_viewport(observed_viewport(output / "desktop.log"), requested_size, 200,
                                       initial["scale_factor"])
@@ -660,11 +694,14 @@ def run_matrix(binary, helper, output):
                   and child.get("exact_viewport_verified") is True
                   and child.get("scroll_focus_reachability_verified") is True
                   and len(child.get("captures", [])) == 8)
+        if system == "Darwin" and (w, h) == WINDOW_SIZES[0]:
+            passed = passed and settings_probe_passed(child)
         matrix["sizes"].append({
             "requested": [w, h], "receipt": f"{w}x{h}/receipt.json",
             "rendered_viewport": child.get("rendered_viewport"),
             "last_viewport": child.get("last_viewport"),
             "captures": len(child.get("captures", [])),
+            "settings_reachability": child.get("settings_reachability", {}).get("status"),
             "scroll_focus_reachability_verified": child.get("scroll_focus_reachability_verified", False),
             "status": "passed" if passed else "failed",
             "error": failure or (None if passed else "Missing exact-size evidence"),
@@ -686,10 +723,13 @@ def run_matrix(binary, helper, output):
               and child.get("scroll_focus_reachability_verified") is True
               and child.get("text_scale_verified") is True
               and len(child.get("captures", [])) == 8)
+    if system == "Darwin":
+        passed = passed and settings_probe_passed(child)
     matrix["text_scale_200"] = {
         "requested": list(WINDOW_SIZES[0]), "receipt": "text-scale-200/receipt.json",
         "rendered_viewport": child.get("rendered_viewport"),
         "restored_text_viewport": child.get("restored_text_viewport"),
+        "settings_reachability": child.get("settings_reachability", {}).get("status"),
         "captures": len(child.get("captures", [])),
         "status": "passed" if passed else "failed",
         "error": failure or (None if passed else "Missing scaled native evidence"),

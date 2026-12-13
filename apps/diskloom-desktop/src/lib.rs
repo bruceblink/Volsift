@@ -30,6 +30,7 @@ mod render;
 mod scan_state;
 mod semantic_button;
 mod settings;
+mod settings_reveal;
 mod settings_ui;
 pub mod sunburst;
 mod sunburst_chart;
@@ -185,6 +186,7 @@ pub struct DiskloomApp {
     scan_entry_limit: usize,
     include_hidden: bool,
     settings: settings::SettingsState,
+    settings_reveal: settings_reveal::SettingsReveal,
     clear_activity_confirm: Option<Uuid>,
 }
 
@@ -241,6 +243,7 @@ impl DiskloomApp {
             scan_entry_limit: 200_000,
             include_hidden: true,
             settings: settings::SettingsState::default(),
+            settings_reveal: settings_reveal::SettingsReveal::default(),
             clear_activity_confirm: None,
         };
         #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]

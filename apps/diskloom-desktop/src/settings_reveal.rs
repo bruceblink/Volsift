@@ -1,0 +1,255 @@
+//! Reveal settings controls on actual GPUI focus transitions.
+use gpui_kit::{
+    Bounds, Context, Div, FocusHandle, ParentElement, Pixels, Point, ScrollHandle, Styled,
+    Subscription, Window, component::button::Button, div, px,
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
+
+use super::DiskloomApp;
+
+/// Measurements are recorded during layout, whether or not the control has
+/// focus. A focus-only frame may reuse the view's cached layout.
+#[derive(Clone, Copy)]
+struct Measurement {
+    viewport: Bounds<Pixels>,
+    target: Bounds<Pixels>,
+    offset: Point<Pixels>,
+    max: Pixels,
+}
+
+impl Measurement {
+    fn next(
+        self,
+        viewport: Bounds<Pixels>,
+        offset: Point<Pixels>,
+        max: Pixels,
+    ) -> Option<Point<Pixels>> {
+        if self.viewport != viewport || self.offset != offset || self.max != max {
+            return None;
+        }
+        let mut position = self.offset;
+        position.y = revealed_offset(self.viewport, self.target, self.offset.y, self.max);
+        ((position.y - self.offset.y).abs() > px(0.5)).then_some(position)
+    }
+}
+
+struct Target {
+    focus: FocusHandle,
+    measurement: Rc<Cell<Option<Measurement>>>,
+    subscription: Option<Subscription>,
+}
+
+#[derive(Default)]
+pub(super) struct SettingsReveal {
+    pub(super) scroll: ScrollHandle,
+    targets: RefCell<HashMap<String, Target>>,
+}
+
+/// Minimal vertical displacement using bounds from the same prepaint.
+fn revealed_offset(
+    viewport: Bounds<Pixels>,
+    target: Bounds<Pixels>,
+    offset: Pixels,
+    max: Pixels,
+) -> Pixels {
+    if viewport.size.height <= px(0.) || target.size.height <= px(0.) {
+        return offset;
+    }
+    let delta = if target.size.height > viewport.size.height || target.top() < viewport.top() {
+        viewport.top() - target.top()
+    } else if target.bottom() > viewport.bottom() {
+        viewport.bottom() - target.bottom()
+    } else {
+        px(0.)
+    };
+    (offset + delta).clamp(-max.max(px(0.)), px(0.))
+}
+
+impl SettingsReveal {
+    pub(super) fn leave(&self) {
+        // Dropping subscriptions also releases the former page's listeners.
+        self.targets.borrow_mut().clear();
+    }
+
+    pub(super) fn button(
+        &self,
+        id: &str,
+        button: Button,
+        in_scroll: bool,
+        cx: &mut Context<DiskloomApp>,
+    ) -> Div {
+        let (focus, measurement) = {
+            let mut targets = self.targets.borrow_mut();
+            let target = targets.entry(id.to_owned()).or_insert_with(|| Target {
+                focus: cx.focus_handle(),
+                measurement: Rc::new(Cell::new(None)),
+                subscription: None,
+            });
+            (target.focus.clone(), Rc::clone(&target.measurement))
+        };
+        let scroll = self.scroll.clone();
+        // This layout wrapper adds neither a tab stop nor an AX control.
+        div()
+            .min_w(px(0.))
+            .child(button.track_focus(&focus))
+            .on_children_prepainted(move |bounds, _, _| {
+                let measured = if in_scroll && bounds.len() == 1 {
+                    Some(Measurement {
+                        viewport: scroll.bounds(),
+                        target: bounds[0],
+                        offset: scroll.offset(),
+                        max: scroll.max_offset().y,
+                    })
+                } else {
+                    None
+                };
+                measurement.set(measured);
+            })
+    }
+
+    /// Register once per live handle, after the settings content has been
+    /// constructed. Focus-only frames need not re-run the layout callback.
+    pub(super) fn bind(&self, window: &mut Window, cx: &mut Context<DiskloomApp>) {
+        let app = cx.weak_entity();
+        for (id, target) in self.targets.borrow_mut().iter_mut() {
+            if target.subscription.is_some() {
+                continue;
+            }
+            let focus = target.focus.clone();
+            let listener_focus = focus.clone();
+            let measurement = Rc::clone(&target.measurement);
+            let scroll = self.scroll.clone();
+            let app = app.clone();
+            let id = id.clone();
+            target.subscription = Some(window.on_focus_in(&focus, cx, move |window, cx| {
+                let focus = listener_focus.clone();
+                let scroll = scroll.clone();
+                let app = app.clone();
+                let id = id.clone();
+                let measured = measurement.get();
+                // Focus listeners run during DrawPhase::Focus. Refresh is
+                // suppressed there; defer the actual change until drawing ends.
+                window.defer(cx, move |window, cx| {
+                    let Some(app) = app.upgrade() else {
+                        return;
+                    };
+                    if app.read(cx).active_page != "settings" || !focus.is_focused(window) {
+                        return;
+                    }
+                    let next = measured.and_then(|m| {
+                        m.next(scroll.bounds(), scroll.offset(), scroll.max_offset().y)
+                    });
+                    #[cfg(feature = "ui-acceptance")]
+                    if super::semantic_button::trace_enabled() {
+                        eprintln!(
+                            "P7_SETTINGS_REVEAL id={id} measured={} current_y={:?} next_y={:?}",
+                            measured.is_some(),
+                            scroll.offset().y,
+                            next.map(|p| p.y),
+                        );
+                    }
+                    #[cfg(not(feature = "ui-acceptance"))]
+                    let _ = &id;
+                    // If a newer scroll or layout intervened, do not overwrite
+                    // it. A focus event is a one-shot, not a persistent lock.
+                    let Some(position) = next else {
+                        return;
+                    };
+                    scroll.set_offset(position);
+                    app.update(cx, |_, cx| cx.notify());
+                    window.refresh();
+                    // Use the established macOS native-frame publication path
+                    // after entity effects, not an extra synthetic input event.
+                    #[cfg(target_os = "macos")]
+                    {
+                        let app = app.downgrade();
+                        window.defer(cx, move |window, cx| {
+                            let Some(app) = app.upgrade() else {
+                                return;
+                            };
+                            if app.read(cx).active_page == "settings" && focus.is_focused(window) {
+                                super::semantic_button::refresh_native_frame(window, cx);
+                            }
+                        });
+                    }
+                });
+            }));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{point, size};
+
+    fn rect(top: f32, height: f32) -> Bounds<Pixels> {
+        Bounds {
+            origin: point(px(0.), px(top)),
+            size: size(px(100.), px(height)),
+        }
+    }
+
+    #[test]
+    fn reveal_visible_and_clipped_controls() {
+        let viewport = rect(100., 300.);
+        assert_eq!(
+            revealed_offset(viewport, rect(150., 40.), px(-100.), px(900.)),
+            px(-100.)
+        );
+        assert_eq!(
+            revealed_offset(viewport, rect(380., 40.), px(-100.), px(900.)),
+            px(-120.)
+        );
+        assert_eq!(
+            revealed_offset(viewport, rect(80., 40.), px(-100.), px(900.)),
+            px(-80.)
+        );
+    }
+
+    #[test]
+    fn focus_reveal_does_not_overwrite_new_scroll_or_layout() {
+        let viewport = rect(100., 300.);
+        let offset = point(px(0.), px(-100.));
+        let max = px(900.);
+        let measured = Measurement {
+            viewport,
+            target: rect(380., 40.),
+            offset,
+            max,
+        };
+        assert_eq!(
+            measured.next(viewport, offset, max),
+            Some(point(px(0.), px(-120.)))
+        );
+        assert_eq!(measured.next(viewport, point(px(0.), px(-90.)), max), None);
+        assert_eq!(measured.next(rect(100., 280.), offset, max), None);
+        assert_eq!(measured.next(viewport, offset, px(800.)), None);
+        let visible = Measurement {
+            target: rect(150., 40.),
+            ..measured
+        };
+        assert_eq!(visible.next(viewport, offset, max), None);
+    }
+
+    #[test]
+    fn reveal_clamps_to_actual_scroll_extent() {
+        let viewport = rect(100., 300.);
+        assert_eq!(
+            revealed_offset(viewport, rect(500., 50.), px(-850.), px(900.)),
+            px(-900.)
+        );
+        assert_eq!(
+            revealed_offset(viewport, rect(50., 40.), px(-20.), px(900.)),
+            px(0.)
+        );
+        assert_eq!(
+            revealed_offset(viewport, rect(200., 450.), px(-100.), px(900.)),
+            px(-200.)
+        );
+    }
+}
