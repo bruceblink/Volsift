@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 import macos_reachability as reach
+import macos_detail_reachability as detail
 
 
 class FakeNative:
@@ -220,6 +221,103 @@ class ReachabilityTests(unittest.TestCase):
             change(damaged["settings_reachability"])
             self.assertFalse(reach.settings_probe_passed(damaged))
         self.assertFalse(reach.settings_probe_passed({"requested_text_scale": 200}))
+
+
+class FakeDetail:
+    pid = 42
+
+    def __init__(self, percent, key_moves=True):
+        self.percent = percent
+        self.key_moves = key_moves
+        self.focused = ""
+        self.calls = []
+        h = 40 * percent // 100
+        self.data = {
+            "pid": self.pid, "coordinate_space": "macOS AX screen points",
+            "window_state": {"pid": self.pid, "frontmost_pid": self.pid,
+                             "application_active": True, "window_focused": True},
+            "window_bounds": [100, 100, 980, 640],
+            "nodes": [
+                {"id": detail.SHEET, "bounds": [410, 200, 650, 900]},
+                {"id": detail.ACTIONS, "bounds": [420, 620, 620, 100]},
+                {"id": detail.CLOSE, "enabled": True, "bounds": [430, 630, 180, h]},
+                {"id": detail.COPY, "enabled": True, "bounds": [620, 630, 260, h]},
+            ],
+        }
+
+    def command(self, action, ident=None):
+        self.calls.append((action, ident))
+        if action == "reachability-list":
+            return json.dumps(dict(self.data, focused_id=self.focused))
+        if action == "seed-focus":
+            self.focused = ident
+            return "seeded"
+        if action == "key":
+            if self.key_moves:
+                self.focused = detail.COPY if ident == "tab" else detail.CLOSE
+            return "keyed"
+        raise AssertionError(action)
+
+
+class DetailActionsTests(unittest.TestCase):
+    def run_case(self, native, probe):
+        clock = itertools.count(step=10)
+        with mock.patch.object(detail.time, "monotonic", side_effect=lambda: next(clock)), \
+                mock.patch.object(detail.time, "sleep"):
+            detail.run_detail_actions_probe(native.command, native.pid, native.percent,
+                                            probe, lambda: None)
+
+    def test_exact_bidirectional_focus_in_both_scales(self):
+        for percent in (100, 200):
+            with self.subTest(percent=percent):
+                native = FakeDetail(percent)
+                probe = {}
+                self.run_case(native, probe)
+                self.assertTrue(detail.detail_actions_probe_passed(
+                    {"requested_text_scale": percent, "detail_actions_reachability": probe}))
+                self.assertEqual([call for call in native.calls if call[0] != "reachability-list"],
+                                 [("seed-focus", detail.CLOSE), ("key", "tab"), ("key", "shift-tab")])
+
+    def test_posted_only_tab_rejected_without_retry(self):
+        native = FakeDetail(200, key_moves=False)
+        probe = {}
+        with self.assertRaisesRegex(RuntimeError, "Expected fully visible detail focus"):
+            self.run_case(native, probe)
+        self.assertEqual(native.calls.count(("key", "tab")), 1)
+        self.assertEqual(probe["status"], "failed")
+
+    def test_offscreen_overlap_and_disabled_actions_rejected(self):
+        for changes in ({"bounds": [620, 700, 260, 80]},
+                        {"bounds": [600, 630, 260, 80]},
+                        {"enabled": False}):
+            native = FakeDetail(200)
+            reach.node(native.data, detail.COPY).update(changes)
+            with self.subTest(changes=changes), self.assertRaises(RuntimeError):
+                self.run_case(native, {})
+
+    def test_foreground_and_exact_window_required(self):
+        for changes in ({"pid": 99}, {"window_bounds": [100, 100, 800, 640]},
+                        {"window_state": {"pid": 42, "frontmost_pid": 99,
+                                          "application_active": True, "window_focused": True}}):
+            native = FakeDetail(200)
+            native.data.update(changes)
+            with self.subTest(changes=changes), self.assertRaises(RuntimeError):
+                self.run_case(native, {})
+
+    def test_receipt_tampering_rejected(self):
+        native = FakeDetail(200)
+        probe = {}
+        self.run_case(native, probe)
+        child = {"requested_text_scale": 200, "detail_actions_reachability": probe}
+        for change in (
+            lambda p: p["focus"].pop(),
+            lambda p: p["focus"][1].update(observed_focus_id=detail.CLOSE),
+            lambda p: p["focus"][1]["buttons"].update({detail.COPY: [620, 710, 260, 80]}),
+            lambda p: p["focus"][1].update(actions_bounds=[420, 610, 620, 100]),
+        ):
+            damaged = copy.deepcopy(child)
+            change(damaged["detail_actions_reachability"])
+            self.assertFalse(detail.detail_actions_probe_passed(damaged))
 
 
 if __name__ == "__main__":
