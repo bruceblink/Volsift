@@ -188,12 +188,19 @@ jobs:
           pathlib.Path("release-notes.md").write_text("Development preview; ad-hoc integrity signing only, not Developer ID signed or Apple notarized. macOS only; use disposable test directories. Source: " + os.environ["GITHUB_SHA"] + "\n\n" + match.group(1) + "\n\n" + pathlib.Path("launch-receipt.txt").read_text())
           PY
           tag="v$VERSION"
+          # Check again immediately before the first remote mutation.
+          python3 .github/scripts/release-check.py --mode current-main
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          # Ref creation and main comparison are separate API requests.
+          # If main moved meanwhile, retain the Tag and stop before disclosure.
+          python3 .github/scripts/release-check.py --mode current-main
           gh release create "$tag" --verify-tag --draft --prerelease --title "Volsift $VERSION (development preview)" --notes-file release-notes.md dist/*
           gh release download "$tag" --dir verified
           diff -r dist verified
           bash .github/scripts/verify-development-assets.sh verified
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          python3 .github/scripts/release-check.py --mode current-main
           gh release edit "$tag" --draft=false
           test "$(gh release view "$tag" --json tagName,isDraft,isPrerelease --jq '.tagName == "'"$tag"'" and .isDraft == false and .isPrerelease == true')" = true
           gh release download "$tag" --dir published

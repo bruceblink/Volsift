@@ -146,6 +146,15 @@ class RoutingTests(unittest.TestCase):
         self.assertFalse(section(self.texts[CONTRACT], "push"))
         self.assertEqual(paths(self.texts[RELEASE], "push"), [".github/release-request.toml"])
 
+    def test_release_mutations_are_guarded_by_current_main(self):
+        lines = [line.strip() for line in self.texts[RELEASE].splitlines()]
+        mutations = [index for index, line in enumerate(lines)
+                     if line.startswith(('gh api "repos/$GITHUB_REPOSITORY/git/refs" -f',
+                                         'gh release create "$tag"', 'gh release edit "$tag" --draft=false'))]
+        self.assertEqual(len(mutations), 3)
+        for index in mutations:
+            self.assertEqual(lines[index - 1], "python3 .github/scripts/release-check.py --mode current-main")
+
     def test_manual_and_full_release_gates_remain(self):
         for name in (NATIVE, CONTRACT):
             self.assertTrue(section(self.texts[name], "workflow_call"))

@@ -23,6 +23,9 @@ def require(condition, message):
 def api(path):
     return json.loads(subprocess.check_output(["gh", "api", path], text=True))
 
+def require_current_main(root, sha):
+    require(api(root + "/git/ref/heads/main")["object"]["sha"] == sha, "main moved")
+
 def receipt_fields(body):
     fields = {}
     for line in body.splitlines():
@@ -92,7 +95,9 @@ def main():
                          + r"/(?:issues|pull)/[1-9][0-9]*#issuecomment-([1-9][0-9]*)", url, re.I)
     require(match, "same-repository issue or PR receipt comment required")
     root = "repos/" + repo
-    fields = validate_receipt(api(root + "/issues/comments/" + match.group(1)), url, run_id, sha)
+    require_current_main(root, sha)
+    receipt_path = root + "/issues/comments/" + match.group(1)
+    fields = validate_receipt(api(receipt_path), url, run_id, sha)
     def inspect():
         return verify_candidate(
             api(root + "/actions/runs/" + run_id),
@@ -108,6 +113,9 @@ def main():
     subprocess.run(["bash", ".github/scripts/verify-development-assets.sh", str(dest)], check=True)
     check_download(dest, fields, version)
     require(inspect() == artifact_id, "candidate artifact changed during download")
+    require(validate_receipt(api(receipt_path), url, run_id, sha) == fields,
+            "real-Mac receipt changed during download")
+    require_current_main(root, sha)
     report = (
         "Candidate run: https://github.com/" + repo + "/actions/runs/" + run_id + "\n"
         "Candidate artifact ID: " + str(artifact_id) + "\n"
