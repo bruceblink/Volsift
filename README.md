@@ -9,6 +9,9 @@ Volsift 是一个本地优先的跨平台磁盘空间分析工具。通过目录
 - [项目仓库](https://github.com/bruceblink/Volsift)
 - [开发路线图](docs/prototype-feature-roadmap.md)
 - [产品身份与迁移](docs/product-identity.md)
+- [变更日志](CHANGELOG.md)
+- [macOS 构建与部署手册](docs/deployment.md)
+- [Release 发布规范](docs/release-policy.md)
 
 本项目采用独立实现，不复制或整合其他磁盘工具的受限源码、资源或品牌。原开发名为 Diskloom；正式商标及 Apple App ID 注册仍待核验。
 
@@ -67,6 +70,12 @@ GUI 通过后台扫描服务获取报告。P4 同卷隔离、受控恢复及 mac
 
 自 2026-12-12 起，常规 PR 自动运行 macOS 原生验收及完整清理安全契约；Linux 和 Windows 不再默认消耗 CI 运行资源。两套 GitHub Actions 工作流的手动运行入口均提供 platform 参数（macos、linux、windows、all），默认 macos。其他平台的失败与未运行项目仍单独记录；任何影响 macOS 或共享正确性、安全契约的缺陷仍须修复。签名、公证与发行另行验收。
 
+## 版本与发布状态
+
+Cargo 工作区当前版本为 `0.1.0`，属于未正式发行的开发版本。`CHANGELOG.md` 的 `Unreleased` 记录已合入主线的变更，不等同于已发布版本。P7 第四轮 macOS 原生验收已完成；第五轮设置页滚动及 Tab 键可达性 PR #67 尚未完成原生验收（清理安全契约通过，原生交互失败）。第六轮极端路径、完整发布构建和签名、公证验收仍待完成。
+
+正式发行必须先完成独立版本准备 PR，合并后对同一 `main` 提交运行全部必验 macOS CI 并记录实际成功任务，完成安装包候选验收，然后创建并验证签名 Tag `vMAJOR.MINOR.PATCH`。GitHub Release 先保持草稿，核验下载资产、摘要、Developer ID 签名和 Apple 公证，再公开。当前不提供容器镜像；若未来增加镜像，须另验不可变 digest、签名和来源。详见 [Release 发布规范](docs/release-policy.md) 与 [macOS 构建与部署手册](docs/deployment.md)。
+
 ## GPUI Kit 版本
 
 桌面层使用 `gpui-kit 0.11.0`，由 GPUI Kit 提供 GPUI、平台和组件库依赖。界面状态与扫描核心保持独立，当前已接入后台扫描、平台目录选择和卷级容量读取。
@@ -115,7 +124,7 @@ packaging/macos/build-debug-app.sh --open
 
 ## macOS 独立分发
 
-Volsift 不上架 Mac App Store。正式版本使用默认桌面构建，不要求启用 App Sandbox。规划采用独立官网销售、Developer ID Application 签名、Hardened Runtime、Apple 公证和 DMG 分发；后续可接入 FastSpring 支付及 Homebrew Cask 安装。购买平台、证书、签名、公证和发布尚未实施或验收，不属于本次发行策略切换。
+Volsift 不上架 Mac App Store。正式版本使用默认桌面构建，不要求启用 App Sandbox。规划采用独立官网销售、Developer ID Application 签名、Hardened Runtime、Apple 公证和 DMG 分发；后续可接入 FastSpring 支付及 Homebrew Cask 安装。购买平台、正式发行打包自动化、签名凭据、公证和发布尚未验收；当前命令只构建二进制，不生成可发行安装包。发行步骤及阻塞条件见 [macOS 构建与部署手册](docs/deployment.md)。
 
 ```bash
 cargo build --locked --release -p diskloom-desktop --no-default-features
