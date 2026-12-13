@@ -75,7 +75,7 @@ codesign -dv --verbose=4 "$app"
 # 仅在独立、干净输出目录构造 DMG；不覆盖旧候选。
 out=$(mktemp -d)
 dmg="$out/Volsift-$version-macos-$ARCH.dmg"
-hdiutil create -volname Volsift -srcfolder "$app" -format UDZO "$dmg"
+hdiutil create -volname Volsift -srcfolder "$stage" -format UDZO "$dmg"
 codesign --timestamp --sign "$SIGN_IDENTITY" "$dmg"
 codesign --verify --strict --verbose=2 "$dmg"
 xcrun notarytool submit "$dmg" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json
@@ -99,7 +99,7 @@ hdiutil attach -readonly -nobrowse "$dmg"
 (cd "$out" && shasum -a 256 -c SHA256SUMS)
 ```
 
-正式发行前补齐可复现构建记录、SBOM 及来源证明的生成和验证。未完成打包/签名/公证/实际安装验收时，不创建正式 Tag。
+正式发行前补齐 CLI 版本输出、可复现构建记录、SBOM 及来源证明的生成和验证；当前 CLI 源码尚无显式版本参数。生成最终 SHA256SUMS 时必须覆盖除摘要清单本身外的全部冻结发行资产（DMG、SBOM、来源及独立签名材料），不能只保留上面用于候选包检查的 DMG 摘要。未完成打包/签名/公证/实际安装验收时，不创建正式 Tag。
 
 ## 4. 正式 Tag 与 GitHub Release
 
@@ -119,7 +119,7 @@ git push origin "refs/tags/$tag"
 git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}"
 ```
 
-确认签名来自预期可信发布者，远端解引用 SHA 完全匹配。先创建草稿，显式要求 Tag 已存在，并上传冻结的候选资产。下列 NOTES_FILE、SBOM_FILE、PROVENANCE_FILE 指向已核验的实际文件；签名材料按发布规范一并上传。没有这些文件时停止。
+确认签名来自预期可信发布者，远端 Tag 对象 SHA 等于本地 `git rev-parse "$tag"`，远端解引用 SHA 等于已验收的源 SHA。先创建草稿，显式要求 Tag 已存在，并上传冻结的候选资产。下列 NOTES_FILE、SBOM_FILE、PROVENANCE_FILE 指向已核验的实际文件；签名材料按发布规范一并上传。没有这些文件时停止。
 
 ```bash
 gh release create "$tag" --verify-tag --draft --title "Volsift $version" \
@@ -130,7 +130,7 @@ gh release download "$tag" --dir "$download"
 (cd "$download" && shasum -a 256 -c SHA256SUMS)
 ```
 
-核对完整资产集合及所有资产的冻结摘要（包括 SBOM、来源和签名材料）、大小、签名及实际 DMG 公证。所有架构均需验收。核验 Release 与已签名 Tag、源 SHA、发布说明一致；通过后才执行 `gh release edit "$tag" --draft=false`。公开后从普通下载路径在新目录重新下载，复验摘要、签名、公证和 Release 元数据，归档证据。当前无 OCI 镜像，因此无需镜像部署；未来若增加容器，先完成候选 digest 烟测、签名、SBOM 和来源验证后才公开同一 digest。禁止以重新打 Tag 或覆盖公开资产修复失败。
+核对完整资产集合（包括 SHA256SUMS 自身的独立记录）及所有资产的冻结摘要（包括 SBOM、来源和签名材料）、大小、签名及实际 DMG 公证。所有架构均需验收。核验 Release 与已签名 Tag、源 SHA、发布说明一致；通过后才执行 `gh release edit "$tag" --draft=false`。公开后从普通下载路径在新目录重新下载，复验摘要、签名、公证和 Release 元数据，归档证据。当前无 OCI 镜像，因此无需镜像部署；未来若增加容器，先完成候选 digest 烟测、签名、SBOM 和来源验证后才公开同一 digest。禁止以重新打 Tag 或覆盖公开资产修复失败。
 
 安装与升级：仅通过已经公开且核验的 GitHub Release 或与其摘要一致的独立官网资产安装。当前无此类资产。安装前核对版本及 SHA-256；升级不自动删除设置、扫描授权或清理收据。卸载仅删除用户明确选择的应用包，收据与隔离区保留供用户独立处理，不提供自动永久清理命令。
 
