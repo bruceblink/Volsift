@@ -12,6 +12,7 @@ import tempfile
 import time
 
 from macos_reachability import run_settings_probe, settings_probe_passed
+from macos_detail_reachability import run_detail_actions_probe, detail_actions_probe_passed
 
 def require(condition, message):
     if not condition:
@@ -550,6 +551,9 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                 wait("finding-detail-sheet", "发现项详情")
                 wait("sheet-copy-path", enabled=True)
                 capture("05-finding-detail")
+                if system == "Darwin" and requested_size == WINDOW_SIZES[0]:
+                    probe = receipt["detail_actions_reachability"] = {}
+                    run_detail_actions_probe(command, proc.pid, text_percent, probe, save)
                 invoke("close-finding-detail")
                 wait("finding-detail-sheet", absent=True)
                 wait_focus(primary)
@@ -695,13 +699,14 @@ def run_matrix(binary, helper, output):
                   and child.get("scroll_focus_reachability_verified") is True
                   and len(child.get("captures", [])) == 8)
         if system == "Darwin" and (w, h) == WINDOW_SIZES[0]:
-            passed = passed and settings_probe_passed(child)
+            passed = passed and settings_probe_passed(child) and detail_actions_probe_passed(child)
         matrix["sizes"].append({
             "requested": [w, h], "receipt": f"{w}x{h}/receipt.json",
             "rendered_viewport": child.get("rendered_viewport"),
             "last_viewport": child.get("last_viewport"),
             "captures": len(child.get("captures", [])),
             "settings_reachability": child.get("settings_reachability", {}).get("status"),
+            "detail_actions_reachability": child.get("detail_actions_reachability", {}).get("status"),
             "scroll_focus_reachability_verified": child.get("scroll_focus_reachability_verified", False),
             "status": "passed" if passed else "failed",
             "error": failure or (None if passed else "Missing exact-size evidence"),
@@ -724,12 +729,13 @@ def run_matrix(binary, helper, output):
               and child.get("text_scale_verified") is True
               and len(child.get("captures", [])) == 8)
     if system == "Darwin":
-        passed = passed and settings_probe_passed(child)
+        passed = passed and settings_probe_passed(child) and detail_actions_probe_passed(child)
     matrix["text_scale_200"] = {
         "requested": list(WINDOW_SIZES[0]), "receipt": "text-scale-200/receipt.json",
         "rendered_viewport": child.get("rendered_viewport"),
         "restored_text_viewport": child.get("restored_text_viewport"),
         "settings_reachability": child.get("settings_reachability", {}).get("status"),
+        "detail_actions_reachability": child.get("detail_actions_reachability", {}).get("status"),
         "captures": len(child.get("captures", [])),
         "status": "passed" if passed else "failed",
         "error": failure or (None if passed else "Missing scaled native evidence"),

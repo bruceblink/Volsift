@@ -584,16 +584,21 @@ impl DiskloomApp {
                             cx,
                         );
                     })
-                    .child(
-                        finding_card(&finding, "sheet", index, false)
-                            .id("finding-detail-sheet")
+                    .footer(
+                        h_flex()
+                            .id("finding-detail-actions")
                             .role(Role::Group)
-                            .accessibility_id("finding-detail-sheet")
-                            .aria_label("发现项详情")
+                            .accessibility_id("finding-detail-actions")
+                            .aria_label("详情操作")
+                            .w_full()
+                            .min_w(px(0.0))
+                            .flex_shrink_0()
+                            .flex_wrap()
+                            .gap(px(8.0))
                             .child(
                                 Button::new("close-finding-detail")
                                     .accessibility_id("close-finding-detail")
-                                    .ghost()
+                                    .secondary()
                                     .h(super::visual::control_height(40.0))
                                     .label("关闭详情")
                                     .semantic_click(true, move |_, window, cx| {
@@ -609,7 +614,17 @@ impl DiskloomApp {
                                         });
                                     }),
                             )
-                            .child(copy_path_button("sheet-copy-path".to_owned(), &finding))
+                            .child(
+                                copy_path_button("sheet-copy-path".to_owned(), &finding)
+                                    .secondary(),
+                            ),
+                    )
+                    .child(
+                        finding_card(&finding, "sheet", index, false)
+                            .id("finding-detail-sheet")
+                            .role(Role::Group)
+                            .accessibility_id("finding-detail-sheet")
+                            .aria_label("发现项详情")
                             .child(
                                 div()
                                     .text_color(muted())

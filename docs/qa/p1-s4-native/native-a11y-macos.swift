@@ -433,7 +433,12 @@ func visit(_ element: AXUIElement, _ depth: Int) {
 visit(windows[0], 0)
 if args[1] == "seed-focus" {
     // Setup only. Never use AX focus to stand in for a Tab event.
-    guard args.count == 4, wanted == "nav-overview", matches.count == 1,
+    // The drawer seed is restricted to the active disposable hosted fixture
+    // and the explicitly identified action area. It is not a keyboard result.
+    let drawerSeed = hosted && wanted == "close-finding-detail" &&
+        nodes.filter { ($0["id"] as? String) == "finding-detail-actions" }.count == 1 &&
+        nodes.filter { ($0["id"] as? String) == "finding-detail-sheet" }.count == 1
+    guard args.count == 4, (wanted == "nav-overview" || drawerSeed), matches.count == 1,
           attribute(matches[0], kAXEnabledAttribute) as? Bool != false,
           isFocused(windowState()) else { fail("Invalid native focus seed") }
     var owner: pid_t = 0
