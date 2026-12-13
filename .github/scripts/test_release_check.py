@@ -70,6 +70,23 @@ class ReleaseGateTests(unittest.TestCase):
     def test_preflight_does_not_require_ci(self):
         self.missing=True
         self.execute("preflight")
+    def test_current_main_allows_our_existing_tag(self):
+        self.tags = "v0.1.0\n"
+        self.execute("current-main")
+
+    def test_current_main_rejects_change_after_preflight(self):
+        self.execute("preflight")
+        self.main_sha = "different"
+        with self.assertRaisesRegex(SystemExit, "main moved"):
+            self.execute("current-main")
+
+    def test_preflight_rechecks_main_after_version_listing(self):
+        with patch.dict(os.environ, self.env, clear=True), patch.object(
+            gate, "api", side_effect=[{"object": {"sha": "abc"}}, {"object": {"sha": "different"}}]
+        ), patch.object(subprocess, "check_output", side_effect=self.command):
+            with self.assertRaisesRegex(SystemExit, "main moved"):
+                gate.main("preflight")
+
     def test_wrong_branch(self):
         self.env["GITHUB_REF"]="refs/heads/other"
         self.reject()

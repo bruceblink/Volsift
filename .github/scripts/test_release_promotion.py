@@ -1,9 +1,11 @@
 import hashlib
+import os
 import importlib.util
 import pathlib
 import tempfile
 import unittest
 from copy import deepcopy
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("promotion", pathlib.Path(__file__).with_name("verify-release-candidate.py"))
 gate = importlib.util.module_from_spec(spec)
@@ -110,6 +112,54 @@ class PromotionTests(unittest.TestCase):
             path=pathlib.Path(d)
             (path/"Volsift-0.1.1-macos-arm64.dmg").write_bytes(b"changed")
             with self.assertRaises(SystemExit): gate.check_download(path,self.fields,"0.1.1")
+
+    def test_main_moved_during_candidate_download(self):
+        self.assert_promotion_stops_after_download(main_moved=True)
+
+    def test_receipt_changed_during_candidate_download(self):
+        self.assert_promotion_stops_after_download(main_moved=False)
+
+    def assert_promotion_stops_after_download(self, main_moved):
+        downloaded = False
+        def api(path):
+            if path.endswith("/git/ref/heads/main"):
+                return {"object": {"sha": "new" if downloaded and main_moved else self.sha}}
+            if "/issues/comments/" in path:
+                fields = dict(self.fields)
+                if downloaded and not main_moved:
+                    fields["launch_result"] = "finder-open-and-reopen"
+                return {"html_url": self.url, "author_association": "OWNER",
+                        "body": "\n".join(k + ": " + v for k, v in fields.items())}
+            if path.endswith("/actions/runs/42"):
+                return self.run
+            if path.endswith("/actions/workflows/release.yml"):
+                return {"id": 10}
+            if "/jobs?" in path:
+                return self.jobs
+            if "/artifacts?" in path:
+                return self.artifacts
+            raise AssertionError(path)
+        def run(args, **kwargs):
+            nonlocal downloaded
+            if args[:3] == ["gh", "run", "download"]:
+                dest = pathlib.Path(args[-1])
+                dest.mkdir()
+                (dest / "Volsift-0.1.1-macos-arm64.dmg").write_bytes(b"accepted")
+                downloaded = True
+        env = {"GITHUB_REPOSITORY": self.repo, "GITHUB_SHA": self.sha, "VERSION": "0.1.1",
+               "CANDIDATE_RUN_ID": "42", "TEST_RECEIPT_URL": self.url}
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, env, clear=True), \
+                patch.object(gate, "api", side_effect=api), patch.object(gate.subprocess, "run", side_effect=run):
+            previous = os.getcwd()
+            try:
+                os.chdir(d)
+                reason = "main moved" if main_moved else "receipt changed"
+                with self.assertRaisesRegex(SystemExit, reason):
+                    gate.main()
+                self.assertTrue(downloaded)
+                self.assertFalse(pathlib.Path("launch-receipt.txt").exists())
+            finally:
+                os.chdir(previous)
 
     def test_wrong_architecture(self):
         with tempfile.TemporaryDirectory() as d:
