@@ -1,4 +1,3 @@
-# Explicitly authorized first development preview.
-# Merging this version-preparation PR to main requests release after all gates.
-version = "0.1.0"
-publish = true
+# Build a candidate only. Publication requires a separate actual-Mac receipt.
+version = "0.1.1"
+publish = false

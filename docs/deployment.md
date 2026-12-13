@@ -6,30 +6,62 @@ macOS 14+ 为开发目标，实际发行支持范围以测试证据为准。当�
 
 安装 Xcode Command Line Tools 和 Rust 1.99.1。使用 `cargo build --locked --release -p diskloom-desktop --no-default-features` 编译；使用 `packaging/macos/build-debug-app.sh --open` 启动调试包。真实清理测试仅使用临时夹具，不绕过 TCC、SIP 或文件权限。
 
-## 开发版发行
+## 开发版发行（候选与晋级分离）
 
-按 [发布规范](release-policy.md) 完成独立版本准备 PR，冻结版本与 CHANGELOG。若已获得明确发版授权，可在版本准备 PR 中写入 `.github/release-request.toml`，例如：
+按 [发布规范](release-policy.md) 完成独立版本准备 PR，冻结版本与 CHANGELOG。版本准备只允许候选构建：
 
 ```toml
-version = "0.1.0"
-publish = true
+version = "0.1.1"
+publish = false
 ```
 
-此文件仅用于已授权的版本准备；合并至 main 后触发完整发行流水线。普通 PR、其他文件变更不触发发布。也可在已认证 GitHub CLI 手动构建候选：
+合并后运行完整候选 CI。也可在 main 手动触发：
 
 ```bash
-gh workflow run release.yml --ref main -f version=0.1.0 -f publish=false
+gh workflow run release.yml --ref main -f version=0.1.1 -f publish=false
 ```
 
-明确发行授权后手动设置 publish=true。两种方式都必须在同一次运行中对最终 main 的精确 SHA 完成原生和清理 CI。候选包由通过真实原生测试的默认 Release 二进制生成，挂载、复制和完整性验收；不重新构建另一份资产用于发布。核对实际工作流、源 SHA、架构、临时夹具验收与 GitHub Pre-release 状态。下载资产后执行：
+确认候选运行成功，在该 GitHub Actions 运行的 Artifacts 下载 `development-release` ZIP。使用实际浏览器下载并解压到独立目录，记录运行 ID，检查：
 
 ```bash
 shasum -a 256 -c SHA256SUMS
 cat SOURCE_COMMIT
+sw_vers -productVersion
+uname -m
 ```
 
-仅支持实际验收架构。不能声明开发包已签名、公证或通过正式安装升级认证；不关闭 Gatekeeper，不对真实用户数据执行验收清理。失败不移动 Tag 或覆盖公开资产。商业发行所需签名、公证和正式安装升级流程延期。
+挂载 DMG，从 Finder 将应用复制到 Applications 中的独立测试位置（不覆盖现有安装）。在对应应用包路径检查：
 
+```bash
+codesign --verify --deep --strict --verbose=4 /Applications/Volsift.app
+xattr -p com.apple.quarantine /Applications/Volsift.app
+spctl --assess --type execute --verbose=4 /Applications/Volsift.app
+```
+
+仅在实际路径适用时使用上述命令；完整性失败、无下载隔离证据或“已损坏”时停止并报告。确认来源和摘要后，若只是未识别开发者警告，按 Apple 官方 [安全打开应用说明](https://support.apple.com/zh-cn/102445) 使用系统允许的单应用授权（如系统提供），不得清除 quarantine 或关闭 Gatekeeper。记录首次 Finder 打开、正常退出、再次打开和可丢弃测试目录只读扫描的实际结果。
+
+只有真实测试通过，且有明确发布授权时，维护者才在本仓库 Issue 或 PR 评论提交以下回执字段。下列仅为格式说明，尖括号必须替换为实际测试值，不得伪造：
+
+```text
+candidate_run_id: <候选运行 ID>
+source_sha: <SOURCE_COMMIT>
+dmg_sha256: <实际 DMG SHA-256>
+macos_version: <sw_vers 输出>
+architecture: <uname -m 输出>
+download_quarantine: present
+codesign: passed
+launch_result: <finder-open-and-reopen 或 finder-approved-and-reopen>
+read_only_scan: passed
+```
+
+维护者复制真实回执评论链接后，手动运行：
+
+```bash
+gh workflow run release.yml --ref main -f version=0.1.1 -f publish=true \
+  -f candidate_run_id="$CANDIDATE_RUN_ID" -f test_receipt_url="$TEST_RECEIPT_URL"
+```
+
+晋级从原候选运行下载同一 artifact，再验证摘要与真实回执；不重新构建 DMG。验证失败或 main 移动不创建 Tag。已创建的 Tag 与发行资产不移动、不覆盖。回执代表实际测试者的声明，不代表 Apple 认可发行身份；商业发行仍需签名、公证及正式安装升级验收。
 
 ## v0.1.0 开发预览范围
 
