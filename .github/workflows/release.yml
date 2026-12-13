@@ -1,0 +1,94 @@
+name: Development release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Prepared workspace version (e.g. 0.1.0)'
+        required: true
+        type: string
+      publish:
+        description: 'Publish a GitHub prerelease after verification'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: volsift-development-release
+  cancel-in-progress: false
+jobs:
+  candidate:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate prepared version and exact-main CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: python3 .github/scripts/release-check.py
+      - name: Build development DMG
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.99.1 --profile minimal
+          cargo +1.99.1 build --locked --release -p diskloom-desktop --no-default-features
+          stage=$(mktemp -d)
+          app="$stage/Volsift.app"
+          mkdir -p "$app/Contents/MacOS" dist
+          install -m 755 target/release/volsift-desktop "$app/Contents/MacOS/Volsift"
+          python3 packaging/macos/write-info-plist.py "$app/Contents/Info.plist" "$VERSION"
+          plutil -lint "$app/Contents/Info.plist"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$VERSION"
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "$VERSION"
+          arch=$(uname -m)
+          test "$(lipo -archs "$app/Contents/MacOS/Volsift")" = "$arch"
+          dmg="Volsift-$VERSION-macos-$arch.dmg"
+          hdiutil create -volname Volsift -srcfolder "$stage" -format UDZO "dist/$dmg"
+          hdiutil verify "dist/$dmg"
+          printf '%s\n' "$GITHUB_SHA" > dist/SOURCE_COMMIT
+          (cd dist && shasum -a 256 "$dmg" SOURCE_COMMIT > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: development-release
+          path: dist/
+          if-no-files-found: error
+  publish:
+    if: inputs.publish
+    needs: candidate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: development-release
+          path: dist
+      - name: Recheck gate and publish verified prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/release-check.py
+          (cd dist && sha256sum -c SHA256SUMS)
+          test "$(cat dist/SOURCE_COMMIT)" = "$GITHUB_SHA"
+          tag="v$VERSION"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release create "$tag" --verify-tag --draft --prerelease --title "Volsift $VERSION (development preview)" --notes "Development preview; not Developer ID signed or Apple notarized. Source: $GITHUB_SHA" dist/*
+          gh release download "$tag" --dir verified
+          diff -r dist verified
+          (cd verified && sha256sum -c SHA256SUMS)
+          gh release edit "$tag" --draft=false
+          test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == true')" = true
+          gh release download "$tag" --dir published
+          diff -r dist published
+          (cd published && sha256sum -c SHA256SUMS)

@@ -74,7 +74,7 @@ GUI 通过后台扫描服务获取报告。P4 同卷隔离、受控恢复及 mac
 
 Cargo 工作区当前版本为 `0.1.0`，属于未正式发行的开发版本。`CHANGELOG.md` 的 `Unreleased` 记录已合入主线的变更，不等同于已发布版本。P7 第四轮 macOS 原生验收已完成；第五轮设置页滚动及 Tab 键可达性 PR #67 尚未完成原生验收（清理安全契约通过，原生交互失败）。第六轮极端路径、完整发布构建和签名、公证验收仍待完成。
 
-正式发行必须先完成独立版本准备 PR，合并后对同一 `main` 提交运行全部必验 macOS CI 并记录实际成功任务，完成安装包候选验收，然后创建并验证签名 Tag `vMAJOR.MINOR.PATCH`。GitHub Release 先保持草稿，核验下载资产、摘要、Developer ID 签名和 Apple 公证，再公开。当前不提供容器镜像；若未来增加镜像，须另验不可变 digest、签名和来源。详见 [Release 发布规范](docs/release-policy.md) 与 [macOS 构建与部署手册](docs/deployment.md)。
+正式发行必须先完成独立版本准备 PR，合并后对同一 `main` 提交运行全部必验 macOS CI 并记录实际成功任务，完成开发版安装包候选验收，然后创建并验证 Tag `vMAJOR.MINOR.PATCH`。GitHub Release 先保持草稿，核验下载资产及摘要，再公开为 Pre-release。当前不提供容器镜像；若未来增加镜像，须另验不可变 digest；可信签名和来源证明延期至商业发行。详见 [Release 发布规范](docs/release-policy.md) 与 [macOS 构建与部署手册](docs/deployment.md)。
 
 ## GPUI Kit 版本
 
@@ -157,3 +157,5 @@ cargo test --workspace
 详见 [2026-12-03 Linux 原生 UI 验收](docs/qa/2026-12-03-ui-acceptance.md)。这些历史记录使用原开发名及当时的文件名，保留以供追溯；不代表新身份的真实签名授权、最终视觉或发行验收已经完成。
 
 清理计划与独立复核的本轮证据见 [2026-12-03 P4-A 验收记录](docs/qa/2026-12-03-cleanup-review.md)。该记录区分工程测试、真实 Linux 交互、合成边界场景和未验收平台。
+
+开发阶段发行以 [Release 发布规范](docs/release-policy.md) 为准：可信签名、公证、SBOM 和来源证明不是开发版门禁；商业发行仍须另行验收。
