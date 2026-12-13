@@ -605,7 +605,10 @@ impl DiskloomApp {
                     .child(h_flex().flex_wrap().gap(px(8.0))
                         .children([true, false].map(|include| {
                             let id = if include { "settings-include-hidden" } else { "settings-exclude-hidden" };
-                            Button::new(id).accessibility_id(id).secondary().selected(self.include_hidden == include)
+                            let selected = self.include_hidden == include;
+                            let button = Button::new(id).accessibility_id(id);
+                            let button = if selected { button.primary() } else { button.secondary() };
+                            button.selected(selected)
                                 .disabled(!editable).label(super::settings::hidden_label(include))
                                 .semantic_click(editable, cx.listener(move |this, _, _, cx| { this.set_hidden_policy(include); cx.notify(); }))
                         })))
@@ -669,10 +672,15 @@ impl DiskloomApp {
                     .gap(px(8.0))
                     .children(TextScale::ALL.map(|scale| {
                         let id = format!("settings-text-scale-{}", scale.percent());
-                        Button::new(id.clone())
+                        let button = Button::new(id.clone())
                             .accessibility_id(id)
-                            .accessibility_label(format!("文字大小 {}%", scale.percent()))
-                            .secondary()
+                            .accessibility_label(format!("文字大小 {}%", scale.percent()));
+                        let button = if selected == scale {
+                            button.primary()
+                        } else {
+                            button.secondary()
+                        };
+                        button
                             .selected(selected == scale)
                             .disabled(!editable)
                             .label(format!("{}%", scale.percent()))
