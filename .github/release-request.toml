@@ -1,0 +1,4 @@
+# Explicitly authorized first development preview.
+# Merging this version-preparation PR to main requests release after all gates.
+version = "0.1.0"
+publish = true
