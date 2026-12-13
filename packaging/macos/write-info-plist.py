@@ -18,6 +18,7 @@ def main():
                 "CFBundleDevelopmentRegion": "zh_CN",
                 "CFBundleDisplayName": "Volsift",
                 "CFBundleExecutable": "Volsift",
+                "CFBundleIconFile": "Volsift.icns",
                 "CFBundleIdentifier": "io.github.bruceblink.volsift",
                 "CFBundleInfoDictionaryVersion": "6.0",
                 "CFBundleName": "Volsift",

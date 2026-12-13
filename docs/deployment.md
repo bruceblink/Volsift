@@ -90,3 +90,7 @@ xattr -p com.apple.quarantine /Applications/Volsift.app
 - 删除独立 native main-push 调度。版本准备合并后由 `.github/release-request.toml` 唯一触发候选构建，调用完整两套 macOS 验收（不重复共同默认回归）。手动晋级复用原候选；真实 Mac 回执、摘要和禁止提前 Tag 的门禁不变。
 - 缓存由实际 main 候选或手动 native 运行刷新，不再单独消耗 macOS runner 为 main 缓存预热。依赖更新后的首个 PR 可能出现冷缓存，须据真实耗时评估。
 - CI 路由回归通过才认可触发规则调整。修改 CI 工作流本身另运行轻量发行门禁测试；保留真实安全证据产物及必要的 macOS 安全测试，不以跳过代替通过。
+
+### macOS 应用图标资源
+
+所有应用包构建脚本统一先生成 `Contents/Resources/Volsift.icns`，并由 `CFBundleIconFile` 引用。渲染器无额外依赖；从 16×16 到 1024×1024 的十个 iconset 规格使用 `iconutil` 原生往返解码验证。发行 DMG 在 ad-hoc 签名前写入图标，挂载与安装后核对同一资源，篡改图标的临时副本必须被签名验证拒绝。真实 Finder 和 Dock 显示另作实际 Mac 验收，不以 ICNS 解码等同于首次打开通过。

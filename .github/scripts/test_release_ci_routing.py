@@ -130,6 +130,9 @@ class RoutingTests(unittest.TestCase):
 
     def test_packaging_routing(self):
         self.assert_route(["packaging/macos/build-development-dmg.sh"], [NATIVE, RELEASE])
+        self.assert_route(["packaging/macos/render-app-icon.py"], [NATIVE, RELEASE])
+        self.assert_route(["packaging/macos/build-app-icon.sh"], [NATIVE, RELEASE])
+        self.assert_route([".github/scripts/test_release_app_icon.py"], [RELEASE])
         self.assert_route(["packaging/macos/build-debug-app.sh"], [RELEASE])
         self.assert_route(["packaging/macos/build-mas-candidate.sh"], [RELEASE])
 
