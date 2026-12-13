@@ -82,3 +82,11 @@ xattr -p com.apple.quarantine /Applications/Volsift.app
 仅在明确可信来源、摘要一致且系统提示属于可授权的未识别开发者时，使用 Apple 提供的“隐私与安全性 → 仍要打开”。若签名完整性校验失败，停止使用该安装包。不要关闭 Gatekeeper 或删除 quarantine 属性作为发行验收。可使用仓库的本地调试构建进行开发测试。
 
 修复方向为无证书的应用包级 ad-hoc 签名、打包后封印校验与篡改负测试。CI 在独立副本保留合成 quarantine，记录 spctl 和 syspolicy_check 结果；该诊断不是实际浏览器下载或 Finder 首次启动。Developer ID 签名及公证仍延期，ad-hoc 不提供可信发行者身份。新候选需在实际 Mac 上完成真实下载与首次启动测试，未完成前不宣告修复或创建修复版 Tag。
+
+### CI 触发与重复工作约束
+
+- 普通产品 PR：共享 Rust 源码、Cargo 配置及授权模板触发 macOS 原生和清理契约；清理契约统一承担共享 scanner/core/CLI/access 默认回归，原生保留实际权限拒绝、挂载、桌面、DMG、清理恢复和可访问性验收。独立手动 native 运行仍包含 scanner/core/CLI/access 默认回归。Mac 原生 QA 与清理契约 QA 各自触发所属任务。
+- 仅修改 Release 脚本或晋级逻辑：运行 Ubuntu 发行门禁及路由测试；不因通配 .github/scripts/** 调度两套 macOS CI。纯文档及明确的 Linux/Windows 专属驱动不自动调度 macOS；平台兼容测试仍可手动选择。
+- 删除独立 native main-push 调度。版本准备合并后由 `.github/release-request.toml` 唯一触发候选构建，调用完整两套 macOS 验收（不重复共同默认回归）。手动晋级复用原候选；真实 Mac 回执、摘要和禁止提前 Tag 的门禁不变。
+- 缓存由实际 main 候选或手动 native 运行刷新，不再单独消耗 macOS runner 为 main 缓存预热。依赖更新后的首个 PR 可能出现冷缓存，须据真实耗时评估。
+- CI 路由回归通过才认可触发规则调整。修改 CI 工作流本身另运行轻量发行门禁测试；保留真实安全证据产物及必要的 macOS 安全测试，不以跳过代替通过。

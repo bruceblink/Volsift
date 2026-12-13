@@ -14,3 +14,11 @@
 工作流是发行操作门禁，不是仓库级 Tag 保护规则。禁止从其他路径绕过。商业发行仍须独立验收签名、公证、安装升级及供应链证明。开发预览不等于完整 P7 验收。v0.1.0 已通过托管发行流水线，但用户报告下载后出现“已损坏，无法打开”，此前发行缺少包级签名及 Gatekeeper 路径证据。后续候选必须区分完整性签名、合成 quarantine 下的策略诊断与真实浏览器下载后的 Finder 首次启动验收：合成 quarantine、spctl 拒绝或直接执行 Mach-O 均不能算 Gatekeeper 通过。修复版不得覆盖 v0.1.0 资产；未在实际 Mac 上验证下载、拖入应用程序、首次打开（如有合法系统级单应用授权则记录）、再次启动前，不宣告问题修复或发布该修复版。Developer ID 及公证仍为延期事项。
 
 操作见 [部署手册](deployment.md)。
+
+### CI 触发与重复工作约束
+
+- 普通产品 PR：共享 Rust 源码、Cargo 配置及授权模板触发 macOS 原生和清理契约；清理契约统一承担共享 scanner/core/CLI/access 默认回归，原生保留实际权限拒绝、挂载、桌面、DMG、清理恢复和可访问性验收。独立手动 native 运行仍包含 scanner/core/CLI/access 默认回归。Mac 原生 QA 与清理契约 QA 各自触发所属任务。
+- 仅修改 Release 脚本或晋级逻辑：运行 Ubuntu 发行门禁及路由测试；不因通配 .github/scripts/** 调度两套 macOS CI。纯文档及明确的 Linux/Windows 专属驱动不自动调度 macOS；平台兼容测试仍可手动选择。
+- 删除独立 native main-push 调度。版本准备合并后由 `.github/release-request.toml` 唯一触发候选构建，调用完整两套 macOS 验收（不重复共同默认回归）。手动晋级复用原候选；真实 Mac 回执、摘要和禁止提前 Tag 的门禁不变。
+- 缓存由实际 main 候选或手动 native 运行刷新，不再单独消耗 macOS runner 为 main 缓存预热。依赖更新后的首个 PR 可能出现冷缓存，须据真实耗时评估。
+- CI 路由回归通过才认可触发规则调整。修改 CI 工作流本身另运行轻量发行门禁测试；保留真实安全证据产物及必要的 macOS 安全测试，不以跳过代替通过。

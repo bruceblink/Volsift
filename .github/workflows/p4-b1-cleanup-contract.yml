@@ -4,28 +4,23 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'crates/diskloom-cleanup/**'
+      # Own all portable regressions for shared product inputs, including
+      # the macOS access bridge. Do not wake this job for release-only scripts.
       - 'apps/diskloom-desktop/**'
+      - 'crates/**'
       - 'docs/qa/p4-b1/**/*.py'
       - 'docs/qa/p4-b1/**/*.sh'
-      - 'docs/qa/p4-b1/fixtures/**'
-      - 'crates/diskloom-cli/**'
       - 'packaging/macos/check-entitlements.py'
       - 'packaging/macos/entitlements/**'
-      - 'crates/diskloom-access/**'
-      - 'crates/diskloom-core/**'
-      - 'crates/diskloom-scanner/**'
-      - 'crates/diskloom-rules/**'
       - '.github/release-request.toml'
       - 'Cargo.toml'
-      - '**/Cargo.toml'
       - 'Cargo.lock'
       - '.cargo/**'
       - 'rust-toolchain*'
       - '.github/workflows/p4-b1-cleanup-contract.yml'
       - '.github/actions/**'
-      - '.github/scripts/**'
       - '!**/*.md'
+      - 'docs/qa/p4-b1/fixtures/**'
   workflow_call:
     inputs:
       platform:

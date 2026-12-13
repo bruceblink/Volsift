@@ -7,10 +7,15 @@ on:
       - '.github/scripts/release-check.py'
       - '.github/scripts/test_release_check.py'
       - '.github/scripts/test_release_promotion.py'
+      - '.github/scripts/test_release_ci_routing.py'
+      - '.github/workflows/p1-s4-native-acceptance.yml'
+      - '.github/workflows/p4-b1-cleanup-contract.yml'
       - '.github/scripts/verify-release-candidate.py'
       - '.github/scripts/verify-development-assets.sh'
       - '.github/release-request.toml'
       - 'packaging/macos/build-development-dmg.sh'
+      - 'packaging/macos/build-debug-app.sh'
+      - 'packaging/macos/build-mas-candidate.sh'
   push:
     branches: [main]
     paths:
@@ -38,7 +43,9 @@ permissions:
   actions: read
 concurrency:
   group: volsift-development-release-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
-  cancel-in-progress: false
+  # Cancel stale PR-only test runs, never cancel an accepted main candidate
+  # or an in-progress manual publication on the same concurrency group.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   gate-tests:
     runs-on: ubuntu-24.04
@@ -46,7 +53,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: python3 -m unittest discover -s .github/scripts -p 'test_release*.py' -v
+      - name: Release gates and CI routing regressions
+        run: |
+          python3 -m unittest discover -s .github/scripts -p 'test_release*.py' -v
+          for script in packaging/macos/*.sh; do bash -n "$script"; done
       - name: Test asset integrity gate
         env:
           VERSION: 0.1.0
