@@ -56,6 +56,9 @@ impl Render for DiskloomApp {
         }
         self.detail_focus.begin_frame();
         let content = self.page_content(compact, cx);
+        if self.active_page == "settings" {
+            self.settings_reveal.bind(window, cx);
+        }
         self.detail_focus.finish_frame();
         h_flex()
             .size_full()
