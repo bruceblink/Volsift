@@ -1,5 +1,11 @@
 name: Development release
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/scripts/release-check.py'
+      - '.github/scripts/test_release_check.py'
   workflow_dispatch:
     inputs:
       version:
@@ -17,7 +23,16 @@ concurrency:
   group: volsift-development-release
   cancel-in-progress: false
 jobs:
+  gate-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s .github/scripts -p test_release_check.py -v
   candidate:
+    if: github.event_name == 'workflow_dispatch'
+    needs: gate-tests
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -57,7 +72,7 @@ jobs:
           path: dist/
           if-no-files-found: error
   publish:
-    if: inputs.publish
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
     needs: candidate
     runs-on: ubuntu-24.04
     permissions:
