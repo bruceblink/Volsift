@@ -30,6 +30,11 @@ app="$stage/Volsift.app"
 mkdir -p "$app/Contents/MacOS"
 install -m 755 target/release/volsift-desktop "$app/Contents/MacOS/Volsift"
 python3 packaging/macos/write-info-plist.py "$app/Contents/Info.plist" "$version"
+# The linker signature covers a standalone Mach-O, not the completed bundle.
+# Seal the actual development app, with no Developer ID, extra entitlements,
+# or trusted timestamp. This is integrity signing, NOT Gatekeeper approval.
+cmp target/release/volsift-desktop "$app/Contents/MacOS/Volsift"
+/usr/bin/codesign --force --sign - --timestamp=none "$app"
 check_app() {
   local bundle="$1" plist="$1/Contents/Info.plist" binary="$1/Contents/MacOS/Volsift"
   plutil -lint "$plist"
@@ -39,7 +44,14 @@ check_app() {
   test "$(plutil -extract CFBundleVersion raw "$plist")" = "$version"
   test "$(lipo -archs "$binary")" = "$arch"
   test -x "$binary"
-  cmp target/release/volsift-desktop "$binary"
+  # Signing changes the executable's signature bytes. Compare the sealed
+  # source bundle with the transported copy, never the pre-sign executable.
+  test -s "$bundle/Contents/_CodeSignature/CodeResources"
+  /usr/bin/codesign --verify --deep --strict --verbose=4 "$bundle"
+  /usr/bin/codesign --display --verbose=4 "$bundle" 2>&1 | grep -Fx 'Signature=adhoc'
+  cmp "$app/Contents/MacOS/Volsift" "$binary"
+  cmp "$app/Contents/Info.plist" "$plist"
+  cmp "$app/Contents/_CodeSignature/CodeResources" "$bundle/Contents/_CodeSignature/CodeResources"
 }
 check_app "$app"
 dmg="Volsift-$version-macos-$arch.dmg"
@@ -53,5 +65,38 @@ check_app "$installed/Volsift.app"
 cmp "$mount/Volsift.app/Contents/Info.plist" "$installed/Volsift.app/Contents/Info.plist"
 hdiutil detach "$mount"
 mounted=0
+# Negative control: changing sealed metadata on a DISPOSABLE copy must fail.
+# The original installed app and published DMG are never modified.
+diagnostic="$installed/bundle-integrity-diagnostics"
+mkdir "$diagnostic"
+ditto "$installed/Volsift.app" "$diagnostic/Volsift.app"
+probe="$diagnostic/Volsift.app"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 0.0.0' "$probe/Contents/Info.plist"
+if /usr/bin/codesign --verify --deep --strict --verbose=4 "$probe" > "$diagnostic/tamper-check.txt" 2>&1; then
+  echo "Tampered bundle unexpectedly passed signature verification" >&2
+  exit 1
+fi
+printf '%s\n' 'Tampered metadata rejected (expected).' >> "$diagnostic/tamper-check.txt"
+# Separate, synthetic quarantine probe. Do not remove quarantine, change
+# system security settings, or count rejection as successful Gatekeeper use.
+policy="$diagnostic/quarantine/Volsift.app"
+mkdir "$diagnostic/quarantine"
+ditto "$installed/Volsift.app" "$policy"
+xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");Volsift-CI;" "$policy"
+/usr/bin/codesign --verify --deep --strict --verbose=4 "$policy"
+{
+  printf '%s\n' 'Synthetic quarantine diagnostic; not an actual browser download or Finder first-launch acceptance.'
+  xattr -p com.apple.quarantine "$policy"
+  status=0
+  /usr/sbin/spctl --assess --type execute --verbose=4 "$policy" || status=$?
+  printf 'spctl_exit=%s\n' "$status"
+  if command -v syspolicy_check >/dev/null 2>&1; then
+    status=0
+    syspolicy_check distribution "$policy" || status=$?
+    printf 'syspolicy_check_exit=%s\n' "$status"
+  fi
+  xattr -p com.apple.quarantine "$policy"
+} > "$diagnostic/gatekeeper-assessment.txt" 2>&1
+cat "$diagnostic/gatekeeper-assessment.txt"
 git rev-parse HEAD > "$out/SOURCE_COMMIT"
 (cd "$out" && shasum -a 256 "$dmg" SOURCE_COMMIT > SHA256SUMS && shasum -a 256 -c SHA256SUMS)

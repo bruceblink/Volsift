@@ -254,6 +254,16 @@ jobs:
           shasum -a 256 target/release/volsift-desktop
       - name: Verify development DMG and install disposable app
         run: bash packaging/macos/build-development-dmg.sh "$RUNNER_TEMP/volsift-development-release" "$RUNNER_TEMP/volsift-installed"
+      - name: Preserve bundle integrity and Gatekeeper diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macos-development-bundle-diagnostics
+          path: |
+            ${{ runner.temp }}/volsift-installed/bundle-integrity-diagnostics/tamper-check.txt
+            ${{ runner.temp }}/volsift-installed/bundle-integrity-diagnostics/gatekeeper-assessment.txt
+          if-no-files-found: warn
+          retention-days: 14
       - name: Read-only sandbox compatibility type check
         run: cargo +"$RUST_TOOLCHAIN" check --locked --release -p diskloom-desktop --features mas-sandbox --lib
       - name: Actual native cleanup and recovery window
