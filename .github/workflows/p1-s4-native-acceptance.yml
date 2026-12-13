@@ -4,37 +4,36 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'apps/**'
+      - 'apps/diskloom-desktop/**'
       - 'crates/**'
       - '.github/release-request.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.cargo/**'
       - 'rust-toolchain*'
-      - 'packaging/**'
+      - 'packaging/macos/build-development-dmg.sh'
+      - 'packaging/macos/write-info-plist.py'
+      - 'packaging/macos/check-entitlements.py'
+      - 'packaging/macos/entitlements/**'
       - 'docs/qa/p1-s4-native/**/*.py'
       - 'docs/qa/p1-s4-native/**/*.swift'
-      - 'docs/qa/p1-s4-native/**/*.ps1'
       - 'docs/qa/p1-s4-native/**/*.sh'
-      - 'docs/qa/p1-s4-native/fixtures/**'
-      - 'docs/qa/*.py'
+      # These current drivers are only used by the manual Linux/Windows jobs.
+      - '!docs/qa/p1-s4-native/native-a11y-linux.py'
+      - '!docs/qa/p1-s4-native/test-native-a11y-linux.py'
+      - '!docs/qa/p1-s4-native/preflight-linux-atspi.py'
+      - '!docs/qa/p1-s4-native/run-linux-text-scale.sh'
+      - '!docs/qa/p1-s4-native/check-bind-mount.py'
+      - '!docs/qa/p1-s4-native/capture-large-tree.py'
+      - '!docs/qa/p1-s4-native/capture-p7-pages.py'
+      - '!docs/qa/p1-s4-native/performance_gate.py'
+      - '!docs/qa/p1-s4-native/test-performance-gate.py'
       - '.github/workflows/p1-s4-native-acceptance.yml'
       - '.github/actions/**'
-      - '.github/scripts/**'
       - '!**/*.md'
-  # PR caches are scoped to their merge refs. Seed the reusable main cache
-  # when dependency/configuration inputs change, not on every source merge.
-  push:
-    branches: [main]
-    paths:
-      - 'Cargo.toml'
-      - '**/Cargo.toml'
-      - 'Cargo.lock'
-      - '.cargo/**'
-      - 'rust-toolchain*'
-      - '.github/workflows/p1-s4-native-acceptance.yml'
-      - '.github/actions/**'
-      - '.github/scripts/**'
+      - 'docs/qa/p1-s4-native/fixtures/**'
+  # No standalone main-push run. A version request already invokes this
+  # workflow on exact main through release.yml. Manual dispatch also remains.
   workflow_call:
     inputs:
       platform:
@@ -224,7 +223,11 @@ jobs:
           cache-workspace-crates: 'false'
           cache-on-failure: 'false'
           save-if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
-      - name: Native scanner, CLI and access regressions
+      - name: Native scanner, CLI and access regressions (standalone)
+        # Product PRs trigger the portable contract for the same shared
+        # inputs; release candidates invoke it explicitly. Keep standalone
+        # manual native runs self-contained. Native-only probes below stay on.
+        if: github.event_name != 'pull_request' && inputs.prepare_release != true
         run: cargo +"$RUST_TOOLCHAIN" test --locked -p diskloom-core -p diskloom-scanner -p diskloom-cli -p diskloom-access
       - name: Native unprivileged permission regressions
         run: |
