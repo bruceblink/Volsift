@@ -15,11 +15,11 @@ use gpui_kit::{
     AnyElement, ClipboardItem, Context, Div, IntoElement, ParentElement, Styled, div, px,
 };
 
+use super::visual::TextRole;
 use super::{
     DiskloomApp, border, brand_cyan, category_label, completeness_label, confidence_label,
     format_bytes, muted, success, surface, surface_raised, warning,
 };
-use super::visual::TextRole;
 use super::{
     detail_focus::{DetailOrigin, DetailTarget},
     path_text::PathText,
@@ -95,7 +95,11 @@ pub(super) fn finding_card_with_actions(
                         .text_color(brand_cyan())
                         .child(category_label(finding.category)),
                 )
-                .child(TextRole::Description.element().child(finding.rule_id.clone()))
+                .child(
+                    TextRole::Description
+                        .element()
+                        .child(finding.rule_id.clone()),
+                )
                 .child(
                     TextRole::Description
                         .element()
@@ -127,7 +131,9 @@ pub(super) fn finding_card_with_actions(
                 .child(completeness_label(&finding.completeness)),
         )
         .child(
-            TextRole::Description.element().child(finding.reason.clone()),
+            TextRole::Description
+                .element()
+                .child(finding.reason.clone()),
         )
         .child(div().text_color(success()).child("仅报告 · 不执行清理"))
 }
@@ -154,9 +160,7 @@ impl DiskloomApp {
                     .flex_wrap()
                     .items_center()
                     .gap(px(10.0))
-                    .child(
-                        TextRole::Section.element().flex_1().child("重点发现"),
-                    )
+                    .child(TextRole::Section.element().flex_1().child("重点发现"))
                     .child(
                         div()
                             .px(px(8.0))

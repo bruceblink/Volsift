@@ -219,7 +219,11 @@ pub(super) fn usage_chart(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> A
                 .items_center()
                 .gap(px(2.0))
                 .child(TextRole::Section.element().child("目录空间"))
-                .child(TextRole::Description.element().child("文件逻辑长度（按路径）")),
+                .child(
+                    TextRole::Description
+                        .element()
+                        .child("文件逻辑长度（按路径）"),
+                ),
         )
         .child(
             div()

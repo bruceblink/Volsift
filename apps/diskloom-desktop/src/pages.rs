@@ -865,9 +865,7 @@ impl DiskloomApp {
                 .w_full()
                 .min_w(px(0.0))
                 .gap(px(10.0))
-                .child(
-                    TextRole::Page.element().flex_shrink_0().child(title),
-                )
+                .child(TextRole::Page.element().flex_shrink_0().child(title))
                 .child(
                     TextRole::Description
                         .element()
@@ -963,9 +961,7 @@ impl DiskloomApp {
             .px(px(28.0))
             .py(px(16.0))
             .bg(canvas())
-            .child(
-                TextRole::Page.element().flex_shrink_0().child(title),
-            )
+            .child(TextRole::Page.element().flex_shrink_0().child(title))
             .child(
                 TextRole::Description
                     .element()
