@@ -62,7 +62,9 @@ trap cleanup EXIT
 mkdir -p "$stage/Volsift.app/Contents/MacOS"
 install -m 755 target/debug/volsift-desktop "$stage/Volsift.app/Contents/MacOS/Volsift"
 python3 packaging/macos/write-info-plist.py "$stage/Volsift.app/Contents/Info.plist" "$version"
+bash packaging/macos/build-app-icon.sh "$stage/Volsift.app"
 plutil -lint "$stage/Volsift.app/Contents/Info.plist"
+test "$(plutil -extract CFBundleIconFile raw "$stage/Volsift.app/Contents/Info.plist")" = Volsift.icns
 
 # 只检查当前用户在本工作目录里运行的调试包和调试二进制。
 debug_instances() {

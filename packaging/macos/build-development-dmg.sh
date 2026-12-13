@@ -30,6 +30,7 @@ app="$stage/Volsift.app"
 mkdir -p "$app/Contents/MacOS"
 install -m 755 target/release/volsift-desktop "$app/Contents/MacOS/Volsift"
 python3 packaging/macos/write-info-plist.py "$app/Contents/Info.plist" "$version"
+bash packaging/macos/build-app-icon.sh "$app"
 # The linker signature covers a standalone Mach-O, not the completed bundle.
 # Seal the actual development app, with no Developer ID, extra entitlements,
 # or trusted timestamp. This is integrity signing, NOT Gatekeeper approval.
@@ -40,6 +41,9 @@ check_app() {
   plutil -lint "$plist"
   test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "io.github.bruceblink.volsift"
   test "$(plutil -extract CFBundleExecutable raw "$plist")" = Volsift
+  test "$(plutil -extract CFBundleIconFile raw "$plist")" = Volsift.icns
+  test -s "$bundle/Contents/Resources/Volsift.icns"
+  cmp "$app/Contents/Resources/Volsift.icns" "$bundle/Contents/Resources/Volsift.icns"
   test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
   test "$(plutil -extract CFBundleVersion raw "$plist")" = "$version"
   test "$(lipo -archs "$binary")" = "$arch"
@@ -77,6 +81,16 @@ if /usr/bin/codesign --verify --deep --strict --verbose=4 "$probe" > "$diagnosti
   exit 1
 fi
 printf '%s\n' 'Tampered metadata rejected (expected).' >> "$diagnostic/tamper-check.txt"
+# A changed icon resource must also invalidate the signed app.
+icon_probe="$diagnostic/icon-tamper/Volsift.app"
+mkdir "$diagnostic/icon-tamper"
+ditto "$installed/Volsift.app" "$icon_probe"
+printf 'tampered' >> "$icon_probe/Contents/Resources/Volsift.icns"
+if /usr/bin/codesign --verify --deep --strict --verbose=4 "$icon_probe" >> "$diagnostic/tamper-check.txt" 2>&1; then
+  echo "Tampered icon unexpectedly passed signature verification" >&2
+  exit 1
+fi
+printf '%s\n' 'Tampered icon rejected (expected).' >> "$diagnostic/tamper-check.txt"
 # Separate, synthetic quarantine probe. Do not remove quarantine, change
 # system security settings, or count rejection as successful Gatekeeper use.
 policy="$diagnostic/quarantine/Volsift.app"

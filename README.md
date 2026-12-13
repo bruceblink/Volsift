@@ -163,3 +163,7 @@ cargo test --workspace
 清理计划与独立复核的本轮证据见 [2026-12-03 P4-A 验收记录](docs/qa/2026-12-03-cleanup-review.md)。该记录区分工程测试、真实 Linux 交互、合成边界场景和未验收平台。
 
 开发阶段发行以 [Release 发布规范](docs/release-policy.md) 为准：可信签名、公证、SBOM 和来源证明不是开发版门禁；商业发行仍须另行验收。
+
+### macOS 应用图标
+
+原生应用包使用与侧栏一致的青蓝三层叠片标志。图标由仓库内 `packaging/macos/render-app-icon.py` 确定性生成，`build-app-icon.sh` 使用 macOS 自带 `iconutil` 转为多分辨率 `Volsift.icns`。完整资源在发行包签名前写入；实际 DMG 验收检查资源完整性及签名。不会修改现有 v0.1.1 候选包。

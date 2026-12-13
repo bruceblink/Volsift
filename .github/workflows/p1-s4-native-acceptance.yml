@@ -13,6 +13,8 @@ on:
       - 'rust-toolchain*'
       - 'packaging/macos/build-development-dmg.sh'
       - 'packaging/macos/write-info-plist.py'
+      - 'packaging/macos/render-app-icon.py'
+      - 'packaging/macos/build-app-icon.sh'
       - 'packaging/macos/check-entitlements.py'
       - 'packaging/macos/entitlements/**'
       - 'docs/qa/p1-s4-native/**/*.py'
