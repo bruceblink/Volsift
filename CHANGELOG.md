@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-后续变化将在此记录。
+- 修复 macOS 开发 DMG 缺少应用包级 ad-hoc 签名的问题：验证封印、安装副本、篡改拒绝并记录独立 quarantine 策略诊断。实际下载后 Finder 首次启动仍待验收，尚未发布修复版。
 
 ## 0.1.0 — Developer Preview
 

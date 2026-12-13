@@ -70,6 +70,10 @@ GUI 通过后台扫描服务获取报告。P4 同卷隔离、受控恢复及 mac
 
 自 2026-12-12 起，常规 PR 自动运行 macOS 原生验收及完整清理安全契约；Linux 和 Windows 不再默认消耗 CI 运行资源。两套 GitHub Actions 工作流的手动运行入口均提供 platform 参数（macos、linux、windows、all），默认 macos。其他平台的失败与未运行项目仍单独记录；任何影响 macOS 或共享正确性、安全契约的缺陷仍须修复。签名、公证与发行另行验收。
 
+## v0.1.0 已知发行问题
+
+首个预览版已发布，但收到 macOS 下载后“已损坏，无法打开”的报告。建议暂时不要使用该安装包进行真实清理。摘要验证不代表 Gatekeeper 认可；本地开发构建仍可使用。详见 [部署手册的诊断与修复说明](docs/deployment.md#v010-下载后无法打开的已知问题)。可信签名及公证延期不等于可以省略应用包完整性签名和首次启动验收。
+
 ## 版本与发布状态
 
 Cargo 工作区当前版本为 `0.1.0`，首版范围为 macOS Developer Preview。冻结版本说明见 [CHANGELOG.md](CHANGELOG.md)；实际发布状态及下载资产以 [GitHub Releases](https://github.com/bruceblink/Volsift/releases) 为准，不以版本标题代替发行验收。未完成的 P7 增量不纳入首版。P7 第四轮 macOS 原生验收已完成；第五轮设置页滚动及 Tab 键可达性 PR #67 尚未完成原生验收（清理安全契约通过，原生交互失败）。第六轮极端路径、完整发布构建和签名、公证验收仍待完成。

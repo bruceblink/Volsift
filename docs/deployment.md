@@ -34,3 +34,19 @@ cat SOURCE_COMMIT
 ## v0.1.0 开发预览范围
 
 首版仅提供通过真实发行流水线验收的 macOS 架构 DMG。具体架构、下载文件、SHA-256 和源提交以实际 GitHub Pre-release 为准。未公开前没有可用的正式下载链接；此处不预先声明验收完成。用户仅应使用可丢弃测试目录，未纳入已验收范围的功能及商业签名、公证不作承诺。
+
+## v0.1.0 下载后无法打开的已知问题
+
+用户报告从 GitHub 下载首版后 Finder 显示“Volsift.app 已损坏，无法打开”。旧版 DMG 的 SHA-256 已复验，但打包脚本未对完整应用包签名，CI 直接启动了 Mach-O，未完成真实下载后首次启动验收。具体拒绝原因需结合用户 Mac 上的 codesign、spctl 与 quarantine 诊断确认；不能仅凭弹窗认定恶意软件或文件传输损坏。
+
+应用已拖入“应用程序”时，可执行只读诊断：
+
+```bash
+codesign --verify --deep --strict --verbose=4 /Applications/Volsift.app
+spctl --assess --type execute --verbose=4 /Applications/Volsift.app
+xattr -p com.apple.quarantine /Applications/Volsift.app
+```
+
+仅在明确可信来源、摘要一致且系统提示属于可授权的未识别开发者时，使用 Apple 提供的“隐私与安全性 → 仍要打开”。若签名完整性校验失败，停止使用该安装包。不要关闭 Gatekeeper 或删除 quarantine 属性作为发行验收。可使用仓库的本地调试构建进行开发测试。
+
+修复方向为无证书的应用包级 ad-hoc 签名、打包后封印校验与篡改负测试。CI 在独立副本保留合成 quarantine，记录 spctl 和 syspolicy_check 结果；该诊断不是实际浏览器下载或 Finder 首次启动。Developer ID 签名及公证仍延期，ad-hoc 不提供可信发行者身份。新候选需在实际 Mac 上完成真实下载与首次启动测试，未完成前不宣告修复或创建修复版 Tag。
