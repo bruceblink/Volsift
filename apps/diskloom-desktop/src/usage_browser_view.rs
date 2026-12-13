@@ -39,7 +39,7 @@ use super::{
     path_text::PathText,
     sunburst_chart::{completeness_reason, usage_chart},
     usage_browser::{HoverSource, Target, ViewToken},
-    visual::{border, brand_cyan, muted, surface, surface_raised, warning},
+    visual::{TextRole, border, brand_cyan, muted, surface, surface_raised, warning},
 };
 
 pub(super) fn node_name(tree: &DiskUsageTree, id: UsageNodeId) -> String {
@@ -482,9 +482,9 @@ impl DiskloomApp {
                                             .min_w(px(0.0))
                                             .gap(px(6.0))
                                             .child(
-                                                div()
+                                                TextRole::Field
+                                                    .element()
                                                     .flex_1()
-                                                    .min_w(px(0.0))
                                                     .truncate()
                                                     .child(name),
                                             )
@@ -545,7 +545,7 @@ impl DiskloomApp {
                     .min_w(px(0.0))
                     .gap(px(8.0))
                     .items_center()
-                    .child(div().flex_1().min_w(px(0.0)).text_sm().child(
+                    .child(TextRole::Section.element().flex_1().child(
                         if browser.expanded().is_some() {
                             "其他小项 · 成员列表"
                         } else {
@@ -554,7 +554,7 @@ impl DiskloomApp {
                     ))
                     .child(
                         Button::new("usage-keyboard")
-                            .ghost()
+                            .secondary()
                             .h(super::visual::control_height(30.0))
                             .label("键盘浏览")
                             .accessibility_id("usage-keyboard")
@@ -577,7 +577,7 @@ impl DiskloomApp {
                 )
                 .child(
                     Button::new("usage-close-group")
-                        .ghost()
+                        .secondary()
                         .h(super::visual::control_height(30.0))
                         .label("返回目录列表")
                         .accessibility_id("usage-close-group")
@@ -613,7 +613,7 @@ impl DiskloomApp {
                     .flex_wrap()
                     .child(
                         Button::new("usage-prev")
-                            .ghost()
+                            .secondary()
                             .h(super::visual::control_height(30.0))
                             .label("上一页")
                             .disabled(page == 0)
@@ -640,7 +640,7 @@ impl DiskloomApp {
                     )))
                     .child(
                         Button::new("usage-next")
-                            .ghost()
+                            .secondary()
                             .h(super::visual::control_height(30.0))
                             .label("下一页")
                             .disabled(page + 1 >= pages)
@@ -684,9 +684,9 @@ impl DiskloomApp {
             .border_1()
             .border_color(border())
             .bg(surface())
-            .child(div().whitespace_normal().child(format!(
-                "{} · {} · {} · {}",
-                info.name,
+            .child(TextRole::Field.element().child(info.name.clone()))
+            .child(TextRole::Value.element().child(format!(
+                "{} · {} · {}",
                 info.kind,
                 info.size(),
                 self.target_share(tree, info.bytes, info.partial)
@@ -714,7 +714,7 @@ impl DiskloomApp {
                 .child(selectable_text("usage-detail-path".to_owned(), path.text))
                 .child(
                     Button::new("usage-copy-path")
-                        .ghost()
+                        .secondary()
                         .h(super::visual::control_height(30.0))
                         .label(label)
                         .accessibility_label(label)
@@ -863,7 +863,7 @@ impl DiskloomApp {
                     .gap(px(6.0))
                     .child(
                         Button::new("usage-back")
-                            .ghost()
+                            .secondary()
                             .h(super::visual::control_height(30.0))
                             .label("返回上级")
                             .disabled(!has_parent)

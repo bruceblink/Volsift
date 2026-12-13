@@ -1,7 +1,10 @@
 //! 从原型提取的画布、控件和文字配色，供所有页面共享。
 
 use gpui_kit::component::{Theme, ThemeMode, ThemeToken};
-use gpui_kit::{App, Background, Rems, Rgba, linear_color_stop, linear_gradient, px, rgb};
+use gpui_kit::{
+    App, Background, Div, FontWeight, Rems, Rgba, Styled, div, linear_color_stop, linear_gradient,
+    px, rgb,
+};
 
 use super::text_scale::TextScale;
 
@@ -15,6 +18,48 @@ const BASE_FONT_PX: f32 = 16.0;
 /// theme baseline; all these text roles then inherit the same scale.
 pub(super) fn text_at_base(logical_px: f32) -> Rems {
     Rems(logical_px / BASE_FONT_PX)
+}
+
+/// Shared information hierarchy, relative to the user's text-scale setting.
+/// Weight and position distinguish function names from explanatory text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TextRole {
+    Page,
+    Section,
+    Field,
+    Value,
+    Metric,
+    Description,
+}
+
+impl TextRole {
+    fn base_px(self) -> f32 {
+        match self {
+            Self::Page => 28.0,
+            Self::Section => 18.0,
+            Self::Field => 14.0,
+            Self::Value => 16.0,
+            Self::Metric => 22.0,
+            Self::Description => 13.0,
+        }
+    }
+
+    pub(super) fn element(self) -> Div {
+        div()
+            .min_w(px(0.0))
+            .whitespace_normal()
+            .text_size(text_at_base(self.base_px()))
+            .font_weight(if self == Self::Description {
+                FontWeight::NORMAL
+            } else {
+                FontWeight::SEMIBOLD
+            })
+            .text_color(if self == Self::Description {
+                muted()
+            } else {
+                text_primary()
+            })
+    }
 }
 
 /// Preserve 100% control geometry while allowing text-bearing controls to
@@ -127,6 +172,25 @@ pub(super) fn capacity_gradient(angle: f32) -> Background {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_roles_keep_a_distinct_hierarchy_at_every_supported_scale() {
+        let roles = [
+            TextRole::Page,
+            TextRole::Metric,
+            TextRole::Section,
+            TextRole::Value,
+            TextRole::Field,
+            TextRole::Description,
+        ];
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            for pair in roles.windows(2) {
+                let larger = text_at_base(pair[0].base_px()).to_pixels(px(BASE_FONT_PX * scale));
+                let smaller = text_at_base(pair[1].base_px()).to_pixels(px(BASE_FONT_PX * scale));
+                assert!(larger > smaller);
+            }
+        }
+    }
 
     #[test]
     fn relative_text_preserves_baseline_and_scales_without_dpi_changes() {

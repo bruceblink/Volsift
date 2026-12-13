@@ -14,7 +14,7 @@ use super::{
     sunburst::{Sector, SectorTarget, SunburstLayout},
     usage_browser::{HoverSource, Target},
     usage_browser_view::node_name,
-    visual::{border, canvas as canvas_color, muted, surface, warning},
+    visual::{TextRole, border, canvas as canvas_color, muted, surface, warning},
 };
 
 pub(super) fn completeness_reason(reason: TreeReason) -> &'static str {
@@ -149,7 +149,7 @@ pub(super) fn usage_chart(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> A
             .border_1()
             .border_color(border())
             .bg(surface())
-            .child(div().text_lg().child("目录空间"))
+            .child(TextRole::Section.element().child("目录空间"))
             .child(
                 div()
                     .id("usage-chart-unavailable")
@@ -215,11 +215,11 @@ pub(super) fn usage_chart(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> A
         .items_center()
         .gap(px(5.0))
         .child(
-            div()
-                .text_sm()
-                .text_color(muted())
-                .whitespace_normal()
-                .child("目录空间 · 文件逻辑长度（按路径）"),
+            v_flex()
+                .items_center()
+                .gap(px(2.0))
+                .child(TextRole::Section.element().child("目录空间"))
+                .child(TextRole::Description.element().child("文件逻辑长度（按路径）")),
         )
         .child(
             div()

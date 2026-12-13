@@ -24,6 +24,7 @@ use super::finding_list::{
 };
 use super::findings_browser::CATEGORIES;
 use super::pages::SIZE_LIMITATION;
+use super::visual::TextRole;
 use super::{DiskloomApp, category_label, muted, surface_raised, warning};
 
 // Restore the same live opener after the sheet state has been removed and
@@ -172,6 +173,7 @@ impl DiskloomApp {
             .min_w(px(0.0))
             .flex_shrink_0()
             .gap(px(6.0))
+            .child(TextRole::Section.element().child("搜索与筛选"))
             .child(self.findings_search_controls(cx))
             .child(self.findings_category_controls(cx))
             .child(self.findings_filter_controls(cx))
@@ -212,7 +214,7 @@ impl DiskloomApp {
                 Button::new("reset-findings-filter")
                     .accessibility_id("reset-findings-filter")
                     .h(super::visual::control_height(40.0))
-                    .ghost()
+                    .secondary()
                     .label("重置")
                     .semantic_click(
                         true,
@@ -233,7 +235,7 @@ impl DiskloomApp {
             Button::new("category-all")
                 .accessibility_id("category-all")
                 .h(super::visual::control_height(40.0))
-                .ghost()
+                .secondary()
                 .selected(filter.category.is_none())
                 .label(format!("全部 {}", self.findings.len()))
                 .semantic_click(
@@ -249,7 +251,7 @@ impl DiskloomApp {
                 Button::new(format!("category-{index}"))
                     .accessibility_id(format!("category-{index}"))
                     .h(super::visual::control_height(40.0))
-                    .ghost()
+                    .secondary()
                     .selected(filter.category == Some(category))
                     .label(format!(
                         "{} {}",
@@ -279,7 +281,7 @@ impl DiskloomApp {
                 Button::new("filter-confidence")
                     .accessibility_id("filter-confidence")
                     .h(super::visual::control_height(40.0))
-                    .ghost()
+                    .secondary()
                     .label(format!("可信度：{}", browser.confidence_label()))
                     .semantic_click(
                         true,
@@ -293,7 +295,7 @@ impl DiskloomApp {
                 Button::new("filter-completeness")
                     .accessibility_id("filter-completeness")
                     .h(super::visual::control_height(40.0))
-                    .ghost()
+                    .secondary()
                     .label(format!("完整性：{}", filter.completeness.label()))
                     .semantic_click(
                         true,
@@ -307,7 +309,7 @@ impl DiskloomApp {
                 Button::new("sort-findings")
                     .accessibility_id("sort-findings")
                     .h(super::visual::control_height(40.0))
-                    .ghost()
+                    .secondary()
                     .label(format!("排序：{}", filter.sort.label()))
                     .semantic_click(
                         true,
