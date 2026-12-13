@@ -4,7 +4,7 @@
 
 Volsift 是一个本地优先的跨平台磁盘空间分析工具。通过目录容量可视化、开发产物识别和可复核的清理计划，帮助用户了解存储空间的使用情况。名称来自 Volume（存储卷）与 Sift（筛选、辨识）。
 
-项目以 macOS 为优先平台，采用 Rust 和 GPUI Kit 实现原生桌面界面，并提供只读命令行扫描。2026-12-09 确定采用 macOS 独立分发，不上架 Mac App Store。正式发行采用 Developer ID 签名、Hardened Runtime 和 Apple 公证；开发主线集中于安全清理与恢复。
+项目以 macOS 为优先平台，采用 Rust 和 GPUI Kit 实现原生桌面界面，并提供只读命令行扫描。2026-12-09 确定采用 macOS 独立分发，不上架 Mac App Store。商业发行计划采用 Developer ID 签名、Hardened Runtime 和 Apple 公证；开发主线集中于安全清理与恢复。
 
 - [项目仓库](https://github.com/bruceblink/Volsift)
 - [开发路线图](docs/prototype-feature-roadmap.md)
@@ -74,7 +74,7 @@ GUI 通过后台扫描服务获取报告。P4 同卷隔离、受控恢复及 mac
 
 Cargo 工作区当前版本为 `0.1.0`，属于未正式发行的开发版本。`CHANGELOG.md` 的 `Unreleased` 记录已合入主线的变更，不等同于已发布版本。P7 第四轮 macOS 原生验收已完成；第五轮设置页滚动及 Tab 键可达性 PR #67 尚未完成原生验收（清理安全契约通过，原生交互失败）。第六轮极端路径、完整发布构建和签名、公证验收仍待完成。
 
-正式发行必须先完成独立版本准备 PR，合并后对同一 `main` 提交运行全部必验 macOS CI 并记录实际成功任务，完成开发版安装包候选验收，然后创建并验证 Tag `vMAJOR.MINOR.PATCH`。GitHub Release 先保持草稿，核验下载资产及摘要，再公开为 Pre-release。当前不提供容器镜像；若未来增加镜像，须另验不可变 digest；可信签名和来源证明延期至商业发行。详见 [Release 发布规范](docs/release-policy.md) 与 [macOS 构建与部署手册](docs/deployment.md)。
+开发预览发行必须先完成独立版本准备 PR，合并后在同一次发行运行中对精确 `main` 提交运行全部必验 macOS CI，并对从 DMG 安装的临时应用完成实际清理安全验收，然后创建并验证 Tag `vMAJOR.MINOR.PATCH`。GitHub Release 先保持草稿，核验下载资产及摘要，再公开为 Pre-release。当前不提供容器镜像；若未来增加镜像，须另验不可变 digest；可信签名和来源证明延期至商业发行。详见 [Release 发布规范](docs/release-policy.md) 与 [macOS 构建与部署手册](docs/deployment.md)。
 
 ## GPUI Kit 版本
 
@@ -124,7 +124,7 @@ packaging/macos/build-debug-app.sh --open
 
 ## macOS 独立分发
 
-Volsift 不上架 Mac App Store。正式版本使用默认桌面构建，不要求启用 App Sandbox。规划采用独立官网销售、Developer ID Application 签名、Hardened Runtime、Apple 公证和 DMG 分发；后续可接入 FastSpring 支付及 Homebrew Cask 安装。购买平台、正式发行打包自动化、签名凭据、公证和发布尚未验收；当前命令只构建二进制，不生成可发行安装包。发行步骤及阻塞条件见 [macOS 构建与部署手册](docs/deployment.md)。
+Volsift 不上架 Mac App Store。正式版本使用默认桌面构建，不要求启用 App Sandbox。规划采用独立官网销售、Developer ID Application 签名、Hardened Runtime、Apple 公证和 DMG 分发；后续可接入 FastSpring 支付及 Homebrew Cask 安装。购买平台、正式发行打包自动化、签名凭据、公证和发布尚未验收；当前本地命令只构建二进制；发行工作流负责开发版 DMG，商业签名及公证延期。发行步骤及阻塞条件见 [macOS 构建与部署手册](docs/deployment.md)。
 
 ```bash
 cargo build --locked --release -p diskloom-desktop --no-default-features

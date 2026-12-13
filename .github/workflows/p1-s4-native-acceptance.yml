@@ -6,6 +6,7 @@ on:
     paths:
       - 'apps/**'
       - 'crates/**'
+      - '.github/release-request.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.cargo/**'
@@ -34,6 +35,18 @@ on:
       - '.github/workflows/p1-s4-native-acceptance.yml'
       - '.github/actions/**'
       - '.github/scripts/**'
+  workflow_call:
+    inputs:
+      platform:
+        type: string
+        default: macos
+      prepare_release:
+        type: boolean
+        default: false
+    outputs:
+      accepted_sha:
+        description: Exact source accepted by the macOS job
+        value: ${{ jobs.macos-native.outputs.accepted_sha }}
   workflow_dispatch:
     inputs:
       platform:
@@ -50,7 +63,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: p1-s4-native-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -182,6 +195,8 @@ jobs:
   macos-native:
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'macos' || inputs.platform == 'all'
     name: macOS native build and regression
+    outputs:
+      accepted_sha: ${{ steps.accepted.outputs.sha }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -237,6 +252,8 @@ jobs:
           cargo +"$RUST_TOOLCHAIN" test --locked --release -p diskloom-desktop --no-default-features --lib
           cargo +"$RUST_TOOLCHAIN" build --locked --release -p diskloom-desktop --no-default-features
           shasum -a 256 target/release/volsift-desktop
+      - name: Verify development DMG and install disposable app
+        run: bash packaging/macos/build-development-dmg.sh "$RUNNER_TEMP/volsift-development-release" "$RUNNER_TEMP/volsift-installed"
       - name: Read-only sandbox compatibility type check
         run: cargo +"$RUST_TOOLCHAIN" check --locked --release -p diskloom-desktop --features mas-sandbox --lib
       - name: Actual native cleanup and recovery window
@@ -245,7 +262,7 @@ jobs:
           swiftc -swift-version 5 docs/qa/p1-s4-native/native-cleanup-picker-macos.swift -o "$RUNNER_TEMP/volsift-native-picker"
           VOLSIFT_NATIVE_PICKER_TEST_BINARY="$RUNNER_TEMP/volsift-native-picker" python3 docs/qa/p1-s4-native/test-native-cleanup-macos.py
           python3 docs/qa/p1-s4-native/check-native-cleanup-macos.py \
-            --binary target/release/volsift-desktop \
+            --binary "$RUNNER_TEMP/volsift-installed/Volsift.app/Contents/MacOS/Volsift" \
             --helper "$RUNNER_TEMP/diskloom-native-a11y" \
             --picker "$RUNNER_TEMP/volsift-native-picker" \
             --output "$RUNNER_TEMP/volsift-native-cleanup"
@@ -260,7 +277,7 @@ jobs:
       - name: Actual native system Trash window
         run: |
           python3 docs/qa/p1-s4-native/check-native-cleanup-macos.py \
-            --binary target/release/volsift-desktop \
+            --binary "$RUNNER_TEMP/volsift-installed/Volsift.app/Contents/MacOS/Volsift" \
             --helper "$RUNNER_TEMP/diskloom-native-a11y" \
             --picker "$RUNNER_TEMP/volsift-native-picker" \
             --output "$RUNNER_TEMP/volsift-native-system-trash" --system-trash
@@ -295,6 +312,17 @@ jobs:
       - name: Record scope of automated evidence
         run: |
           echo "Default independent-distribution build/regression, mounted-volume boundary, default-app cleanup/restore and read-only native AX, keyboard and owned-window capture fixture. Three exact drawable sizes at 100% plus 200% minimum-window interaction; screenshot content review, full scrolling/Tab coverage, physical input latency and Developer ID signing/notarization are separate."
+      - name: Preserve accepted release candidate
+        if: inputs.prepare_release == true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: development-release
+          path: ${{ runner.temp }}/volsift-development-release/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Record accepted source
+        id: accepted
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   windows-native:
     if: github.event_name == 'workflow_dispatch' && (inputs.platform == 'windows' || inputs.platform == 'all')
     name: Windows native scanner and desktop build

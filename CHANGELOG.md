@@ -28,4 +28,4 @@
 
 详细阶段、证据及边界见 [开发路线](docs/prototype-feature-roadmap.md)。
 
-开发版发行采用手动 CI/CD、DMG、SHA-256 和 GitHub Pre-release；可信签名、公证及商业认证延期。
+开发版发行支持手动触发或明确授权的版本准备 PR 合并触发；同次流水线运行两套 macOS CI，对 DMG 安装副本执行原生安全验收，校验 SHA-256 后发布 GitHub Pre-release；可信签名、公证及商业认证延期。

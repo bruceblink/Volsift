@@ -37,8 +37,8 @@ P1 基础、P2、P3、P4-A 及既有本地执行器已经形成实现基础，�
 ## 发行准备与验收（2026-12-13 新增，非并行功能阶段）
 
 - 当前工作区版本 `0.1.0`，未正式发行。P7 第四轮已通过并合并；[PR #67](https://github.com/bruceblink/Volsift/pull/67) 为第五轮设置页面增量，候选 head `e3b1278117a11b9df3a557e449ae93a49fa2e13f` 的 [macOS 原生 CI](https://github.com/bruceblink/Volsift/actions/runs/48969480973) 失败于 Native accessibility window interaction，[清理安全契约](https://github.com/bruceblink/Volsift/actions/runs/48969480926) 通过。不登记第五轮为完成；先修复并复验该增量，再依原顺序推进其余页面与详情抽屉、第六轮极端路径和复制精确性。
-- P7 主线收口后进入发行准备：明确实际支持架构，完成 CLI 版本输出（当前尚无显式版本参数）、独立分发的 Release 应用包及 DMG 构建、安装/升级和安全清理回归；物理显示输入延迟等已列待验项须按发布范围处置。未完成的共享安全或 macOS 必验项不得豁免。Linux/Windows 未验收不得作为正式支持平台；保留手动补验策略。
-- 发行使用独立版本准备 PR，同步 Cargo.toml、Cargo.lock、README、CHANGELOG、开发路线和部署手册。PR CI 与合并后精确主线 SHA 的两项实际必验 CI 均成功，且开发版候选包与完整性验收证据完整，方可创建正式版本 Tag。无 Tag 之前不得公开发行；Tag 之后仅发布同一源版本的已验收资产，先草稿、后核验、再公开。
+- 商业发行须在 P7 主线收口后准备；基础开发预览允许冻结已合入且验收的功能，未完成的 P7 增量不纳入发布声明：明确实际支持架构，商业发行另验 CLI 版本输出、独立分发应用包、正式安装/升级和安全回归；物理显示输入延迟等已列待验项须按发布范围处置。未完成的共享安全或 macOS 必验项不得豁免。Linux/Windows 未验收不得作为正式支持平台；保留手动补验策略。
+- 发行使用独立版本准备 PR，同步 Cargo.toml、Cargo.lock、README、CHANGELOG、开发路线和部署手册。PR CI 与同次发行流水线中精确主线 SHA 的两项实际必验 CI 均成功，且开发版候选包与完整性验收证据完整，方可创建正式版本 Tag。无 Tag 之前不得公开发行；Tag 之后仅发布同一源版本的已验收资产，先草稿、后核验、再公开。
 - [Release 发布规范](release-policy.md) 是发行门禁唯一依据，[macOS 构建与部署手册](deployment.md) 为操作步骤，[CHANGELOG](../CHANGELOG.md) 仅登记实际合入变更。新增手动开发版发行工作流，实际托管 macOS 验收仍待完成；可信签名、公证和商业发行认证延期，不改变本轮 P7 功能顺序，也不以发行替代日常开发门禁。
 
 ## 页面功能范围与验收标准（非调度队列）
