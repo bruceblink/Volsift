@@ -147,6 +147,50 @@ class ReachabilityTests(unittest.TestCase):
         self.assertEqual(probe["status"], "failed")
         self.assertEqual(sum(action == "key" for action, _, _ in native.calls), 1)
 
+    def test_unobserved_setup_can_repeat_once_before_real_keys(self):
+        native = FakeNative(100)
+        command = native.command
+
+        def first_seed_lost(action, ident=None, extra=None):
+            result = command(action, ident, extra)
+            if action == "seed-focus" and sum(
+                    item[0] == action for item in native.calls) == 1:
+                native.focused = ""
+            return result
+
+        native.command = first_seed_lost
+        probe = {}
+        self.run_case(native, probe)
+        self.assertEqual([a["status"] for a in probe["focus_setup_attempts"]],
+                         ["unobserved", "observed"])
+        self.assertEqual(sum(a == "seed-focus" for a, _, _ in native.calls), 2)
+        self.assertEqual(sum(a == "key" for a, _, _ in native.calls), 38)
+        self.assertEqual(len(probe["focus"]), 39)
+        self.assertTrue(reach.settings_probe_passed(
+            {"requested_text_scale": 100, "settings_reachability": probe}))
+        self.assertLess(max(i for i, call in enumerate(native.calls) if call[0] == "seed-focus"),
+                        next(i for i, call in enumerate(native.calls) if call[0] == "key"))
+
+    def test_unobserved_setup_exhaustion_and_wrong_focus_fail_without_keys(self):
+        for focus, expected_attempts in (("", 2), ("nav-settings", 1)):
+            with self.subTest(focus=focus):
+                native = FakeNative(100)
+                command = native.command
+
+                def failed_seed(action, ident=None, extra=None):
+                    result = command(action, ident, extra)
+                    if action == "seed-focus":
+                        native.focused = focus
+                    return result
+
+                native.command = failed_seed
+                probe = {}
+                with self.assertRaisesRegex(RuntimeError, "setup: expected reachable focus"):
+                    self.run_case(native, probe)
+                self.assertEqual(probe["status"], "failed")
+                self.assertEqual(len(probe["focus_setup_attempts"]), expected_attempts)
+                self.assertFalse(any(a == "key" for a, _, _ in native.calls))
+
     def test_disabled_control_in_actual_tab_cycle_is_rejected(self):
         native = FakeNative()
         native.tab_order = (reach.NAVIGATION + (reach.DISABLED[0],) + reach.SETTINGS)
@@ -207,6 +251,8 @@ class ReachabilityTests(unittest.TestCase):
         child = {"requested_text_scale": 200, "settings_reachability": probe}
         self.assertTrue(reach.settings_probe_passed(child))
         mutations = (
+            lambda p: p.pop("focus_setup_attempts"),
+            lambda p: p["focus_setup_attempts"].insert(0, {"status": "wrong-focus", "focused_id": "nav-settings"}),
             lambda p: p["focus"][1].update(control="nav-findings"),
             lambda p: p["focus"][1].update(observed_focus_id="nav-settings"),
             lambda p: p["wheel"][0].pop("after"),
