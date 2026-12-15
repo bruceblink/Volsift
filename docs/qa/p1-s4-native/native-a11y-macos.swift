@@ -397,7 +397,7 @@ var nodes: [[String: Any]] = []
 var focusedNodes: [String] = []
 var matches: [AXUIElement] = []
 var wheelAnchorElements: [String: [AXUIElement]] = [:]
-let wheelAnchors = ["finding-detail-heading", "finding-detail-actions", "settings-text-scale-100"]
+let wheelAnchors = ["finding-detail-heading", "finding-detail-actions", "settings-text-scale-100", "scan-phase"]
 let wanted = args.count >= 4 && args[1] != "capture" ? args[3] : ""
 var count = 0
 func visit(_ element: AXUIElement, _ depth: Int) {
@@ -455,9 +455,9 @@ if args[1] == "seed-focus" {
     print("seeded")
 } else if args[1] == "wheel" {
     // Only disposable GitHub-hosted sessions, and only the actual owned
-    // settings viewport or detail body. No caller-supplied screen coordinates.
+    // settings viewport, scan viewport or detail body. No caller-supplied screen coordinates.
     guard hosted, args.count == 5,
-          ["settings-scroll-viewport", "finding-detail-sheet"].contains(wanted),
+          ["settings-scroll-viewport", "finding-detail-sheet", "scan-scroll-viewport"].contains(wanted),
           ["up", "down"].contains(args[4]), matches.count == 1,
           isFocused(windowState()), CGPreflightPostEventAccess(),
           let windowRaw = findingGeometry(windows[0])
@@ -469,7 +469,7 @@ if args[1] == "seed-focus" {
     let frame = CGRect(x: windowRaw[0], y: windowRaw[1], width: windowRaw[2], height: windowRaw[3])
     func wheelGeometry() -> [CGFloat] {
         guard let body = findingGeometry(matches[0]) else { fail("Missing native scroll target") }
-        if wanted == "settings-scroll-viewport" { return body }
+        if wanted != "finding-detail-sheet" { return body }
         // GPUI Kit Sheet owns the only scrolling body. Its title and footer
         // are fixed siblings. Use their actual AX geometry to determine an
         // interior wheel target; do not use the overflowing card midpoint.
@@ -498,25 +498,27 @@ if args[1] == "seed-focus" {
     }
     let raw = wheelGeometry()
     let rect = CGRect(x: raw[0], y: raw[1], width: raw[2], height: raw[3])
-    // The settings card spans the viewport, but its interactive controls
+    // The settings/scan cards span the viewport, but their interior anchors
     // are inset. Derive a point in the measured left card padding, rather
     // than moving over text, buttons or scrollbar hit regions as content
     // shifts. The same owned AX anchor may be vertically offscreen.
     let settingsWheel = wanted == "settings-scroll-viewport"
-    func settingsAnchor() -> [CGFloat] {
-        guard let elements = wheelAnchorElements["settings-text-scale-100"], elements.count == 1,
-              text(elements[0], kAXRoleAttribute) == "AXButton",
+    let scanWheel = wanted == "scan-scroll-viewport"
+    let paddingWheel = settingsWheel || scanWheel
+    func paddingAnchor() -> [CGFloat] {
+        guard let elements = wheelAnchorElements[settingsWheel ? "settings-text-scale-100" : "scan-phase"], elements.count == 1,
+              (!settingsWheel || text(elements[0], kAXRoleAttribute) == "AXButton"),
               attribute(elements[0], kAXEnabledAttribute) as? Bool != false,
-              let bounds = findingGeometry(elements[0]) else { fail("Missing settings wheel anchor") }
+              let bounds = findingGeometry(elements[0]) else { fail("Missing measured wheel anchor") }
         var anchorOwner: pid_t = 0
         guard AXUIElementGetPid(elements[0], &anchorOwner) == .success, anchorOwner == pid,
               bounds[2] > 0, bounds[3] > 0,
               bounds[0] - rect.minX >= 10, bounds[0] + bounds[2] <= rect.maxX
-        else { fail("Settings wheel anchor outside measured horizontal span") }
+        else { fail("Wheel anchor outside measured horizontal span") }
         return bounds
     }
-    let anchor = settingsWheel ? settingsAnchor() : []
-    let point = CGPoint(x: settingsWheel ? (rect.minX + anchor[0]) / 2 : rect.midX,
+    let anchor = paddingWheel ? paddingAnchor() : []
+    let point = CGPoint(x: paddingWheel ? (rect.minX + anchor[0]) / 2 : rect.midX,
                         y: rect.midY)
     guard rect.width >= 80, rect.height >= 80, frame.contains(rect),
           CGDisplayBounds(CGMainDisplayID()).contains(point),
@@ -534,14 +536,14 @@ if args[1] == "seed-focus" {
     let cursorAtTarget = previousCursor.map {
         abs($0.x - point.x) <= 1 && abs($0.y - point.y) <= 1
     } ?? false
-    if !settingsWheel || !cursorAtTarget {
+    if !paddingWheel || !cursorAtTarget {
         move.post(tap: .cgSessionEventTap)
         Thread.sleep(forTimeInterval: 0.06)
     }
     guard isFocused(windowState()), let cursor = CGEvent(source: nil)?.location,
           abs(cursor.x - point.x) <= 2, abs(cursor.y - point.y) <= 2,
           wheelGeometry() == raw, findingGeometry(windows[0]) == windowRaw,
-          !settingsWheel || settingsAnchor() == anchor
+          !paddingWheel || paddingAnchor() == anchor
     else { fail("Wheel target geometry or pointer changed") }
     event.location = point
     event.flags = []
@@ -553,9 +555,9 @@ if args[1] == "seed-focus" {
         "bounds": raw, "window_bounds": windowRaw,
         "point": [cursor.x, cursor.y], "posted": true,
     ]
-    if settingsWheel {
+    if paddingWheel {
         receipt["anchor_bounds"] = anchor
-        receipt["point_policy"] = "measured-settings-left-padding"
+        receipt["point_policy"] = settingsWheel ? "measured-settings-left-padding" : "measured-scan-left-padding"
     }
     let data = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
     print(String(decoding: data, as: UTF8.self))
