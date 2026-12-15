@@ -130,7 +130,15 @@ def movement(before, after, direction):
     return delta <= -2 if direction == "down" else delta >= 2
 
 
-def validate_wheel(posted, pid, viewport, window, direction):
+def validate_wheel(posted, pid, viewport, window, direction, anchor):
+    anchor = rect(anchor)
+    require(posted.get("point_policy") == "measured-settings-left-padding" and
+            posted.get("anchor_bounds") == anchor and
+            anchor[0] - viewport[0] >= 10 and
+            anchor[0] + anchor[2] <= viewport[0] + viewport[2],
+            "Missing measured settings wheel padding")
+    expected_x = (viewport[0] + anchor[0]) / 2
+    expected_y = viewport[1] + viewport[3] / 2
     require(posted.get("pid") == pid and posted.get("viewport") == VIEWPORT and
             posted.get("direction") == direction and posted.get("posted") is True and
             posted.get("bounds") == viewport and posted.get("window_bounds") == window,
@@ -138,9 +146,23 @@ def validate_wheel(posted, pid, viewport, window, direction):
     point = posted.get("point")
     require(isinstance(point, list) and len(point) == 2 and
             all(type(v) in (int, float) and math.isfinite(v) for v in point) and
-            viewport[0] <= point[0] <= viewport[0] + viewport[2] and
-            viewport[1] <= point[1] <= viewport[1] + viewport[3],
-            "Native wheel pointer outside measured viewport")
+            abs(point[0] - expected_x) <= 2 and abs(point[1] - expected_y) <= 2,
+            "Native wheel pointer outside measured settings padding")
+
+
+def paired_movement(event):
+    """Both body endpoints must translate together, without resizing."""
+    before, after = rect(event["before"]), rect(event["after"])
+    top_before, top_after = rect(event["anchor_before"]), rect(event["anchor_after"])
+    bottom_before, bottom_after = rect(event["bottom_before"]), rect(event["bottom_after"])
+    pairs = ((top_before, top_after), (bottom_before, bottom_after))
+    target_pair = pairs[0] if event["target"] == TOP else pairs[1]
+    return (event["target"] in (TOP, BOTTOM)
+            and (before, after) == target_pair
+            and all(a[0] == b[0] and a[2:] == b[2:] and movement(a, b, event["direction"])
+                    for a, b in pairs)
+            and abs((top_after[1] - top_before[1]) -
+                    (bottom_after[1] - bottom_before[1])) <= 1)
 
 
 def expected_focus_sequence():
@@ -229,10 +251,11 @@ def settings_probe_passed(child):
             phase = event.get("phase")
             require(phase in phases and event.get("target") == phases[phase]
                     and direction == needed_direction(event.get("before"), viewport)
-                    and movement(event.get("before"), event.get("after"), direction),
+                    and paired_movement(event),
                     "Missing observed native wheel movement")
             observed_phases.append(phase_order.index(phase))
-            validate_wheel(event["posted"], probe["pid"], viewport, window, direction)
+            validate_wheel(event["posted"], probe["pid"], viewport, window, direction,
+                           event["anchor_before"])
         require(observed_phases == sorted(observed_phases), "Invalid wheel phase order")
         if overflow:
             require(probe.get("wheel_round_trip_verified") is True and
@@ -293,17 +316,37 @@ def run_settings_probe(command, pid, text_percent, probe, save, capture):
             before = rect(node(data, identifier).get("bounds"))
             window, viewport = validate_snapshot(data, pid, expected_window)
             direction = needed_direction(before, viewport)
+            anchor_before = rect(node(data, TOP).get("bounds"))
             posted = json.loads(command("wheel", VIEWPORT, direction))
-            validate_wheel(posted, pid, viewport, window, direction)
+            validate_wheel(posted, pid, viewport, window, direction, anchor_before)
             event = {"target": identifier, "phase": phase, "direction": direction,
-                     "before": before, "posted": posted}
+                     "before": before, "anchor_before": anchor_before,
+                     "bottom_before": rect(node(data, BOTTOM).get("bounds")),
+                     "posted": posted}
             probe["wheel"].append(event)
             save()
+            # Do not send another physical input until two consecutive
+            # fresh AX observations agree on the translated geometry.
+            previous = None
+
+            def stable_movement(d):
+                nonlocal previous
+                current = (rect(node(d, identifier).get("bounds")),
+                           rect(node(d, TOP).get("bounds")),
+                           rect(node(d, BOTTOM).get("bounds")))
+                candidate = dict(event, after=current[0], anchor_after=current[1],
+                                 bottom_after=current[2])
+                stable = paired_movement(candidate) and current == previous
+                previous = current
+                return stable
+
             observed = observe(
-                lambda d: movement(before, node(d, identifier).get("bounds"), direction),
+                stable_movement,
                 f"Native wheel did not move content {direction}: {identifier}",
             )
             event["after"] = rect(node(observed, identifier).get("bounds"))
+            event["anchor_after"] = rect(node(observed, TOP).get("bounds"))
+            event["bottom_after"] = rect(node(observed, BOTTOM).get("bounds"))
             save()
         raise RuntimeError("Unreachable scroll loop end")
 

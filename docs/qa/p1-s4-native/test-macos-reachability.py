@@ -68,11 +68,15 @@ class FakeNative:
         if action == "reachability-list":
             return json.dumps(self.snapshot())
         if action == "wheel":
+            anchor = self.bounds(reach.TOP)
             if self.wheel_moves:
                 self.offset = min(self.limit, max(0, self.offset + (220 if extra == "down" else -220)))
             return json.dumps({"pid": self.pid, "viewport": ident, "direction": extra,
                                "posted": True, "bounds": self.viewport, "window_bounds": self.window,
-                               "point": [600, 400]})
+                               "point": [(self.viewport[0] + anchor[0]) / 2,
+                                         self.viewport[1] + self.viewport[3] / 2],
+                               "anchor_bounds": anchor,
+                               "point_policy": "measured-settings-left-padding"})
         if action == "seed-focus":
             self.focused = ident
             return "seeded"
@@ -96,9 +100,9 @@ class FakeNative:
 
 class ReachabilityTests(unittest.TestCase):
     def run_case(self, native, probe):
-        # A failed observation times out on the first wrong sample; no real
-        # sleeping or keyboard/scroll events occur in this unit test.
-        clock = itertools.count(step=10)
+        # Permit consecutive fresh samples, but advance the fake clock
+        # without any real sleeps or native keyboard/scroll events.
+        clock = itertools.count(step=1)
         with mock.patch.object(reach.time, "monotonic", side_effect=lambda: next(clock)), \
                 mock.patch.object(reach.time, "sleep"):
             reach.run_settings_probe(native.command, native.pid, native.percent,
@@ -148,6 +152,45 @@ class ReachabilityTests(unittest.TestCase):
         self.assertEqual(probe["status"], "failed")
         self.assertEqual(sum(action == "wheel" for action, _, _ in native.calls), 1)
         self.assertNotIn("after", probe["wheel"][0])
+
+    def test_only_one_moving_endpoint_fails_without_reposting(self):
+        native = FakeNative()
+        original_bounds = native.bounds
+        top = original_bounds(reach.TOP)
+
+        def bounds(ident):
+            return list(top) if ident == reach.TOP else original_bounds(ident)
+
+        native.bounds = bounds
+        probe = {}
+        with self.assertRaisesRegex(RuntimeError, "Native wheel did not move"):
+            self.run_case(native, probe)
+        self.assertEqual(sum(a == "wheel" for a, _, _ in native.calls), 1)
+        self.assertNotIn("after", probe["wheel"][0])
+
+    def test_successful_wheel_requires_consecutive_matching_observations(self):
+        native = FakeNative()
+        original_command = native.command
+        snapshot_counts = []
+        reads = 0
+
+        def command(action, ident=None, extra=None):
+            nonlocal reads
+            if action == "reachability-list":
+                reads += 1
+            elif action == "wheel":
+                if snapshot_counts:
+                    self.assertGreaterEqual(reads, 3)
+                snapshot_counts.append(reads)
+                reads = 0
+            return original_command(action, ident, extra)
+
+        native.command = command
+        probe = {}
+        self.run_case(native, probe)
+        self.assertTrue(reach.settings_probe_passed(
+            {"requested_text_scale": 200, "settings_reachability": probe}))
+        self.assertGreater(len(snapshot_counts), 1)
 
     def test_posted_key_without_focus_change_fails_without_reposting(self):
         native = FakeNative(key_moves=False)
@@ -273,12 +316,15 @@ class ReachabilityTests(unittest.TestCase):
 
     def test_reject_wrong_wheel_posting_receipt_and_clipped_geometry(self):
         native = FakeNative()
+        anchor = native.bounds(reach.TOP)
         posted = json.loads(native.command("wheel", reach.VIEWPORT, "down"))
         for patch in ({"pid": 43}, {"point": [0, 0]}, {"direction": "up"},
-                      {"posted": False}, {"bounds": [320, 200, 1, 1]}):
+                      {"posted": False}, {"bounds": [320, 200, 1, 1]},
+                      {"anchor_bounds": [350, 221, 200, 56]},
+                      {"point_policy": "center"}, {"point": [600, 440]}):
             with self.subTest(patch=patch), self.assertRaises(RuntimeError):
                 reach.validate_wheel(dict(posted, **patch), native.pid,
-                                     native.viewport, native.window, "down")
+                                     native.viewport, native.window, "down", anchor)
         data = native.snapshot()
         target = reach.node(data, reach.TOP)
         for bounds in ([350, 220, 200, 2], [350, 670, 200, 56], [350, 220, 0, 56],
@@ -298,6 +344,9 @@ class ReachabilityTests(unittest.TestCase):
             lambda p: p["focus"][1].update(control="nav-findings"),
             lambda p: p["focus"][1].update(observed_focus_id="nav-settings"),
             lambda p: p["wheel"][0].pop("after"),
+            lambda p: p["wheel"][0].update(anchor_after=p["wheel"][0]["anchor_before"]),
+            lambda p: p["wheel"][0].update(bottom_after=p["wheel"][0]["bottom_before"]),
+            lambda p: p["wheel"][0]["posted"].update(point=[600, 440]),
             lambda p: p["wheel"][0]["posted"].update(pid=999),
             lambda p: p["captures"][1].update(sha256=p["captures"][0]["sha256"]),
             lambda p: p["bottom_geometry"].update(bounds=[350, 670, 200, 56]),

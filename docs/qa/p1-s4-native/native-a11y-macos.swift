@@ -396,8 +396,8 @@ func findingGeometry(_ element: AXUIElement) -> [CGFloat]? {
 var nodes: [[String: Any]] = []
 var focusedNodes: [String] = []
 var matches: [AXUIElement] = []
-var detailAnchors: [String: [AXUIElement]] = [:]
-let detailWheelAnchors = ["finding-detail-heading", "finding-detail-actions"]
+var wheelAnchorElements: [String: [AXUIElement]] = [:]
+let wheelAnchors = ["finding-detail-heading", "finding-detail-actions", "settings-text-scale-100"]
 let wanted = args.count >= 4 && args[1] != "capture" ? args[3] : ""
 var count = 0
 func visit(_ element: AXUIElement, _ depth: Int) {
@@ -427,8 +427,8 @@ func visit(_ element: AXUIElement, _ depth: Int) {
             focusedNodes.append(identifier)
         }
         if identifier == wanted { matches.append(element) }
-        if args[1] == "wheel" && detailWheelAnchors.contains(identifier) {
-            detailAnchors[identifier, default: []].append(element)
+        if args[1] == "wheel" && wheelAnchors.contains(identifier) {
+            wheelAnchorElements[identifier, default: []].append(element)
         }
     }
     for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
@@ -474,7 +474,7 @@ if args[1] == "seed-focus" {
         // are fixed siblings. Use their actual AX geometry to determine an
         // interior wheel target; do not use the overflowing card midpoint.
         func anchor(_ id: String) -> CGRect {
-            guard let elements = detailAnchors[id], elements.count == 1,
+            guard let elements = wheelAnchorElements[id], elements.count == 1,
                   let bounds = findingGeometry(elements[0]) else { fail("Missing unique detail anchor") }
             var anchorOwner: pid_t = 0
             guard AXUIElementGetPid(elements[0], &anchorOwner) == .success,
@@ -498,7 +498,26 @@ if args[1] == "seed-focus" {
     }
     let raw = wheelGeometry()
     let rect = CGRect(x: raw[0], y: raw[1], width: raw[2], height: raw[3])
-    let point = CGPoint(x: rect.midX, y: rect.midY)
+    // The settings card spans the viewport, but its interactive controls
+    // are inset. Derive a point in the measured left card padding, rather
+    // than moving over text, buttons or scrollbar hit regions as content
+    // shifts. The same owned AX anchor may be vertically offscreen.
+    let settingsWheel = wanted == "settings-scroll-viewport"
+    func settingsAnchor() -> [CGFloat] {
+        guard let elements = wheelAnchorElements["settings-text-scale-100"], elements.count == 1,
+              text(elements[0], kAXRoleAttribute) == "AXButton",
+              attribute(elements[0], kAXEnabledAttribute) as? Bool != false,
+              let bounds = findingGeometry(elements[0]) else { fail("Missing settings wheel anchor") }
+        var anchorOwner: pid_t = 0
+        guard AXUIElementGetPid(elements[0], &anchorOwner) == .success, anchorOwner == pid,
+              bounds[2] > 0, bounds[3] > 0,
+              bounds[0] - rect.minX >= 10, bounds[0] + bounds[2] <= rect.maxX
+        else { fail("Settings wheel anchor outside measured horizontal span") }
+        return bounds
+    }
+    let anchor = settingsWheel ? settingsAnchor() : []
+    let point = CGPoint(x: settingsWheel ? (rect.minX + anchor[0]) / 2 : rect.midX,
+                        y: rect.midY)
     guard rect.width >= 80, rect.height >= 80, frame.contains(rect),
           CGDisplayBounds(CGMainDisplayID()).contains(point),
           let source = CGEventSource(stateID: .combinedSessionState),
@@ -509,22 +528,36 @@ if args[1] == "seed-focus" {
                               wheel2: 0, wheel3: 0)
     else { fail("Invalid native wheel geometry or event") }
     guard isFocused(windowState()) else { fail("Focus changed before wheel input") }
-    move.post(tap: .cgSessionEventTap)
-    Thread.sleep(forTimeInterval: 0.06)
+    // Avoid injecting a second mouse move at the same point between
+    // settings wheel events. Still verify the actual cursor before posting.
+    let previousCursor = CGEvent(source: nil)?.location
+    let cursorAtTarget = previousCursor.map {
+        abs($0.x - point.x) <= 1 && abs($0.y - point.y) <= 1
+    } ?? false
+    if !settingsWheel || !cursorAtTarget {
+        move.post(tap: .cgSessionEventTap)
+        Thread.sleep(forTimeInterval: 0.06)
+    }
     guard isFocused(windowState()), let cursor = CGEvent(source: nil)?.location,
           abs(cursor.x - point.x) <= 2, abs(cursor.y - point.y) <= 2,
-          wheelGeometry() == raw, findingGeometry(windows[0]) == windowRaw
+          wheelGeometry() == raw, findingGeometry(windows[0]) == windowRaw,
+          !settingsWheel || settingsAnchor() == anchor
     else { fail("Wheel target geometry or pointer changed") }
     event.location = point
     event.flags = []
     event.post(tap: .cgSessionEventTap)
     Thread.sleep(forTimeInterval: 0.08)
     guard isFocused(windowState()) else { fail("Focus changed after wheel input") }
-    let data = try JSONSerialization.data(withJSONObject: [
+    var receipt: [String: Any] = [
         "pid": Int(pid), "viewport": wanted, "direction": args[4],
         "bounds": raw, "window_bounds": windowRaw,
         "point": [cursor.x, cursor.y], "posted": true,
-    ], options: [.sortedKeys])
+    ]
+    if settingsWheel {
+        receipt["anchor_bounds"] = anchor
+        receipt["point_policy"] = "measured-settings-left-padding"
+    }
+    let data = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
     print(String(decoding: data, as: UTF8.self))
 } else if args[1] == "invoke" {
     guard args.count == 4, matches.count == 1 else { fail("Expected exactly one identified action") }
