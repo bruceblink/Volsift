@@ -12,7 +12,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Div, IntoElement, ParentElement, Styled, div, px,
+    AnyElement, ClipboardItem, Context, Div, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
 use super::visual::TextRole;
@@ -75,6 +76,35 @@ pub(super) fn finding_card_with_actions(
         (None, actions)
     };
     let path = PathText::new(&finding.path);
+    let identity = h_flex()
+        .flex_wrap()
+        .gap(px(10.0))
+        .child(
+            TextRole::Value
+                .element()
+                .text_color(brand_cyan())
+                .child(category_label(finding.category)),
+        )
+        .child(
+            TextRole::Description
+                .element()
+                .child(finding.rule_id.clone()),
+        )
+        .child(
+            TextRole::Description
+                .element()
+                .child(format!("可信度 {}", confidence_label(finding.confidence))),
+        );
+    let identity = if prefix == "sheet" {
+        identity
+            .id("finding-detail-body-start")
+            .role(Role::Group)
+            .accessibility_id("finding-detail-body-start")
+            .aria_label("发现项识别信息")
+            .into_any_element()
+    } else {
+        identity.into_any_element()
+    };
     v_flex()
         .w_full()
         .min_w(px(0.0))
@@ -85,27 +115,7 @@ pub(super) fn finding_card_with_actions(
         .border_color(if selected { brand_cyan() } else { border() })
         .bg(surface_raised())
         .children(before)
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap(px(10.0))
-                .child(
-                    TextRole::Value
-                        .element()
-                        .text_color(brand_cyan())
-                        .child(category_label(finding.category)),
-                )
-                .child(
-                    TextRole::Description
-                        .element()
-                        .child(finding.rule_id.clone()),
-                )
-                .child(
-                    TextRole::Description
-                        .element()
-                        .child(format!("可信度 {}", confidence_label(finding.confidence))),
-                ),
-        )
+        .child(identity)
         .children(after)
         .child(selectable_text(format!("{prefix}-path-{index}"), path.text))
         .children(path.encoded.then(|| {

@@ -396,6 +396,8 @@ func findingGeometry(_ element: AXUIElement) -> [CGFloat]? {
 var nodes: [[String: Any]] = []
 var focusedNodes: [String] = []
 var matches: [AXUIElement] = []
+var detailAnchors: [String: [AXUIElement]] = [:]
+let detailWheelAnchors = ["finding-detail-heading", "finding-detail-actions"]
 let wanted = args.count >= 4 && args[1] != "capture" ? args[3] : ""
 var count = 0
 func visit(_ element: AXUIElement, _ depth: Int) {
@@ -425,6 +427,9 @@ func visit(_ element: AXUIElement, _ depth: Int) {
             focusedNodes.append(identifier)
         }
         if identifier == wanted { matches.append(element) }
+        if args[1] == "wheel" && detailWheelAnchors.contains(identifier) {
+            detailAnchors[identifier, default: []].append(element)
+        }
     }
     for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
         visit(child, depth + 1)
@@ -450,18 +455,49 @@ if args[1] == "seed-focus" {
     print("seeded")
 } else if args[1] == "wheel" {
     // Only disposable GitHub-hosted sessions, and only the actual owned
-    // settings viewport. No caller-supplied screen coordinates.
-    guard hosted, args.count == 5, wanted == "settings-scroll-viewport",
+    // settings viewport or detail body. No caller-supplied screen coordinates.
+    guard hosted, args.count == 5,
+          ["settings-scroll-viewport", "finding-detail-sheet"].contains(wanted),
           ["up", "down"].contains(args[4]), matches.count == 1,
           isFocused(windowState()), CGPreflightPostEventAccess(),
-          let raw = findingGeometry(matches[0]), let windowRaw = findingGeometry(windows[0])
-    else { fail("Native wheel input requires the owned hosted settings viewport") }
+          let windowRaw = findingGeometry(windows[0])
+    else { fail("Native wheel input requires an owned hosted scroll target") }
     var owner: pid_t = 0
     guard AXUIElementGetPid(matches[0], &owner) == .success, owner == pid else {
         fail("Wheel viewport does not belong to fixture")
     }
-    let rect = CGRect(x: raw[0], y: raw[1], width: raw[2], height: raw[3])
     let frame = CGRect(x: windowRaw[0], y: windowRaw[1], width: windowRaw[2], height: windowRaw[3])
+    func wheelGeometry() -> [CGFloat] {
+        guard let body = findingGeometry(matches[0]) else { fail("Missing native scroll target") }
+        if wanted == "settings-scroll-viewport" { return body }
+        // GPUI Kit Sheet owns the only scrolling body. Its title and footer
+        // are fixed siblings. Use their actual AX geometry to determine an
+        // interior wheel target; do not use the overflowing card midpoint.
+        func anchor(_ id: String) -> CGRect {
+            guard let elements = detailAnchors[id], elements.count == 1,
+                  let bounds = findingGeometry(elements[0]) else { fail("Missing unique detail anchor") }
+            var anchorOwner: pid_t = 0
+            guard AXUIElementGetPid(elements[0], &anchorOwner) == .success,
+                  anchorOwner == pid else { fail("Wrong detail anchor owner") }
+            let rect = CGRect(x: bounds[0], y: bounds[1], width: bounds[2], height: bounds[3])
+            guard frame.contains(rect), rect.width > 0, rect.height > 0 else {
+                fail("Invalid fixed detail anchor")
+            }
+            return rect
+        }
+        let heading = anchor("finding-detail-heading")
+        let actions = anchor("finding-detail-actions")
+        let band = CGRect(x: body[0], y: heading.maxY, width: body[2],
+                          height: actions.minY - heading.maxY)
+        guard band.height >= 160, band.width >= 80, frame.contains(band),
+              actions.minX >= band.minX - 2, actions.maxX <= band.maxX + 2,
+              heading.minX >= band.minX - 2, heading.maxX <= band.maxX + 2 else {
+            fail("Invalid fixed detail scroll band")
+        }
+        return [band.minX, band.minY, band.width, band.height]
+    }
+    let raw = wheelGeometry()
+    let rect = CGRect(x: raw[0], y: raw[1], width: raw[2], height: raw[3])
     let point = CGPoint(x: rect.midX, y: rect.midY)
     guard rect.width >= 80, rect.height >= 80, frame.contains(rect),
           CGDisplayBounds(CGMainDisplayID()).contains(point),
@@ -477,7 +513,7 @@ if args[1] == "seed-focus" {
     Thread.sleep(forTimeInterval: 0.06)
     guard isFocused(windowState()), let cursor = CGEvent(source: nil)?.location,
           abs(cursor.x - point.x) <= 2, abs(cursor.y - point.y) <= 2,
-          findingGeometry(matches[0]) == raw, findingGeometry(windows[0]) == windowRaw
+          wheelGeometry() == raw, findingGeometry(windows[0]) == windowRaw
     else { fail("Wheel target geometry or pointer changed") }
     event.location = point
     event.flags = []
