@@ -170,7 +170,7 @@ pub struct DiskloomApp {
     selected_finding: Option<usize>,
     detail_focus: detail_focus::DetailFocus,
     findings_browser: FindingsBrowser,
-    scan_scroll: gpui_kit::ScrollHandle,
+    scan_reveal: settings_reveal::PageReveal,
     findings_scroll: gpui_kit::ScrollHandle,
     findings_scroll_revision: u64,
     findings_search: Option<Entity<InputState>>,
@@ -187,7 +187,7 @@ pub struct DiskloomApp {
     scan_entry_limit: usize,
     include_hidden: bool,
     settings: settings::SettingsState,
-    settings_reveal: settings_reveal::SettingsReveal,
+    settings_reveal: settings_reveal::PageReveal,
     clear_activity_confirm: Option<Uuid>,
 }
 
@@ -228,7 +228,7 @@ impl DiskloomApp {
             selected_finding: None,
             detail_focus: detail_focus::DetailFocus::default(),
             findings_browser: FindingsBrowser::default(),
-            scan_scroll: gpui_kit::ScrollHandle::new(),
+            scan_reveal: settings_reveal::PageReveal::default(),
             findings_scroll: gpui_kit::ScrollHandle::new(),
             findings_scroll_revision: 0,
             findings_search: None,
@@ -245,7 +245,7 @@ impl DiskloomApp {
             scan_entry_limit: 200_000,
             include_hidden: true,
             settings: settings::SettingsState::default(),
-            settings_reveal: settings_reveal::SettingsReveal::default(),
+            settings_reveal: settings_reveal::PageReveal::default(),
             clear_activity_confirm: None,
         };
         #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]

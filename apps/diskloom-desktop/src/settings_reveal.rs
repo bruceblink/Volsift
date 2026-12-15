@@ -1,4 +1,4 @@
-//! Reveal settings controls on actual GPUI focus transitions.
+//! Reveal page controls on actual GPUI focus transitions.
 use gpui_kit::{
     Bounds, Context, Div, FocusHandle, ParentElement, Pixels, Point, ScrollHandle, Styled,
     Subscription, Window, component::button::Button, div, px,
@@ -44,7 +44,7 @@ struct Target {
 }
 
 #[derive(Default)]
-pub(super) struct SettingsReveal {
+pub(super) struct PageReveal {
     pub(super) scroll: ScrollHandle,
     targets: RefCell<HashMap<String, Target>>,
 }
@@ -69,7 +69,7 @@ fn revealed_offset(
     (offset + delta).clamp(-max.max(px(0.)), px(0.))
 }
 
-impl SettingsReveal {
+impl PageReveal {
     pub(super) fn leave(&self) {
         // Dropping subscriptions also releases the former page's listeners.
         self.targets.borrow_mut().clear();
@@ -111,9 +111,14 @@ impl SettingsReveal {
             })
     }
 
-    /// Register once per live handle, after the settings content has been
+    /// Register once per live handle, after the page content has been
     /// constructed. Focus-only frames need not re-run the layout callback.
-    pub(super) fn bind(&self, window: &mut Window, cx: &mut Context<DiskloomApp>) {
+    pub(super) fn bind(
+        &self,
+        page: &'static str,
+        window: &mut Window,
+        cx: &mut Context<DiskloomApp>,
+    ) {
         let app = cx.weak_entity();
         for (id, target) in self.targets.borrow_mut().iter_mut() {
             if target.subscription.is_some() {
@@ -137,7 +142,7 @@ impl SettingsReveal {
                     let Some(app) = app.upgrade() else {
                         return;
                     };
-                    if app.read(cx).active_page != "settings" || !focus.is_focused(window) {
+                    if app.read(cx).active_page != page || !focus.is_focused(window) {
                         return;
                     }
                     let next = measured.and_then(|m| {
@@ -146,7 +151,7 @@ impl SettingsReveal {
                     #[cfg(feature = "ui-acceptance")]
                     if super::semantic_button::trace_enabled() {
                         eprintln!(
-                            "P7_SETTINGS_REVEAL id={id} measured={} current_y={:?} next_y={:?}",
+                            "P7_FOCUS_REVEAL page={page} id={id} measured={} current_y={:?} next_y={:?}",
                             measured.is_some(),
                             scroll.offset().y,
                             next.map(|p| p.y),
@@ -171,7 +176,7 @@ impl SettingsReveal {
                             let Some(app) = app.upgrade() else {
                                 return;
                             };
-                            if app.read(cx).active_page == "settings" && focus.is_focused(window) {
+                            if app.read(cx).active_page == page && focus.is_focused(window) {
                                 super::semantic_button::refresh_native_frame(window, cx);
                             }
                         });

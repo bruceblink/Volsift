@@ -53,8 +53,11 @@ impl Render for DiskloomApp {
         self.sync_usage_browser(compact, cx);
         // The scan viewport is page-local; do not retain a stale body offset
         // after leaving it or changing text size on the settings page.
-        if self.active_page != "scan" && self.scan_scroll.offset() != point(px(0.0), px(0.0)) {
-            self.scan_scroll.set_offset(point(px(0.0), px(0.0)));
+        if self.active_page != "scan" {
+            self.scan_reveal.leave();
+            if self.scan_reveal.scroll.offset() != point(px(0.0), px(0.0)) {
+                self.scan_reveal.scroll.set_offset(point(px(0.0), px(0.0)));
+            }
         }
         if self.active_page != "settings" {
             self.settings_reveal.leave();
@@ -62,7 +65,9 @@ impl Render for DiskloomApp {
         self.detail_focus.begin_frame();
         let content = self.page_content(compact, cx);
         if self.active_page == "settings" {
-            self.settings_reveal.bind(window, cx);
+            self.settings_reveal.bind("settings", window, cx);
+        } else if self.active_page == "scan" {
+            self.scan_reveal.bind("scan", window, cx);
         }
         self.detail_focus.finish_frame();
         h_flex()
