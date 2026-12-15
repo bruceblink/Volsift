@@ -823,7 +823,15 @@ impl DiskloomApp {
                     .w_full()
                     .min_w(px(0.0))
                     .gap(px(4.0))
-                    .child(div().text_color(muted()).child("当前扫描范围"))
+                    .child(
+                        div()
+                            .id("scan-scope-label")
+                            .role(Role::Label)
+                            .accessibility_id("scan-scope-label")
+                            .aria_label("当前扫描范围")
+                            .text_color(muted())
+                            .child("当前扫描范围"),
+                    )
                     .child(selectable_text("scan-root".to_owned(), self.root_label())),
             )
             .child(
@@ -908,6 +916,29 @@ impl DiskloomApp {
             .into_any_element()
     }
 
+    /// The scan page has a single actual bounded body viewport at either scale.
+    fn scan_scroll_viewport(&self, content: impl IntoElement) -> AnyElement {
+        v_flex()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(10.0))
+            .pr(px(if self.settings.text_scale.is_enlarged() {
+                8.0
+            } else {
+                10.0
+            }))
+            .pb(px(16.0))
+            .child(content)
+            .overflow_y_scrollbar()
+            .id("scan-scroll-viewport")
+            .role(Role::Group)
+            .accessibility_id("scan-scroll-viewport")
+            .aria_label("扫描滚动区域")
+            .into_any_element()
+    }
+
     /// 页面标题和操作保持可见，其余内容使用独立的纵向滚动区域。
     pub(super) fn panel(
         &self,
@@ -968,6 +999,23 @@ impl DiskloomApp {
                     .child(self.settings_scroll_viewport(content))
                     .into_any_element();
             }
+            if self.active_page == "scan" {
+                return page
+                    .child(
+                        self.scan_scroll_viewport(
+                            v_flex()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .flex_shrink_0()
+                                .gap(px(10.0))
+                                .child(header.flex_shrink_0())
+                                .child(
+                                    v_flex().w_full().min_w(px(0.0)).flex_shrink_0().child(body),
+                                ),
+                        ),
+                    )
+                    .into_any_element();
+            }
             return page
                 .child(
                     v_flex()
@@ -1003,6 +1051,8 @@ impl DiskloomApp {
             self.settings_scroll_viewport(
                 v_flex().w_full().min_w(px(0.0)).flex_shrink_0().child(body),
             )
+        } else if self.active_page == "scan" {
+            self.scan_scroll_viewport(body)
         } else {
             v_flex()
                 .flex_1()
