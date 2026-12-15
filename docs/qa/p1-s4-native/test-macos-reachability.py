@@ -51,7 +51,16 @@ class FakeNative:
                 "window_state": {"pid": self.pid, "frontmost_pid": self.pid,
                                  "application_active": True, "window_focused": True},
                 "window_bounds": list(self.window), "nodes": nodes,
-                "focused_id": self.focused, "focus_observation": {"mock": True}}
+                "focused_id": self.focused, "focus_observation": {
+                    "candidates": [self.focused] if self.focused else [],
+                    "focused_nodes": [self.focused] if self.focused else [],
+                    "routes": {
+                        "application": {"id": self.focused,
+                                        "role": "AXButton" if self.focused else "AXWindow"},
+                        "window": {"id": "", "role": ""},
+                        "system": {"id": "", "role": ""},
+                    },
+                }}
 
     def command(self, action, ident=None, extra=None):
         self.calls.append((action, ident, extra))
@@ -168,6 +177,10 @@ class ReachabilityTests(unittest.TestCase):
         self.assertEqual(len(probe["focus"]), 39)
         self.assertTrue(reach.settings_probe_passed(
             {"requested_text_scale": 100, "settings_reachability": probe}))
+        damaged = copy.deepcopy(probe)
+        damaged["focus_setup_attempts"][0]["observation"]["candidates"] = ["nav-overview", "nav-settings"]
+        self.assertFalse(reach.settings_probe_passed(
+            {"requested_text_scale": 100, "settings_reachability": damaged}))
         self.assertLess(max(i for i, call in enumerate(native.calls) if call[0] == "seed-focus"),
                         next(i for i, call in enumerate(native.calls) if call[0] == "key"))
 
@@ -189,6 +202,34 @@ class ReachabilityTests(unittest.TestCase):
                     self.run_case(native, probe)
                 self.assertEqual(probe["status"], "failed")
                 self.assertEqual(len(probe["focus_setup_attempts"]), expected_attempts)
+                self.assertFalse(any(a == "key" for a, _, _ in native.calls))
+
+    def test_ambiguous_or_unidentified_native_focus_cannot_repeat_setup(self):
+        for patch in ({"candidates": ["nav-overview", "nav-scan"]},
+                      {"focused_nodes": ["nav-settings"]},
+                      {"routes": {"application": {"id": "", "role": "AXButton"},
+                                  "window": {"id": "", "role": ""},
+                                  "system": {"id": "", "role": ""}}}):
+            with self.subTest(patch=patch):
+                native = FakeNative(100)
+                command, snapshot = native.command, native.snapshot
+
+                def failed_seed(action, ident=None, extra=None):
+                    result = command(action, ident, extra)
+                    if action == "seed-focus":
+                        native.focused = ""
+                    return result
+
+                def conflicting_snapshot():
+                    data = snapshot()
+                    data["focus_observation"].update(patch)
+                    return data
+
+                native.command, native.snapshot = failed_seed, conflicting_snapshot
+                probe = {}
+                with self.assertRaisesRegex(RuntimeError, "setup: expected reachable focus"):
+                    self.run_case(native, probe)
+                self.assertEqual(len(probe["focus_setup_attempts"]), 1)
                 self.assertFalse(any(a == "key" for a, _, _ in native.calls))
 
     def test_disabled_control_in_actual_tab_cycle_is_rejected(self):

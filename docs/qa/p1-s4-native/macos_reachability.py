@@ -151,6 +151,20 @@ def expected_focus_sequence():
             + [("shift-tab", order[0])])
 
 
+def empty_focus_observation(observation):
+    """Distinguish no focused element from the helper's ambiguous empty ID."""
+    if not isinstance(observation, dict):
+        return False
+    routes = observation.get("routes")
+    return (observation.get("candidates") == []
+            and observation.get("focused_nodes") == []
+            and isinstance(routes, dict)
+            and set(routes) == {"application", "window", "system"}
+            and all(isinstance(route, dict) and route.get("id") == ""
+                    and route.get("role") in ("", "AXWindow", "AXApplication")
+                    for route in routes.values()))
+
+
 def settings_probe_passed(child):
     """Validate the persisted case, not merely a status flag or event count."""
     try:
@@ -176,7 +190,7 @@ def settings_probe_passed(child):
                 and setup[-1] == {"status": "observed", "focused_id": NAVIGATION[0]}
                 and all(attempt.get("status") == "unobserved"
                         and attempt.get("focused_id") == ""
-                        and isinstance(attempt.get("observation"), dict)
+                        and empty_focus_observation(attempt.get("observation"))
                         for attempt in setup[:-1]),
                 "Missing or invalid native focus setup history")
         require([(step.get("input"), step.get("control")) for step in focus]
@@ -296,7 +310,8 @@ def run_settings_probe(command, pid, text_percent, probe, save, capture):
     def focused(identifier, label, seen=None):
         def predicate(data):
             if seen is not None:
-                seen.add(data.get("focused_id"))
+                seen.add(data.get("focused_id") == "" and
+                         empty_focus_observation(data.get("focus_observation")))
             return (data.get("focused_id") == identifier and
                     bool(control_geometry(data, identifier, text_percent)))
 
@@ -352,7 +367,7 @@ def run_settings_probe(command, pid, text_percent, probe, save, capture):
             try:
                 focused(NAVIGATION[0], "setup", seen)
             except ObservationTimeout:
-                empty = seen == {""}
+                empty = seen == {True}
                 probe["focus_setup_attempts"].append({
                     "status": "unobserved" if empty else "wrong-focus",
                     "focused_id": last.get("focused_id"),
