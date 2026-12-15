@@ -574,7 +574,17 @@ impl DiskloomApp {
                 let dismiss_app = app.clone();
                 let dismiss_target = target.clone();
                 sheet
-                    .title("发现项详情")
+                    .title(
+                        div()
+                            .id("finding-detail-heading")
+                            .role(Role::Group)
+                            .accessibility_id("finding-detail-heading")
+                            .aria_label("发现项详情")
+                            .self_stretch()
+                            .flex()
+                            .items_center()
+                            .child("发现项详情"),
+                    )
                     .size(sheet_width)
                     .on_close(move |_, window, cx| {
                         finish_detail_close(
@@ -642,6 +652,10 @@ impl DiskloomApp {
                             }))
                             .child(
                                 div()
+                                    .id("finding-detail-body-end")
+                                    .role(Role::Group)
+                                    .accessibility_id("finding-detail-body-end")
+                                    .aria_label("此处为报告快照，不是实时文件状态。")
                                     .text_color(muted())
                                     .whitespace_normal()
                                     .child("此处为报告快照，不是实时文件状态。"),

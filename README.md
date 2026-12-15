@@ -76,7 +76,7 @@ GUI 通过后台扫描服务获取报告。P4 同卷隔离、受控恢复及 mac
 
 ## 版本与发布状态
 
-Cargo 工作区当前版本为 `0.1.1`，为修复版开发候选；已发布的首版仍为 v0.1.0 Developer Preview。冻结版本说明见 [CHANGELOG.md](CHANGELOG.md)；实际发布状态及下载资产以 [GitHub Releases](https://github.com/bruceblink/Volsift/releases) 为准，不以版本标题代替发行验收。未完成的 P7 增量不纳入首版。P7 第四轮 macOS 原生验收已完成；第五轮设置页和六项主导航滚动及 Tab/Shift+Tab 键可达性已通过 macOS 原生验收并合并（PR #67）。详情抽屉操作栏及其余页面的完整可达性仍需各自验收。第六轮极端路径、完整发布构建和签名、公证验收仍待完成。
+Cargo 工作区当前版本为 `0.1.1`，为修复版开发候选；已发布的首版仍为 v0.1.0 Developer Preview。冻结版本说明见 [CHANGELOG.md](CHANGELOG.md)；实际发布状态及下载资产以 [GitHub Releases](https://github.com/bruceblink/Volsift/releases) 为准，不以版本标题代替发行验收。未完成的 P7 增量不纳入首版。P7 第四轮 macOS 原生验收已完成；第五轮设置页和六项主导航滚动及 Tab/Shift+Tab 键可达性已通过 macOS 原生验收并合并（PR #67）。详情抽屉固定操作栏及双向键盘焦点已通过 macOS 原生验收并合并（PR #75）；正文滚动及其余页面的完整可达性仍需各自验收。第六轮极端路径、完整发布构建和签名、公证验收仍待完成。
 
 开发预览发行必须先完成独立版本准备 PR，合并后对精确 `main` 提交运行两套 macOS CI 和 DMG 安装副本验收，生成候选产物。真实 Mac 下载、签名、首次打开及再次启动和只读扫描验收后，手动晋级同一候选 DMG；仅通过源提交、测试记录、摘要和产物门禁后才创建 Tag `vMAJOR.MINOR.PATCH`。GitHub Release 先保持草稿，核验下载资产及摘要，再公开为 Pre-release。当前不提供容器镜像；若未来增加镜像，须另验不可变 digest；可信签名和来源证明延期至商业发行。详见 [Release 发布规范](docs/release-policy.md) 与 [macOS 构建与部署手册](docs/deployment.md)。
 

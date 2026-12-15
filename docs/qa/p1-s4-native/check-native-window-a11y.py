@@ -13,6 +13,7 @@ import time
 
 from macos_reachability import run_settings_probe, settings_probe_passed
 from macos_detail_reachability import run_detail_actions_probe, detail_actions_probe_passed
+from macos_detail_scroll import run_detail_scroll_probe, detail_scroll_probe_passed
 
 def require(condition, message):
     if not condition:
@@ -554,6 +555,36 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                 if system == "Darwin" and requested_size == WINDOW_SIZES[0]:
                     probe = receipt["detail_actions_reachability"] = {}
                     run_detail_actions_probe(command, proc.pid, text_percent, probe, save)
+                    scroll = receipt["detail_scroll_reachability"] = {}
+
+                    def capture_detail_position(name, captures):
+                        path = output / f"p7-detail-body-{name}.png"
+                        for attempt in range(6):
+                            time.sleep(0.35 if attempt == 0 else 0.5)
+                            # The Sheet overlay deliberately dims the navigation;
+                            # as with 05-finding-detail, do not require nav pixels.
+                            data = json.loads(command("capture", str(path), None))
+                            raw = path.read_bytes()
+                            validate_capture(data, raw, proc.pid)
+                            digest = hashlib.sha256(raw).hexdigest()
+                            viewport = observed_viewport(output / "desktop.log")
+                            validate_viewport(viewport, requested_size, text_percent,
+                                              receipt["initial_viewport"]["scale_factor"])
+                            validate_native_geometry(data, viewport, system)
+                            mismatch = capture_mismatch(data, digest, captures, None)
+                            if mismatch is None:
+                                captures.append(dict(data, file=path.name, sha256=digest,
+                                                     rendered_viewport=viewport))
+                                save()
+                                return
+                            scroll.setdefault("capture_retries", []).append(
+                                {"position": name, "attempt": attempt + 1, "reason": mismatch})
+                            path.unlink()
+                            save()
+                        raise RuntimeError(f"Detail body screenshot did not reach {name}")
+
+                    run_detail_scroll_probe(command, proc.pid, text_percent, scroll, save,
+                                            capture_detail_position)
                 invoke("close-finding-detail")
                 wait("finding-detail-sheet", absent=True)
                 wait_focus(primary)
@@ -699,7 +730,8 @@ def run_matrix(binary, helper, output):
                   and child.get("scroll_focus_reachability_verified") is True
                   and len(child.get("captures", [])) == 8)
         if system == "Darwin" and (w, h) == WINDOW_SIZES[0]:
-            passed = passed and settings_probe_passed(child) and detail_actions_probe_passed(child)
+            passed = (passed and settings_probe_passed(child) and detail_actions_probe_passed(child)
+                      and detail_scroll_probe_passed(child))
         matrix["sizes"].append({
             "requested": [w, h], "receipt": f"{w}x{h}/receipt.json",
             "rendered_viewport": child.get("rendered_viewport"),
@@ -707,6 +739,7 @@ def run_matrix(binary, helper, output):
             "captures": len(child.get("captures", [])),
             "settings_reachability": child.get("settings_reachability", {}).get("status"),
             "detail_actions_reachability": child.get("detail_actions_reachability", {}).get("status"),
+            "detail_scroll_reachability": child.get("detail_scroll_reachability", {}).get("status"),
             "scroll_focus_reachability_verified": child.get("scroll_focus_reachability_verified", False),
             "status": "passed" if passed else "failed",
             "error": failure or (None if passed else "Missing exact-size evidence"),
@@ -729,13 +762,15 @@ def run_matrix(binary, helper, output):
               and child.get("text_scale_verified") is True
               and len(child.get("captures", [])) == 8)
     if system == "Darwin":
-        passed = passed and settings_probe_passed(child) and detail_actions_probe_passed(child)
+        passed = (passed and settings_probe_passed(child) and detail_actions_probe_passed(child)
+                  and detail_scroll_probe_passed(child))
     matrix["text_scale_200"] = {
         "requested": list(WINDOW_SIZES[0]), "receipt": "text-scale-200/receipt.json",
         "rendered_viewport": child.get("rendered_viewport"),
         "restored_text_viewport": child.get("restored_text_viewport"),
         "settings_reachability": child.get("settings_reachability", {}).get("status"),
         "detail_actions_reachability": child.get("detail_actions_reachability", {}).get("status"),
+        "detail_scroll_reachability": child.get("detail_scroll_reachability", {}).get("status"),
         "captures": len(child.get("captures", [])),
         "status": "passed" if passed else "failed",
         "error": failure or (None if passed else "Missing scaled native evidence"),
