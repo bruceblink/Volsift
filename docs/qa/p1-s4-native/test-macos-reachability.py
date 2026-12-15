@@ -11,6 +11,7 @@ import macos_reachability as reach
 import macos_detail_reachability as detail
 import macos_detail_scroll as detail_scroll
 import macos_scan_reachability as scan_scroll
+import macos_scan_focus as scan_focus
 
 
 class FakeNative:
@@ -682,6 +683,96 @@ class ScanReachabilityTests(unittest.TestCase):
             tamper(damaged)
             self.assertFalse(scan_scroll.scan_probe_passed(
                 {"requested_text_scale": 200, "scan_reachability": damaged}))
+
+
+class FakeScanFocus(FakeScan):
+    def __init__(self, percent, reveal=True, wrong=False):
+        super().__init__(percent)
+        self.focus = ""
+        self.reveal = reveal
+        self.wrong = wrong
+
+    def snapshot(self):
+        data = super().snapshot()
+        data["nodes"] += [
+            dict(id=ident, enabled=True, bounds=[120, 160 + i * 64, 200, 56],
+                 role="AXButton")
+            for i, ident in enumerate(scan_focus.NAVIGATION)
+        ]
+        data["nodes"].append(dict(id=scan_focus.DISABLED, enabled=False,
+                                  role="AXButton"))
+        data["focused_id"] = self.focus
+        data["focus_observation"] = dict(candidates=[self.focus] if self.focus else [],
+                                          focused_nodes=[self.focus] if self.focus else [])
+        return data
+
+    def command(self, action, ident=None, direction=None):
+        if action == "seed-focus":
+            self.calls.append((action, ident, direction))
+            self.focus = ident
+            return "seeded"
+        if action == "key":
+            self.calls.append((action, ident, direction))
+            order = scan_focus.ORDER
+            n = order.index(self.focus) + (1 if ident == "tab" else -1)
+            self.focus = order[n % len(order)]
+            if self.wrong:
+                self.focus = order[0]
+            if self.reveal:
+                state = scan_focus.snapshot(self.snapshot(), self.pid, self.percent)
+                bounds, clip = scan_focus.geometry(state, self.focus, self.percent)
+                if not scan_focus.contains(clip, bounds):
+                    if bounds[1] < clip[1]:
+                        self.offset -= clip[1] - bounds[1]
+                    else:
+                        self.offset += bounds[1] + bounds[3] - clip[1] - clip[3]
+            return "keyed"
+        return super().command(action, ident, direction)
+
+
+class ScanFocusTests(unittest.TestCase):
+    def run_case(self, native, probe):
+        wheel = dict(pid=native.pid, returned=scan_scroll.read_state(
+            native.snapshot(), native.pid, native.percent))
+        clock = itertools.count(step=1)
+        with mock.patch.object(scan_focus.time, "monotonic", side_effect=lambda: next(clock)), \
+                mock.patch.object(scan_focus.time, "sleep"):
+            scan_focus.run_scan_focus_probe(native.command, native.pid, native.percent,
+                                             wheel, probe, lambda: None)
+        return dict(requested_text_scale=native.percent, scan_reachability=wheel,
+                    scan_focus_reachability=probe)
+
+    def test_exact_forward_and_reverse_native_focus(self):
+        for percent in (100, 200):
+            with self.subTest(percent=percent):
+                native, p = FakeScanFocus(percent), {}
+                child = self.run_case(native, p)
+                self.assertTrue(scan_focus.scan_focus_probe_passed(child))
+                self.assertEqual(len(p["focus"]), 19)
+                self.assertEqual(sum(a[0] == "key" for a in native.calls), 18)
+                self.assertFalse(any(a[0] == "wheel" for a in native.calls))
+
+    def test_clipped_focus_and_wrong_focus_fail_without_key_replay(self):
+        for native in (FakeScanFocus(200, reveal=False), FakeScanFocus(100, wrong=True)):
+            p = {}
+            with self.assertRaises(RuntimeError):
+                self.run_case(native, p)
+            self.assertEqual(p["status"], "failed")
+            self.assertEqual(sum(a[0] == "key" for a in native.calls), len(p["focus"]))
+            self.assertFalse(any(a[0] == "wheel" for a in native.calls))
+
+    def test_tampered_focus_receipt_rejected(self):
+        child = self.run_case(FakeScanFocus(200), {})
+        for mutate in (
+            lambda p: p["focus"].pop(),
+            lambda p: p["focus"][1].update(observed_focus_id="nav-settings"),
+            lambda p: p["focus"][1].update(bounds=[0, 0, 1, 1]),
+            lambda p: p["focus"][8].update(reveal=None),
+            lambda p: p["disabled_controls"].clear(),
+        ):
+            changed = copy.deepcopy(child)
+            mutate(changed["scan_focus_reachability"])
+            self.assertFalse(scan_focus.scan_focus_probe_passed(changed))
 
 
 if __name__ == "__main__":
