@@ -27,8 +27,12 @@ DISABLED = (
     "settings-clear-default",
 )
 MAX_WHEEL_STEPS = 12
+MAX_SETUP_ATTEMPTS = 2
 TOP = SETTINGS[0]
 BOTTOM = SETTINGS[-1]
+
+class ObservationTimeout(RuntimeError):
+    """A valid native observation did not reach the requested state."""
 
 
 def require(condition, message):
@@ -167,6 +171,14 @@ def settings_probe_passed(child):
                 and viewport[2] >= 80 and viewport[3] >= 80
                 and contains(window, viewport), "Invalid persisted viewport")
         focus = probe.get("focus", [])
+        setup = probe.get("focus_setup_attempts", [])
+        require(1 <= len(setup) <= MAX_SETUP_ATTEMPTS
+                and setup[-1] == {"status": "observed", "focused_id": NAVIGATION[0]}
+                and all(attempt.get("status") == "unobserved"
+                        and attempt.get("focused_id") == ""
+                        and isinstance(attempt.get("observation"), dict)
+                        for attempt in setup[:-1]),
+                "Missing or invalid native focus setup history")
         require([(step.get("input"), step.get("control")) for step in focus]
                 == expected_focus_sequence(), "Incomplete or incorrect focus cycle")
         for step in focus:
@@ -225,7 +237,7 @@ def run_settings_probe(command, pid, text_percent, probe, save, capture):
     require(text_percent in (100, 200), "Unexpected settings test scale")
     probe.update(status="failed", pid=pid, text_scale_percent=text_percent,
                  scope="macOS settings and six primary navigation controls",
-                 wheel=[], focus=[], captures=[])
+                 wheel=[], focus=[], captures=[], focus_setup_attempts=[])
     save()
     last = {}
     expected_window = None
@@ -254,7 +266,7 @@ def run_settings_probe(command, pid, text_percent, probe, save, capture):
             except RuntimeError as exc:
                 probe["last_observation_error"] = str(exc)
             if time.monotonic() >= deadline:
-                raise RuntimeError(reason)
+                raise ObservationTimeout(reason)
             time.sleep(0.2)
 
     def scroll_to(identifier, phase):
@@ -281,9 +293,14 @@ def run_settings_probe(command, pid, text_percent, probe, save, capture):
             save()
         raise RuntimeError("Unreachable scroll loop end")
 
-    def focused(identifier, label):
-        data = observe(lambda d: d.get("focused_id") == identifier and
-                       bool(control_geometry(d, identifier, text_percent)),
+    def focused(identifier, label, seen=None):
+        def predicate(data):
+            if seen is not None:
+                seen.add(data.get("focused_id"))
+            return (data.get("focused_id") == identifier and
+                    bool(control_geometry(data, identifier, text_percent)))
+
+        data = observe(predicate,
                        f"{label}: expected reachable focus {identifier}")
         geometry = control_geometry(data, identifier, text_percent)
         probe["focus"].append(dict(geometry, input=label,
@@ -323,11 +340,32 @@ def run_settings_probe(command, pid, text_percent, probe, save, capture):
             probe["bottom_geometry"] = control_geometry(top, BOTTOM, text_percent)
         save()
 
-        # The only AX focus request is the known starting point. Every
-        # later transition must result from one posted real key press.
-        require(command("seed-focus", NAVIGATION[0]) == "seeded",
-                "Native focus setup failed")
-        focused(NAVIGATION[0], "setup")
+        # AX can acknowledge the setup request without publishing any
+        # focused control (observed in hosted 980x640 at 100%). Permit one
+        # bounded repeat only for that empty observation, before any Tab.
+        # Wrong focus, clipped focus, wrong owner and actual input failures
+        # still fail without retry; never replay a physical input.
+        for attempt in range(MAX_SETUP_ATTEMPTS):
+            require(command("seed-focus", NAVIGATION[0]) == "seeded",
+                    "Native focus setup failed")
+            seen = set()
+            try:
+                focused(NAVIGATION[0], "setup", seen)
+            except ObservationTimeout:
+                empty = seen == {""}
+                probe["focus_setup_attempts"].append({
+                    "status": "unobserved" if empty else "wrong-focus",
+                    "focused_id": last.get("focused_id"),
+                    "observation": last.get("focus_observation"),
+                })
+                save()
+                if not empty or attempt + 1 == MAX_SETUP_ATTEMPTS:
+                    raise
+            else:
+                probe["focus_setup_attempts"].append({
+                    "status": "observed", "focused_id": NAVIGATION[0]})
+                save()
+                break
         for key, ident in expected_focus_sequence()[1:]:
             require(command("key", key) == "keyed", f"Missing native {key} posting")
             focused(ident, key)
