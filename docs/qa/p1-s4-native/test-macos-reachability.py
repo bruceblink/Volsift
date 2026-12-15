@@ -650,6 +650,24 @@ class ScanReachabilityTests(unittest.TestCase):
             self.assertEqual(p["status"], "failed")
             self.assertEqual(sum(c[0] == "wheel" for c in native.calls), 1)
 
+    def test_content_extent_is_not_a_bounded_viewport(self):
+        native = FakeScan(200)
+        original = native.snapshot
+
+        def snapshot():
+            data = original()
+            # GPUI Kit's convenience Scrollable attaches AX interactivity
+            # to its scrolling content, whose height exceeds the window.
+            scan_scroll.node(data, scan_scroll.VIEWPORT)["bounds"] = [350, 160, 680, 1300]
+            return data
+
+        native.snapshot = snapshot
+        p = {}
+        with self.assertRaisesRegex(RuntimeError, "Invalid scan viewport"):
+            self.run_case(native, p)
+        self.assertEqual(p["status"], "failed")
+        self.assertFalse(any(c[0] == "wheel" for c in native.calls))
+
     def test_tampered_or_incomplete_receipt_rejected(self):
         p = {}
         self.run_case(FakeScan(200), p)

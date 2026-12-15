@@ -916,9 +916,14 @@ impl DiskloomApp {
             .into_any_element()
     }
 
-    /// The scan page has a single actual bounded body viewport at either scale.
+    /// AX geometry must describe the bounded scroll area, never the content.
+    /// GPUI Kit 0.11.0 Scrollable moves interactivity to the inner content.
     fn scan_scroll_viewport(&self, content: impl IntoElement) -> AnyElement {
         v_flex()
+            .id("scan-scroll-viewport")
+            .role(Role::Group)
+            .accessibility_id("scan-scroll-viewport")
+            .aria_label("扫描滚动区域")
             .flex_1()
             .min_h(px(0.0))
             .w_full()
@@ -930,12 +935,10 @@ impl DiskloomApp {
                 10.0
             }))
             .pb(px(16.0))
+            .overflow_y_scroll()
+            .track_scroll(&self.scan_scroll)
             .child(content)
-            .overflow_y_scrollbar()
-            .id("scan-scroll-viewport")
-            .role(Role::Group)
-            .accessibility_id("scan-scroll-viewport")
-            .aria_label("扫描滚动区域")
+            .vertical_scrollbar(&self.scan_scroll)
             .into_any_element()
     }
 
@@ -1052,7 +1055,7 @@ impl DiskloomApp {
                 v_flex().w_full().min_w(px(0.0)).flex_shrink_0().child(body),
             )
         } else if self.active_page == "scan" {
-            self.scan_scroll_viewport(body)
+            self.scan_scroll_viewport(v_flex().w_full().min_w(px(0.0)).flex_shrink_0().child(body))
         } else {
             v_flex()
                 .flex_1()
