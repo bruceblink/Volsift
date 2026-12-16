@@ -57,7 +57,7 @@ fn main() {
             let mut titlebar = WindowOptions::default().titlebar.unwrap_or_default();
             titlebar.title = Some(PRODUCT_NAME.into());
             titlebar.appears_transparent = cfg!(target_os = "macos");
-            let (_window, _) = gpui_kit::open_window(
+            let opening = gpui_kit::open_window(
                 WindowOptions {
                     app_id: Some(PRODUCT_APP_ID.to_owned()),
                     titlebar: Some(titlebar),
@@ -67,31 +67,38 @@ fn main() {
                 },
                 cx,
                 |_, cx| cx.new(|_| DiskloomApp::new()),
-            )
-            .expect("Volsift 窗口启动失败");
+            );
+            // GPUI Kit 1.0 opens windows asynchronously. Retain the task
+            // until the native window exists before using its handle.
+            cx.spawn(async move |_cx| {
+                let (_window, _) = opening.await.expect("Volsift 窗口启动失败");
 
-            #[cfg(feature = "ui-acceptance")]
-            if let Some(size) = acceptance_size {
-                _window
-                    .update(cx, |_, window, _| window.resize(size))
-                    .expect("native acceptance content resize request");
-            }
+                #[cfg(feature = "ui-acceptance")]
+                _cx.update(|cx| {
+                    if let Some(size) = acceptance_size {
+                        _window
+                            .update(cx, |_, window, _| window.resize(size))
+                            .expect("native acceptance content resize request");
+                    }
 
-            // The native AX fixture is launched as a raw executable, not
-            // through Finder. Explicitly activate only this test instance.
-            // Ordinary product/MAS launches retain their original behavior.
-            #[cfg(all(
-                target_os = "macos",
-                feature = "ui-acceptance",
-                not(feature = "mas-sandbox")
-            ))]
-            if std::env::var("DISKLOOM_UI_ACTIVATE_WINDOW").is_ok_and(|v| v == "1")
-                && std::env::var("DISKLOOM_UI_SCENARIO").is_ok_and(|v| v == "real-tree")
-            {
-                cx.activate(true);
-                _window
-                    .update(cx, |_, window, _| window.activate_window())
-                    .expect("native AX fixture window activation");
-            }
+                    // The native AX fixture is launched as a raw executable, not
+                    // through Finder. Explicitly activate only this test instance.
+                    // Ordinary product/MAS launches retain their original behavior.
+                    #[cfg(all(
+                        target_os = "macos",
+                        feature = "ui-acceptance",
+                        not(feature = "mas-sandbox")
+                    ))]
+                    if std::env::var("DISKLOOM_UI_ACTIVATE_WINDOW").is_ok_and(|v| v == "1")
+                        && std::env::var("DISKLOOM_UI_SCENARIO").is_ok_and(|v| v == "real-tree")
+                    {
+                        cx.activate(true);
+                        _window
+                            .update(cx, |_, window, _| window.activate_window())
+                            .expect("native AX fixture window activation");
+                    }
+                });
+            })
+            .detach();
         });
 }
