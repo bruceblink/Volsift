@@ -13,6 +13,7 @@ import macos_detail_scroll as detail_scroll
 import macos_scan_reachability as scan_scroll
 import macos_scan_focus as scan_focus
 import macos_overview_reachability as overview_scroll
+import macos_overview_focus as overview_focus
 
 
 class FakeNative:
@@ -891,6 +892,108 @@ class ScanFocusTests(unittest.TestCase):
             changed = copy.deepcopy(child)
             mutate(changed["scan_focus_reachability"])
             self.assertFalse(scan_focus.scan_focus_probe_passed(changed))
+
+
+class FakeOverviewFocus(FakeOverview):
+    def __init__(self, percent, reveal=True, wrong=False):
+        super().__init__(percent)
+        self.focus = ""
+        self.reveal = reveal
+        self.wrong = wrong
+
+    def snapshot(self):
+        data = super().snapshot()
+        data["nodes"] += [
+            dict(id=ident, enabled=True, bounds=[120, 160 + i * 64, 200, 56],
+                 role="AXButton")
+            for i, ident in enumerate(overview_focus.NAVIGATION)
+        ]
+        data["focused_id"] = self.focus
+        data["focus_observation"] = dict(candidates=[self.focus] if self.focus else [],
+                                          focused_nodes=[self.focus] if self.focus else [])
+        return data
+
+    def command(self, action, ident=None, direction=None):
+        if action == "seed-focus":
+            self.calls.append((action, ident, direction))
+            self.focus = ident
+            return "seeded"
+        if action == "key":
+            self.calls.append((action, ident, direction))
+            order = overview_focus.ORDER
+            n = order.index(self.focus) + (1 if ident == "tab" else -1)
+            self.focus = order[n % len(order)]
+            if self.wrong:
+                self.focus = order[0]
+            if self.reveal:
+                state = overview_focus.snapshot(self.snapshot(), self.pid, self.percent)
+                bounds, clip = overview_focus.geometry(state, self.focus, self.percent)
+                if not overview_focus.contains(clip, bounds):
+                    if bounds[1] < clip[1]:
+                        self.offset -= clip[1] - bounds[1]
+                    else:
+                        self.offset += bounds[1] + bounds[3] - clip[1] - clip[3]
+            return "keyed"
+        return super().command(action, ident, direction)
+
+
+class OverviewFocusTests(unittest.TestCase):
+    def run_case(self, native, probe):
+        wheel = dict(pid=native.pid, returned=overview_scroll.read_state(
+            native.snapshot(), native.pid, native.percent))
+        clock = itertools.count(step=1)
+        with mock.patch.object(overview_focus.time, "monotonic", side_effect=lambda: next(clock)), \
+                mock.patch.object(overview_focus.time, "sleep"):
+            overview_focus.run_overview_focus_probe(native.command, native.pid, native.percent,
+                                                    wheel, probe, lambda: None)
+        return dict(requested_text_scale=native.percent, overview_reachability=wheel,
+                    overview_focus_reachability=probe)
+
+    def test_primary_actions_forward_and_reverse_both_text_sizes(self):
+        for percent in (100, 200):
+            with self.subTest(percent=percent):
+                native, p = FakeOverviewFocus(percent), {}
+                child = self.run_case(native, p)
+                self.assertTrue(overview_focus.overview_focus_probe_passed(child))
+                self.assertEqual(len(p["focus"]), 17)
+                self.assertEqual(sum(a[0] == "key" for a in native.calls), 16)
+                self.assertEqual(native.offset, 0)
+                self.assertEqual([s["reveal"] for s in p["focus"] if s["reveal"]],
+                                 ["up"] if percent == 200 else [])
+
+    def test_clipped_or_wrong_focus_fails_without_key_replay(self):
+        for native in (FakeOverviewFocus(200, reveal=False), FakeOverviewFocus(100, wrong=True)):
+            p = {}
+            with self.assertRaises(RuntimeError):
+                self.run_case(native, p)
+            self.assertEqual(p["status"], "failed")
+            self.assertEqual(sum(a[0] == "key" for a in native.calls), len(p["focus"]))
+            self.assertFalse(p["restore"])
+
+    def test_unobserved_wheel_movement_fails_before_keyboard(self):
+        native, p = FakeOverviewFocus(200), {}
+        native.moves = False
+        with self.assertRaises(RuntimeError):
+            self.run_case(native, p)
+        self.assertEqual(p["status"], "failed")
+        self.assertEqual(sum(a[0] == "wheel" for a in native.calls), 1)
+        self.assertFalse(p["focus"])
+
+    def test_tampered_focus_wheel_or_restore_receipt_rejected(self):
+        child = self.run_case(FakeOverviewFocus(200), {})
+        for mutate in (
+            lambda p: p["focus"].pop(),
+            lambda p: p["focus"][1].update(observed_focus_id="nav-settings"),
+            lambda p: p["focus"][1].update(bounds=[0, 0, 1, 1]),
+            lambda p: p["focus"][6].update(reveal=None),
+            lambda p: p["preparation"][0]["posted"].update(pid=99),
+            lambda p: p["preparation"].pop(),
+            lambda p: p["restore"].clear(),
+            lambda p: p["returned"].update(nav={}),
+        ):
+            changed = copy.deepcopy(child)
+            mutate(changed["overview_focus_reachability"])
+            self.assertFalse(overview_focus.overview_focus_probe_passed(changed))
 
 
 if __name__ == "__main__":

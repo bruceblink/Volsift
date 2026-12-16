@@ -180,6 +180,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "scan_probe_passed", return_value=True), \
                     mock.patch.object(module, "scan_focus_probe_passed", return_value=True), \
                     mock.patch.object(module, "overview_probe_passed", return_value=True), \
+                    mock.patch.object(module, "overview_focus_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -295,6 +296,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "scan_probe_passed", return_value=True), \
                     mock.patch.object(module, "scan_focus_probe_passed", return_value=True), \
                     mock.patch.object(module, "overview_probe_passed", return_value=True), \
+                    mock.patch.object(module, "overview_focus_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -326,6 +328,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "detail_scroll_probe_passed", return_value=True), \
                     mock.patch.object(module, "scan_focus_probe_passed", return_value=True), \
                     mock.patch.object(module, "overview_probe_passed", return_value=True), \
+                    mock.patch.object(module, "overview_focus_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -357,6 +360,39 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "detail_scroll_probe_passed", return_value=True), \
                     mock.patch.object(module, "scan_probe_passed", return_value=True), \
                     mock.patch.object(module, "scan_focus_probe_passed", return_value=True), \
+                    mock.patch.object(module, "overview_focus_probe_passed", return_value=True), \
+                    mock.patch("builtins.print"):
+                with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
+                    module.run_matrix(binary, root / "helper", root / "output")
+            result = json.loads((root / "output" / "matrix.json").read_text(encoding="utf-8"))
+            self.assertEqual([item["status"] for item in result["sizes"]],
+                             ["failed", "passed", "passed"])
+            self.assertEqual(result["text_scale_200"]["status"], "failed")
+
+    def test_macos_matrix_rejects_missing_overview_focus_when_old_probes_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "desktop"
+            binary.write_bytes(b"test fixture")
+            digest = module.hashlib.sha256(binary.read_bytes()).hexdigest()
+
+            def fake_run(binary, helper, output, requested, text_percent=100):
+                output.mkdir()
+                child = {"status": "passed", "binary_sha256": digest,
+                         "exact_viewport_verified": True,
+                         "scroll_focus_reachability_verified": True,
+                         "captures": [{}] * 8, "text_scale_verified": True,
+                         "requested_text_scale": text_percent}
+                (output / "receipt.json").write_text(json.dumps(child), encoding="utf-8")
+
+            with mock.patch.object(module.platform, "system", return_value="Darwin"), \
+                    mock.patch.object(module, "run_test", side_effect=fake_run), \
+                    mock.patch.object(module, "settings_probe_passed", return_value=True), \
+                    mock.patch.object(module, "detail_actions_probe_passed", return_value=True), \
+                    mock.patch.object(module, "detail_scroll_probe_passed", return_value=True), \
+                    mock.patch.object(module, "scan_probe_passed", return_value=True), \
+                    mock.patch.object(module, "scan_focus_probe_passed", return_value=True), \
+                    mock.patch.object(module, "overview_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -388,6 +424,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "detail_scroll_probe_passed", return_value=True), \
                     mock.patch.object(module, "scan_probe_passed", return_value=True), \
                     mock.patch.object(module, "overview_probe_passed", return_value=True), \
+                    mock.patch.object(module, "overview_focus_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
