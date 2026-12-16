@@ -50,7 +50,16 @@ impl DiskloomApp {
                     .min_w(px(0.0))
                     .child(self.directory_picker(cx)),
             )
-            .child(self.scan_action(cx).min_w(px(168.0)));
+            .child(self.overview_reveal.button(
+                if self.scanning {
+                    "overview-cancel-scan"
+                } else {
+                    "overview-start-scan"
+                },
+                self.scan_action(cx).min_w(px(168.0)),
+                self.settings.text_scale.is_enlarged(),
+                cx,
+            ));
 
         let volume_card = v_flex()
             .id("overview-volume-summary")
@@ -102,7 +111,7 @@ impl DiskloomApp {
                 .pr(px(8.0))
                 .pb(px(16.0))
                 .overflow_y_scroll()
-                .track_scroll(&self.overview_scroll)
+                .track_scroll(&self.overview_reveal.scroll)
                 // Leave a measured gutter away from nested chart/list inputs.
                 .child(
                     v_flex()
@@ -112,7 +121,7 @@ impl DiskloomApp {
                         .pl(px(12.0))
                         .child(content),
                 )
-                .vertical_scrollbar(&self.overview_scroll)
+                .vertical_scrollbar(&self.overview_reveal.scroll)
         };
         if self.settings.text_scale.is_enlarged() {
             let content = v_flex()
@@ -327,27 +336,42 @@ impl DiskloomApp {
                 self.can_choose_directory(),
                 cx.listener(|this, _, _, cx| this.choose_directory(cx)),
             );
+        let in_scroll = self.settings.text_scale.is_enlarged();
         let mut row = h_flex()
             .w_full()
             .min_w(px(0.0))
             .items_center()
             .gap(px(6.0))
-            .child(selector);
+            .child(
+                self.overview_reveal
+                    .button(
+                        "overview-choose-directory",
+                        selector.w_full(),
+                        in_scroll,
+                        cx,
+                    )
+                    .flex_1(),
+            );
         if let Some(path) = path_text {
             let label = path.copy_label();
             row = row.child(
-                Button::new("overview-copy-root-path")
-                    .accessibility_id("overview-copy-root-path")
-                    .ghost()
-                    .h(super::visual::control_height(40.0))
-                    .w(super::visual::control_height(40.0))
-                    .justify_center()
-                    .icon(IconName::Copy)
-                    .accessibility_label(label)
-                    .tooltip(label)
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(path.text.clone()))
-                    }),
+                self.overview_reveal.button(
+                    "overview-copy-root-path",
+                    Button::new("overview-copy-root-path")
+                        .accessibility_id("overview-copy-root-path")
+                        .ghost()
+                        .h(super::visual::control_height(40.0))
+                        .w(super::visual::control_height(40.0))
+                        .justify_center()
+                        .icon(IconName::Copy)
+                        .accessibility_label(label)
+                        .tooltip(label)
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(path.text.clone()))
+                        }),
+                    in_scroll,
+                    cx,
+                ),
             );
         }
         row.into_any_element()

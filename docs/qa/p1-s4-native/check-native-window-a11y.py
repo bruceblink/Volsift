@@ -17,6 +17,7 @@ from macos_detail_scroll import run_detail_scroll_probe, detail_scroll_probe_pas
 from macos_scan_reachability import run_scan_probe, scan_probe_passed
 from macos_scan_focus import run_scan_focus_probe, scan_focus_probe_passed
 from macos_overview_reachability import run_overview_probe, overview_probe_passed
+from macos_overview_focus import run_overview_focus_probe, overview_focus_probe_passed
 
 def require(condition, message):
     if not condition:
@@ -552,6 +553,9 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
 
                     run_overview_probe(command, proc.pid, text_percent, overview_probe, save,
                                    capture_overview_position)
+                    overview_focus = receipt["overview_focus_reachability"] = {}
+                    run_overview_focus_probe(command, proc.pid, text_percent, overview_probe,
+                                             overview_focus, save)
                 if system in ("Darwin", "Linux"):
                     wait("usage-row-0-0", "project；目录")
                     invoke("usage-row-0-0")
@@ -796,7 +800,8 @@ def run_matrix(binary, helper, output):
         if system == "Darwin" and (w, h) == WINDOW_SIZES[0]:
             passed = (passed and settings_probe_passed(child) and detail_actions_probe_passed(child)
                       and detail_scroll_probe_passed(child) and scan_probe_passed(child)
-                      and scan_focus_probe_passed(child) and overview_probe_passed(child))
+                      and scan_focus_probe_passed(child) and overview_probe_passed(child)
+                      and overview_focus_probe_passed(child))
         matrix["sizes"].append({
             "requested": [w, h], "receipt": f"{w}x{h}/receipt.json",
             "rendered_viewport": child.get("rendered_viewport"),
@@ -808,6 +813,7 @@ def run_matrix(binary, helper, output):
             "scan_reachability": child.get("scan_reachability", {}).get("status"),
             "scan_focus_reachability": child.get("scan_focus_reachability", {}).get("status"),
             "overview_reachability": child.get("overview_reachability", {}).get("status"),
+            "overview_focus_reachability": child.get("overview_focus_reachability", {}).get("status"),
             "scroll_focus_reachability_verified": child.get("scroll_focus_reachability_verified", False),
             "status": "passed" if passed else "failed",
             "error": failure or (None if passed else "Missing exact-size evidence"),
@@ -832,7 +838,8 @@ def run_matrix(binary, helper, output):
     if system == "Darwin":
         passed = (passed and settings_probe_passed(child) and detail_actions_probe_passed(child)
                   and detail_scroll_probe_passed(child) and scan_probe_passed(child)
-                  and scan_focus_probe_passed(child) and overview_probe_passed(child))
+                  and scan_focus_probe_passed(child) and overview_probe_passed(child)
+                  and overview_focus_probe_passed(child))
     matrix["text_scale_200"] = {
         "requested": list(WINDOW_SIZES[0]), "receipt": "text-scale-200/receipt.json",
         "rendered_viewport": child.get("rendered_viewport"),
@@ -843,6 +850,7 @@ def run_matrix(binary, helper, output):
         "scan_reachability": child.get("scan_reachability", {}).get("status"),
         "scan_focus_reachability": child.get("scan_focus_reachability", {}).get("status"),
         "overview_reachability": child.get("overview_reachability", {}).get("status"),
+        "overview_focus_reachability": child.get("overview_focus_reachability", {}).get("status"),
         "captures": len(child.get("captures", [])),
         "status": "passed" if passed else "failed",
         "error": failure or (None if passed else "Missing scaled native evidence"),
