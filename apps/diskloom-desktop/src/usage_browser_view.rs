@@ -906,7 +906,7 @@ impl DiskloomApp {
                     .whitespace_normal()
                     .text_sm()
                     .text_color(muted())
-                    .child(keyboard_selection),
+                    .child(keyboard_selection.clone()),
             );
         v_flex()
             .id(token.element_scope())
