@@ -1,7 +1,7 @@
 //! Reveal page controls on actual GPUI focus transitions.
 use gpui_kit::{
-    Bounds, Context, Div, FocusHandle, ParentElement, Pixels, Point, ScrollHandle, Styled,
-    Subscription, Window, component::button::Button, div, px,
+    Bounds, Context, Div, FocusHandle, IntoElement, ParentElement, Pixels, Point, ScrollHandle,
+    Styled, Subscription, Window, component::button::Button, div, px,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -91,11 +91,36 @@ impl PageReveal {
             });
             (target.focus.clone(), Rc::clone(&target.measurement))
         };
+        self.measure(button.track_focus(&focus), in_scroll, measurement)
+    }
+
+    /// A composite already owns its real focus handle. Reveal only its
+    /// meaningful bounded entry/header, not the entire overflowing group.
+    /// The anchor itself remains non-focusable.
+    pub(super) fn anchor(&self, id: &str, focus: &FocusHandle, content: Div) -> Div {
+        let measurement = {
+            let mut targets = self.targets.borrow_mut();
+            let target = targets.entry(id.to_owned()).or_insert_with(|| Target {
+                focus: focus.clone(),
+                measurement: Rc::new(Cell::new(None)),
+                subscription: None,
+            });
+            Rc::clone(&target.measurement)
+        };
+        self.measure(content, true, measurement)
+    }
+
+    fn measure(
+        &self,
+        content: impl IntoElement,
+        in_scroll: bool,
+        measurement: Rc<Cell<Option<Measurement>>>,
+    ) -> Div {
         let scroll = self.scroll.clone();
         // This layout wrapper adds neither a tab stop nor an AX control.
         div()
             .min_w(px(0.))
-            .child(button.track_focus(&focus))
+            .child(content)
             .on_children_prepainted(move |bounds, _, _| {
                 let measured = if in_scroll && bounds.len() == 1 {
                     Some(Measurement {

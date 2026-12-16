@@ -844,16 +844,11 @@ impl DiskloomApp {
         let focus = self.usage_browser.focus();
         let has_parent =
             focus.is_some_and(|id| id != tree.root_id()) || self.usage_browser.expanded().is_some();
-        v_flex()
-            .id(token.element_scope())
+        let header = v_flex()
+            .id("usage-keyboard-anchor")
             .role(Role::Group)
-            .accessibility_id("usage-keyboard-browser")
-            .aria_label("目录空间浏览；上下键选择，Enter 进入，Escape 返回")
-            .aria_value(keyboard_selection.clone())
-            .track_focus(handle)
-            .key_context("VolsiftUsageBrowser")
-            .on_action(cx.listener(Self::usage_open_selection))
-            .tab_index(0)
+            .accessibility_id("usage-keyboard-anchor")
+            .aria_label("目录浏览导航与选择")
             .w_full()
             .min_w(px(0.0))
             .gap(px(8.0))
@@ -912,6 +907,24 @@ impl DiskloomApp {
                     .text_sm()
                     .text_color(muted())
                     .child(keyboard_selection),
+            );
+        v_flex()
+            .id(token.element_scope())
+            .role(Role::Group)
+            .accessibility_id("usage-keyboard-browser")
+            .aria_label("目录空间浏览；上下键选择，Enter 进入，Escape 返回")
+            .aria_value(keyboard_selection.clone())
+            .track_focus(handle)
+            .key_context("VolsiftUsageBrowser")
+            .on_action(cx.listener(Self::usage_open_selection))
+            .tab_index(0)
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(8.0))
+            .child(
+                self.overview_reveal
+                    .anchor("usage-keyboard-browser", handle, header)
+                    .w_full(),
             )
             .child(content)
             .child(self.usage_detail(tree, token, cx))

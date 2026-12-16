@@ -14,6 +14,7 @@ import macos_scan_reachability as scan_scroll
 import macos_scan_focus as scan_focus
 import macos_overview_reachability as overview_scroll
 import macos_overview_focus as overview_focus
+import macos_directory_entry as directory_entry
 
 
 class FakeNative:
@@ -994,6 +995,114 @@ class OverviewFocusTests(unittest.TestCase):
             changed = copy.deepcopy(child)
             mutate(changed["overview_focus_reachability"])
             self.assertFalse(overview_focus.overview_focus_probe_passed(changed))
+
+
+class FakeDirectoryEntry(FakeOverviewFocus):
+    def __init__(self, percent, reveal=True, wrong=False):
+        super().__init__(percent, reveal, wrong)
+        self.focus = directory_entry.ORDER[0]
+
+    def snapshot(self):
+        data = super().snapshot()
+        start = overview_scroll.node(data, overview_scroll.START)["bounds"]
+        x, y, w, h = start
+        anchor_h = h + 12 + int(20 * self.percent / 100)
+        data["nodes"] += [
+            dict(id=directory_entry.BROWSER, bounds=[x, y, w, 700],
+                 role="AXGroup", enabled=True),
+            dict(id=directory_entry.ANCHOR, bounds=[x, y, w, anchor_h],
+                 role="AXGroup", enabled=True, labels=["目录浏览导航与选择"]),
+            dict(id=directory_entry.SELECTION, bounds=[x, y+h+12, w, anchor_h-h-12],
+                 role="AXStaticText", enabled=True, labels=["键盘未选择"]),
+            dict(id="usage-crumb-0", enabled=False, role="AXButton"),
+        ]
+        return data
+
+    def command(self, action, ident=None, direction=None):
+        if action != "key":
+            return super().command(action, ident, direction)
+        self.calls.append((action, ident, direction))
+        order = directory_entry.ORDER
+        n = order.index(self.focus) + (1 if ident == "tab" else -1)
+        self.focus = order[n % len(order)]
+        if self.wrong and self.focus == directory_entry.BROWSER:
+            self.focus = directory_entry.ORDER[0]
+        if self.reveal:
+            state = directory_entry.snapshot(self.snapshot(), self.pid, self.percent)
+            bounds, clip = directory_entry.geometry(state, self.focus, self.percent)
+            if not directory_entry.contains(clip, bounds):
+                if bounds[1] < clip[1]:
+                    self.offset -= clip[1] - bounds[1]
+                else:
+                    self.offset += bounds[1] + bounds[3] - clip[1] - clip[3]
+        return "keyed"
+
+
+class DirectoryEntryTests(unittest.TestCase):
+    def run_case(self, native, probe):
+        previous = dict(pid=native.pid, returned=overview_focus.snapshot(
+            native.snapshot(), native.pid, native.percent))
+        clock = itertools.count(step=1)
+        with mock.patch.object(directory_entry.time, "monotonic", side_effect=lambda: next(clock)), \
+                mock.patch.object(directory_entry.time, "sleep"):
+            directory_entry.run_directory_entry_probe(native.command, native.pid, native.percent,
+                                                        previous, probe, lambda: None)
+        return dict(requested_text_scale=native.percent, overview_focus_reachability=previous,
+                    directory_entry_reachability=probe)
+
+    def test_bounded_header_real_entry_and_roundtrip(self):
+        for percent in (100, 200):
+            with self.subTest(percent=percent):
+                native, p = FakeDirectoryEntry(percent), {}
+                child = self.run_case(native, p)
+                self.assertTrue(directory_entry.directory_entry_probe_passed(child))
+                self.assertEqual(len(p["focus"]), 19)
+                self.assertEqual(sum(a[0] == "key" for a in native.calls), 18)
+                self.assertFalse(any(a[0] == "seed-focus" for a in native.calls))
+                self.assertEqual(p["focus"][9]["control"], directory_entry.BROWSER)
+                self.assertEqual(p["focus"][9]["reveal"], "up")
+                self.assertEqual(native.offset, 0)
+
+    def test_clipped_or_wrong_focus_fails_without_key_replay(self):
+        for native in (FakeDirectoryEntry(200, reveal=False), FakeDirectoryEntry(100, wrong=True)):
+            p = {}
+            with self.assertRaises(RuntimeError):
+                self.run_case(native, p)
+            self.assertEqual(p["status"], "failed")
+            self.assertEqual(sum(a[0] == "key" for a in native.calls), len(p["focus"]))
+            self.assertFalse(p["restore"])
+
+    def test_missing_wheel_motion_fails_before_browser_key(self):
+        native, p = FakeDirectoryEntry(200), {}
+        native.moves = False
+        with self.assertRaises(RuntimeError):
+            self.run_case(native, p)
+        self.assertEqual(p["status"], "failed")
+        self.assertEqual(sum(a[0] == "wheel" for a in native.calls), 1)
+        self.assertEqual(sum(a[0] == "key" for a in native.calls), 8)
+
+    def test_composite_extent_cannot_impersonate_visible_header(self):
+        native = FakeDirectoryEntry(200)
+        data = native.snapshot()
+        directory_entry.node(data, directory_entry.ANCHOR)["bounds"] = directory_entry.node(
+            data, directory_entry.BROWSER)["bounds"]
+        with self.assertRaisesRegex(RuntimeError, "bounded real header"):
+            directory_entry.snapshot(data, native.pid, 200)
+
+    def test_tampered_receipts_rejected(self):
+        child = self.run_case(FakeDirectoryEntry(200), {})
+        for mutate in (
+            lambda p: p["focus"].pop(),
+            lambda p: p["focus"][9].update(reveal=None),
+            lambda p: p["focus"][9].update(observed_focus_id="usage-keyboard-anchor"),
+            lambda p: p["focus"][9]["state"].update(anchor=[0, 0, 1, 1]),
+            lambda p: p["preparation"][0]["posted"].update(pid=99),
+            lambda p: p["preparation"][0].update(focus_id="nav-settings"),
+            lambda p: p["restore"].clear(),
+        ):
+            changed = copy.deepcopy(child)
+            mutate(changed["directory_entry_reachability"])
+            self.assertFalse(directory_entry.directory_entry_probe_passed(changed))
 
 
 if __name__ == "__main__":
