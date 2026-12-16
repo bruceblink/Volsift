@@ -4,7 +4,7 @@ macOS 14+ 为开发目标，实际发行支持范围以测试证据为准。当�
 
 ## 本地开发
 
-安装 Xcode Command Line Tools 和 Rust 1.99.1。使用 `cargo build --locked --release -p diskloom-desktop --no-default-features` 编译；使用 `packaging/macos/build-debug-app.sh --open` 启动调试包。真实清理测试仅使用临时夹具，不绕过 TCC、SIP 或文件权限。
+安装 Xcode Command Line Tools 和 Rust 1.100.0（GPUI 0.3.0 的最低编译器要求），使用 `rustup override set 1.100.0` 固定当前 checkout。使用 `cargo build --locked --release -p diskloom-desktop --no-default-features` 编译；使用 `packaging/macos/build-debug-app.sh --open` 启动调试包。真实清理测试仅使用临时夹具，不绕过 TCC、SIP 或文件权限。
 
 ## 开发版发行（候选与晋级分离）
 
