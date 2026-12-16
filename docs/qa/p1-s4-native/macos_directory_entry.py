@@ -1,4 +1,4 @@
-"""P7: real Tab entry to the composite directory browser's bounded header."""
+"""P7: real Tab round trip between the composite header and list keyboard entry."""
 import json
 import time
 
@@ -9,7 +9,8 @@ from macos_reachability import contains, needed_direction, node, rect, require, 
 BROWSER = "usage-keyboard-browser"
 ANCHOR = "usage-keyboard-anchor"
 SELECTION = "usage-keyboard-selection"
-ORDER = primary.ORDER + (BROWSER,)
+KEYBOARD = "usage-keyboard"
+ORDER = primary.ORDER + (BROWSER, KEYBOARD)
 MAX_WHEELS = 4
 
 
@@ -21,24 +22,29 @@ def sequence():
 
 def snapshot(data, pid, percent):
     state = primary.snapshot(data, pid, percent)
-    browser, anchor, selection = [node(data, ident) for ident in (BROWSER, ANCHOR, SELECTION)]
+    browser, anchor, selection, keyboard = [node(data, ident) for ident in (BROWSER, ANCHOR, SELECTION, KEYBOARD)]
     require(browser["role"] == anchor["role"] == "AXGroup"
             and browser.get("enabled") is True
             and "目录浏览导航与选择" in anchor["labels"]
-            and "键盘未选择" in selection["labels"], "Wrong root directory header")
+            and "键盘未选择" in selection["labels"]
+            and keyboard["role"] == "AXButton" and keyboard.get("enabled") is True
+            and any("键盘浏览" in label for label in keyboard["labels"]), "Wrong root directory header or list entry")
     require(node(data, "usage-crumb-0").get("enabled") is False,
             "Root breadcrumb must be disabled")
     return validate(dict(primary=state, browser=rect(browser["bounds"]),
-                         anchor=rect(anchor["bounds"]), selection=rect(selection["bounds"])), percent)
+                         anchor=rect(anchor["bounds"]), selection=rect(selection["bounds"]),
+                         keyboard=rect(keyboard["bounds"])), percent)
 
 
 def validate(state, percent):
     overview = primary.validate(state["primary"], percent)["overview"]
-    browser, anchor, selection = [rect(state[k]) for k in ("browser", "anchor", "selection")]
+    browser, anchor, selection, keyboard = [rect(state[k]) for k in ("browser", "anchor", "selection", "keyboard")]
     viewport = overview["viewport"]
     require(browser[3] > viewport[3] and 30 * percent / 100 <= anchor[3] <= viewport[3]
             and contains(browser, anchor) and contains(anchor, overview["start"])
-            and contains(anchor, selection) and selection[3] >= 12 * percent / 100,
+            and contains(anchor, selection) and selection[3] >= 12 * percent / 100
+            and contains(browser, keyboard) and keyboard[3] >= 24 * percent / 100
+            and keyboard[1] >= anchor[1] + anchor[3],
             "Directory anchor must be a bounded real header of the overflowing browser")
     return state
 
@@ -46,6 +52,8 @@ def validate(state, percent):
 def geometry(state, ident, percent):
     if ident == BROWSER:
         return state["anchor"], state["primary"]["overview"]["viewport"]
+    if ident == KEYBOARD:
+        return state["keyboard"], state["primary"]["overview"]["viewport"]
     return primary.geometry(state["primary"], ident, percent)
 
 
@@ -55,7 +63,7 @@ def visible(state, ident, percent):
 
 
 def focus_geometry(state, ident, percent):
-    if ident != BROWSER:
+    if ident not in (BROWSER, KEYBOARD):
         return primary.focus_geometry(state["primary"], ident, percent)
     bounds, clip = geometry(state, ident, percent)
     require(contains(clip, bounds), "Focused directory header is clipped")
@@ -65,7 +73,7 @@ def focus_geometry(state, ident, percent):
 def same_displacement(before, after):
     delta = (after["primary"]["overview"]["start"][1]
              - before["primary"]["overview"]["start"][1])
-    for k in ("browser", "anchor", "selection"):
+    for k in ("browser", "anchor", "selection", "keyboard"):
         a, b = before[k], after[k]
         require(a[0] == b[0] and a[2:] == b[2:] and abs(b[1] - a[1] - delta) <= 1,
                 "Composite header did not move with the real overview body")
@@ -73,15 +81,16 @@ def same_displacement(before, after):
 
 def transition(before, after, ident, percent):
     same_displacement(before, after)
-    if ident != BROWSER:
+    if ident not in (BROWSER, KEYBOARD):
         return primary.transition(before["primary"], after["primary"], ident, percent)
     require(before["primary"]["nav"] == after["primary"]["nav"], "Navigation moved")
     focus_geometry(after, ident, percent)
     require(not visible(before, ident, percent), "Directory entry did not exercise clipping")
     bounds, clip = geometry(before, ident, percent)
     direction = needed_direction(bounds, clip)
-    require(direction == "up" and moved(before["primary"]["overview"],
-            after["primary"]["overview"], direction, percent), "No real upward directory reveal")
+    require(direction == ("down" if ident == KEYBOARD else "up")
+            and moved(before["primary"]["overview"], after["primary"]["overview"], direction, percent),
+            "No real directory list/header reveal in the required direction")
     return direction
 
 
@@ -118,7 +127,7 @@ def directory_entry_probe_passed(child):
         require(1 <= len(preparation) <= MAX_WHEELS, "Missing clipping wheel evidence")
         for step in observations:
             ident = step["control"]
-            if ident == BROWSER:
+            if ident == BROWSER and step["input"] == "tab":
                 for event in preparation:
                     require(visible(state, BROWSER, percent), "Unnecessary clipping wheel")
                     state = wheel_transition(event, state, "down", p["pid"], percent)
@@ -211,7 +220,7 @@ def run_directory_entry_probe(command, pid, percent, previous, probe, save):
         state = initial
         current = ORDER[0]
         for key, ident in sequence()[1:]:
-            if ident == BROWSER:
+            if ident == BROWSER and key == "tab":
                 for _ in range(MAX_WHEELS):
                     if not visible(state, BROWSER, percent):
                         break

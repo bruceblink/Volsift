@@ -998,9 +998,10 @@ class OverviewFocusTests(unittest.TestCase):
 
 
 class FakeDirectoryEntry(FakeOverviewFocus):
-    def __init__(self, percent, reveal=True, wrong=False):
+    def __init__(self, percent, reveal=True, wrong=False, skip_reveal=None):
         super().__init__(percent, reveal, wrong)
         self.focus = directory_entry.ORDER[0]
+        self.skip_reveal = skip_reveal
 
     def snapshot(self):
         data = super().snapshot()
@@ -1015,6 +1016,8 @@ class FakeDirectoryEntry(FakeOverviewFocus):
             dict(id=directory_entry.SELECTION, bounds=[x, y+h+12, w, anchor_h-h-12],
                  role="AXStaticText", enabled=True, labels=["键盘未选择"]),
             dict(id="usage-crumb-0", enabled=False, role="AXButton"),
+            dict(id=directory_entry.KEYBOARD, bounds=[x, y+480, 120, int(30*self.percent/100)],
+                 role="AXButton", enabled=True, labels=["键盘浏览"]),
         ]
         return data
 
@@ -1027,7 +1030,7 @@ class FakeDirectoryEntry(FakeOverviewFocus):
         self.focus = order[n % len(order)]
         if self.wrong and self.focus == directory_entry.BROWSER:
             self.focus = directory_entry.ORDER[0]
-        if self.reveal:
+        if self.reveal and (ident, self.focus) != self.skip_reveal:
             state = directory_entry.snapshot(self.snapshot(), self.pid, self.percent)
             bounds, clip = directory_entry.geometry(state, self.focus, self.percent)
             if not directory_entry.contains(clip, bounds):
@@ -1056,11 +1059,15 @@ class DirectoryEntryTests(unittest.TestCase):
                 native, p = FakeDirectoryEntry(percent), {}
                 child = self.run_case(native, p)
                 self.assertTrue(directory_entry.directory_entry_probe_passed(child))
-                self.assertEqual(len(p["focus"]), 19)
-                self.assertEqual(sum(a[0] == "key" for a in native.calls), 18)
+                self.assertEqual(len(p["focus"]), 21)
+                self.assertEqual(sum(a[0] == "key" for a in native.calls), 20)
                 self.assertFalse(any(a[0] == "seed-focus" for a in native.calls))
                 self.assertEqual(p["focus"][9]["control"], directory_entry.BROWSER)
                 self.assertEqual(p["focus"][9]["reveal"], "up")
+                self.assertEqual(p["focus"][10]["control"], directory_entry.KEYBOARD)
+                self.assertEqual(p["focus"][10]["reveal"], "down")
+                self.assertEqual(p["focus"][11]["control"], directory_entry.BROWSER)
+                self.assertEqual(p["focus"][11]["reveal"], "up")
                 self.assertEqual(native.offset, 0)
 
     def test_clipped_or_wrong_focus_fails_without_key_replay(self):
@@ -1071,6 +1078,19 @@ class DirectoryEntryTests(unittest.TestCase):
             self.assertEqual(p["status"], "failed")
             self.assertEqual(sum(a[0] == "key" for a in native.calls), len(p["focus"]))
             self.assertFalse(p["restore"])
+
+    def test_list_entry_and_exact_ancestor_focus_reveal_are_both_required(self):
+        for key, target, observed in (("tab", directory_entry.KEYBOARD, 10),
+                                      ("shift-tab", directory_entry.BROWSER, 11)):
+            with self.subTest(key=key, target=target):
+                native = FakeDirectoryEntry(200, skip_reveal=(key, target))
+                p = {}
+                with self.assertRaisesRegex(RuntimeError, "Expected reachable directory focus"):
+                    self.run_case(native, p)
+                self.assertEqual(p["status"], "failed")
+                self.assertEqual(len(p["focus"]), observed)
+                self.assertEqual(sum(a[0] == "key" for a in native.calls), observed)
+                self.assertFalse(p["restore"])
 
     def test_missing_wheel_motion_fails_before_browser_key(self):
         native, p = FakeDirectoryEntry(200), {}
@@ -1096,6 +1116,9 @@ class DirectoryEntryTests(unittest.TestCase):
             lambda p: p["focus"][9].update(reveal=None),
             lambda p: p["focus"][9].update(observed_focus_id="usage-keyboard-anchor"),
             lambda p: p["focus"][9]["state"].update(anchor=[0, 0, 1, 1]),
+            lambda p: p["focus"][10].update(reveal=None),
+            lambda p: p["focus"][11].update(observed_focus_id=directory_entry.KEYBOARD),
+            lambda p: p["focus"][10]["state"].update(keyboard=[0, 0, 1, 1]),
             lambda p: p["preparation"][0]["posted"].update(pid=99),
             lambda p: p["preparation"][0].update(focus_id="nav-settings"),
             lambda p: p["restore"].clear(),

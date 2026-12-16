@@ -556,17 +556,24 @@ impl DiskloomApp {
                         },
                     ))
                     .child(
-                        Button::new("usage-keyboard")
-                            .secondary()
-                            .h(super::visual::control_height(30.0))
-                            .label("键盘浏览")
-                            .accessibility_id("usage-keyboard")
-                            .accessibility_label("键盘浏览；上下键选择，Enter 打开，Escape 返回")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if this.usage_context(token).is_some() {
-                                    this.usage_focus_keyboard(window, cx);
-                                }
-                            })),
+                        self.overview_reveal.button(
+                            "usage-keyboard",
+                            Button::new("usage-keyboard")
+                                .secondary()
+                                .h(super::visual::control_height(30.0))
+                                .label("键盘浏览")
+                                .accessibility_id("usage-keyboard")
+                                .accessibility_label(
+                                    "键盘浏览；上下键选择，Enter 打开，Escape 返回",
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if this.usage_context(token).is_some() {
+                                        this.usage_focus_keyboard(window, cx);
+                                    }
+                                })),
+                            true,
+                            cx,
+                        ),
                     ),
             );
         if let Some(parent) = browser.expanded() {
