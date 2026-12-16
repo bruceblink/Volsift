@@ -155,7 +155,9 @@ impl PageReveal {
             let scroll = self.scroll.clone();
             let app = app.clone();
             let id = id.clone();
-            target.subscription = Some(window.on_focus_in(&focus, cx, move |window, cx| {
+            // Exact focus must also fire when returning from a descendant
+            // to its composite ancestor (for example Shift+Tab).
+            target.subscription = Some(cx.on_focus(&focus, window, move |_, window, cx| {
                 let focus = listener_focus.clone();
                 let scroll = scroll.clone();
                 let app = app.clone();
