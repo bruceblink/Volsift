@@ -59,6 +59,11 @@ impl Render for DiskloomApp {
                 self.scan_reveal.scroll.set_offset(point(px(0.0), px(0.0)));
             }
         }
+        if self.active_page != "overview"
+            && self.overview_scroll.offset() != point(px(0.0), px(0.0))
+        {
+            self.overview_scroll.set_offset(point(px(0.0), px(0.0)));
+        }
         if self.active_page != "settings" {
             self.settings_reveal.leave();
         }

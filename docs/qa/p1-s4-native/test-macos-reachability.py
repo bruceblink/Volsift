@@ -12,6 +12,7 @@ import macos_detail_reachability as detail
 import macos_detail_scroll as detail_scroll
 import macos_scan_reachability as scan_scroll
 import macos_scan_focus as scan_focus
+import macos_overview_reachability as overview_scroll
 
 
 class FakeNative:
@@ -683,6 +684,123 @@ class ScanReachabilityTests(unittest.TestCase):
             tamper(damaged)
             self.assertFalse(scan_scroll.scan_probe_passed(
                 {"requested_text_scale": 200, "scan_reachability": damaged}))
+
+
+class FakeOverview:
+    def __init__(self, percent, moves=True, fixed=True):
+        self.percent, self.moves, self.fixed = percent, moves, fixed
+        self.pid = 42
+        self.window = [100, 100, 980, 640]
+        self.viewport = [350, 340 if percent == 100 else 160, 680,
+                         340 if percent == 100 else 520]
+        self.offset = 0
+        self.calls = []
+        self.positions = {
+            overview_scroll.HEADING: [368, 230 if percent == 100 else 260, 600, 32],
+            overview_scroll.START: [368, 350 if percent == 100 else 520, 600, 44],
+            overview_scroll.BOTTOM: [368, 1020 if percent == 100 else 1300, 600, 80],
+            "overview-choose-directory": [370, 272 if percent == 100 else 370, 180, 64],
+            "overview-copy-root-path": [558, 272 if percent == 100 else 370, 80, 64],
+            "overview-start-scan": [648, 272 if percent == 100 else 370, 200, 64],
+        }
+        self.limit = (self.positions[overview_scroll.BOTTOM][1] + 80
+                      - self.viewport[1] - self.viewport[3])
+
+    def snapshot(self):
+        nodes = [{"id": overview_scroll.VIEWPORT, "bounds": self.viewport}]
+        for ident, bounds in self.positions.items():
+            labels = {overview_scroll.HEADING: ["磁盘概览"], overview_scroll.BOTTOM: ["扫描报告"]}
+            r = list(bounds)
+            if (ident in (overview_scroll.START, overview_scroll.BOTTOM) or self.percent == 200
+                    or not self.fixed):
+                r[1] -= self.offset
+            nodes.append({"id": ident, "bounds": r, "labels": labels.get(ident, []),
+                          "role": "AXButton" if ident in overview_scroll.CONTROLS + (overview_scroll.START,)
+                          else ("AXGroup" if ident == overview_scroll.BOTTOM else "AXStaticText"),
+                          "enabled": ident != overview_scroll.START})
+        return dict(pid=self.pid, coordinate_space="macOS AX screen points",
+                    window_state=dict(pid=self.pid, frontmost_pid=self.pid,
+                                      application_active=True, window_focused=True),
+                    window_bounds=self.window, nodes=nodes)
+
+    def command(self, action, ident=None, direction=None):
+        self.calls.append((action, ident, direction))
+        if action == "reachability-list":
+            return json.dumps(self.snapshot())
+        if action == "wheel":
+            a = overview_scroll.node(self.snapshot(), overview_scroll.BOTTOM)["bounds"]
+            v = self.viewport
+            if self.moves:
+                self.offset = min(self.limit, max(0, self.offset +
+                                  (180 if direction == "down" else -180)))
+            return json.dumps(dict(pid=self.pid, viewport=ident, direction=direction,
+                                   posted=True, bounds=v, window_bounds=self.window,
+                                   anchor_bounds=a, point_policy="measured-overview-left-padding",
+                                   point=[(v[0] + a[0]) / 2, v[1] + v[3] / 2]))
+        raise AssertionError(action)
+
+    def capture(self, name, captures):
+        captures.append(dict(file=f"p7-overview-{name}.png",
+                             sha256=hashlib.sha256(name.encode()).hexdigest()))
+
+
+class OverviewReachabilityTests(unittest.TestCase):
+    def run_case(self, native, probe):
+        clock = itertools.count(step=1)
+        with mock.patch.object(overview_scroll.time, "monotonic", side_effect=lambda: next(clock)), \
+                mock.patch.object(overview_scroll.time, "sleep"):
+            overview_scroll.run_overview_probe(native.command, native.pid, native.percent,
+                                       probe, lambda: None, native.capture)
+
+    def test_round_trip_at_both_text_sizes(self):
+        for percent in (100, 200):
+            with self.subTest(percent=percent):
+                p = {}
+                self.run_case(FakeOverview(percent), p)
+                self.assertTrue(overview_scroll.overview_probe_passed(
+                    {"requested_text_scale": percent, "overview_reachability": p}))
+
+    def test_missing_movement_or_moving_fixed_controls_fails(self):
+        for native in (FakeOverview(100, moves=False), FakeOverview(100, fixed=False)):
+            p = {}
+            with self.assertRaises(RuntimeError):
+                self.run_case(native, p)
+            self.assertEqual(p["status"], "failed")
+            self.assertEqual(sum(c[0] == "wheel" for c in native.calls), 1)
+
+    def test_content_extent_is_not_a_bounded_viewport(self):
+        native = FakeOverview(200)
+        original = native.snapshot
+
+        def snapshot():
+            data = original()
+            # GPUI Kit's convenience Scrollable attaches AX interactivity
+            # to its scrolling content, whose height exceeds the window.
+            overview_scroll.node(data, overview_scroll.VIEWPORT)["bounds"] = [350, 160, 680, 1300]
+            return data
+
+        native.snapshot = snapshot
+        p = {}
+        with self.assertRaisesRegex(RuntimeError, "Invalid overview viewport"):
+            self.run_case(native, p)
+        self.assertEqual(p["status"], "failed")
+        self.assertFalse(any(c[0] == "wheel" for c in native.calls))
+
+    def test_tampered_or_incomplete_receipt_rejected(self):
+        p = {}
+        self.run_case(FakeOverview(200), p)
+        for tamper in (
+            lambda p: p["wheel"].pop(),
+            lambda p: p["wheel"][0]["posted"].update(pid=99),
+            lambda p: p["wheel"][0]["posted"].update(point=[0, 0]),
+            lambda p: p["wheel"][0]["after"].update(start=p["wheel"][0]["before"]["start"]),
+            lambda p: p["captures"].pop(),
+            lambda p: p["wheel"][0]["posted"].update(anchor_bounds=p["top"]["start"]),
+        ):
+            damaged = copy.deepcopy(p)
+            tamper(damaged)
+            self.assertFalse(overview_scroll.overview_probe_passed(
+                {"requested_text_scale": 200, "overview_reachability": damaged}))
 
 
 class FakeScanFocus(FakeScan):

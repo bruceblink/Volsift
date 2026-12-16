@@ -16,6 +16,7 @@ from macos_detail_reachability import run_detail_actions_probe, detail_actions_p
 from macos_detail_scroll import run_detail_scroll_probe, detail_scroll_probe_passed
 from macos_scan_reachability import run_scan_probe, scan_probe_passed
 from macos_scan_focus import run_scan_focus_probe, scan_focus_probe_passed
+from macos_overview_reachability import run_overview_probe, overview_probe_passed
 
 def require(condition, message):
     if not condition:
@@ -522,6 +523,35 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                 wait("overview-start-scan", "重新只读扫描", enabled=True)
                 wait("scan-phase", absent=True)
                 capture("03-overview-report")
+                if system == "Darwin" and requested_size == WINDOW_SIZES[0]:
+                    overview_probe = receipt["overview_reachability"] = {}
+
+                    def capture_overview_position(name, captures):
+                        path = output / f"p7-overview-{name}.png"
+                        for attempt in range(6):
+                            time.sleep(0.35 if attempt == 0 else 0.5)
+                            data = json.loads(command("capture", str(path), "nav-overview"))
+                            raw = path.read_bytes()
+                            validate_capture(data, raw, proc.pid)
+                            digest = hashlib.sha256(raw).hexdigest()
+                            viewport = observed_viewport(output / "desktop.log")
+                            validate_viewport(viewport, requested_size, text_percent,
+                                              initial["scale_factor"])
+                            validate_native_geometry(data, viewport, system)
+                            mismatch = capture_mismatch(data, digest, captures, "nav-overview")
+                            if mismatch is None:
+                                captures.append(dict(data, file=path.name, sha256=digest,
+                                                     rendered_viewport=viewport))
+                                save()
+                                return
+                            overview_probe.setdefault("capture_retries", []).append(
+                                {"position": name, "attempt": attempt + 1, "reason": mismatch})
+                            path.unlink()
+                            save()
+                        raise RuntimeError(f"Overview screenshot did not reach {name}")
+
+                    run_overview_probe(command, proc.pid, text_percent, overview_probe, save,
+                                   capture_overview_position)
                 if system in ("Darwin", "Linux"):
                     wait("usage-row-0-0", "project；目录")
                     invoke("usage-row-0-0")
@@ -766,7 +796,7 @@ def run_matrix(binary, helper, output):
         if system == "Darwin" and (w, h) == WINDOW_SIZES[0]:
             passed = (passed and settings_probe_passed(child) and detail_actions_probe_passed(child)
                       and detail_scroll_probe_passed(child) and scan_probe_passed(child)
-                      and scan_focus_probe_passed(child))
+                      and scan_focus_probe_passed(child) and overview_probe_passed(child))
         matrix["sizes"].append({
             "requested": [w, h], "receipt": f"{w}x{h}/receipt.json",
             "rendered_viewport": child.get("rendered_viewport"),
@@ -777,6 +807,7 @@ def run_matrix(binary, helper, output):
             "detail_scroll_reachability": child.get("detail_scroll_reachability", {}).get("status"),
             "scan_reachability": child.get("scan_reachability", {}).get("status"),
             "scan_focus_reachability": child.get("scan_focus_reachability", {}).get("status"),
+            "overview_reachability": child.get("overview_reachability", {}).get("status"),
             "scroll_focus_reachability_verified": child.get("scroll_focus_reachability_verified", False),
             "status": "passed" if passed else "failed",
             "error": failure or (None if passed else "Missing exact-size evidence"),
@@ -801,7 +832,7 @@ def run_matrix(binary, helper, output):
     if system == "Darwin":
         passed = (passed and settings_probe_passed(child) and detail_actions_probe_passed(child)
                   and detail_scroll_probe_passed(child) and scan_probe_passed(child)
-                  and scan_focus_probe_passed(child))
+                  and scan_focus_probe_passed(child) and overview_probe_passed(child))
     matrix["text_scale_200"] = {
         "requested": list(WINDOW_SIZES[0]), "receipt": "text-scale-200/receipt.json",
         "rendered_viewport": child.get("rendered_viewport"),
@@ -811,6 +842,7 @@ def run_matrix(binary, helper, output):
         "detail_scroll_reachability": child.get("detail_scroll_reachability", {}).get("status"),
         "scan_reachability": child.get("scan_reachability", {}).get("status"),
         "scan_focus_reachability": child.get("scan_focus_reachability", {}).get("status"),
+        "overview_reachability": child.get("overview_reachability", {}).get("status"),
         "captures": len(child.get("captures", [])),
         "status": "passed" if passed else "failed",
         "error": failure or (None if passed else "Missing scaled native evidence"),
