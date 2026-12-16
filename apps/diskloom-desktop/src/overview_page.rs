@@ -69,7 +69,7 @@ impl DiskloomApp {
             .child(self.scan_state_line());
         let browser = self.usage_panel(!side_by_side, cx);
         let mut scroll = v_flex()
-            .flex_1()
+            .flex_shrink_0()
             .w_full()
             .min_w(px(0.0))
             .min_h(px(0.0))
@@ -87,33 +87,48 @@ impl DiskloomApp {
             .child(self.finding_list(&overview.top_indices, side_by_side, cx))
             .child(candidate_legend(&overview))
             .child(self.scan_report());
+        // The AX identifier belongs to the bounded viewport, not the
+        // potentially overflowing content returned by Scrollable.
+        let viewport = |content: AnyElement| {
+            v_flex()
+                .id("overview-scroll-viewport")
+                .role(Role::Group)
+                .accessibility_id("overview-scroll-viewport")
+                .aria_label("概览滚动区域")
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .min_w(px(0.0))
+                .pr(px(8.0))
+                .pb(px(16.0))
+                .overflow_y_scroll()
+                .track_scroll(&self.overview_scroll)
+                // Leave a measured gutter away from nested chart/list inputs.
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex_shrink_0()
+                        .pl(px(12.0))
+                        .child(content),
+                )
+                .vertical_scrollbar(&self.overview_scroll)
+        };
         if self.settings.text_scale.is_enlarged() {
-            page.child(
-                v_flex()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .min_w(px(0.0))
-                    .gap(px(12.0))
-                    .pr(px(8.0))
-                    .pb(px(16.0))
-                    .child(heading)
-                    .child(actions)
-                    .child(scroll.flex_shrink_0())
-                    .overflow_y_scrollbar()
-                    .id("scaled-overview-scroll"),
-            )
-            .into_any_element()
+            let content = v_flex()
+                .w_full()
+                .min_w(px(0.0))
+                .flex_shrink_0()
+                .gap(px(12.0))
+                .child(heading)
+                .child(actions)
+                .child(scroll)
+                .into_any_element();
+            page.child(viewport(content)).into_any_element()
         } else {
             page.child(heading)
                 .child(actions)
-                .child(
-                    scroll
-                        .pr(px(8.0))
-                        .pb(px(16.0))
-                        .overflow_y_scrollbar()
-                        .id("page-scroll-overview"),
-                )
+                .child(viewport(scroll.into_any_element()))
                 .into_any_element()
         }
     }
@@ -131,7 +146,15 @@ impl DiskloomApp {
                     .flex_1()
                     .min_w(px(0.0))
                     .gap(px(4.0))
-                    .child(TextRole::Page.element().child("磁盘概览"))
+                    .child(
+                        TextRole::Page
+                            .element()
+                            .id("overview-heading")
+                            .role(Role::Label)
+                            .accessibility_id("overview-heading")
+                            .aria_label("磁盘概览")
+                            .child("磁盘概览"),
+                    )
                     .child(
                         TextRole::Description
                             .element()
@@ -371,6 +394,10 @@ impl DiskloomApp {
 
     fn scan_report(&self) -> AnyElement {
         let mut report = v_flex()
+            .id("overview-scan-report")
+            .role(Role::Group)
+            .accessibility_id("overview-scan-report")
+            .aria_label("扫描报告")
             .w_full()
             .min_w(px(0.0))
             .gap(px(6.0))

@@ -397,7 +397,7 @@ var nodes: [[String: Any]] = []
 var focusedNodes: [String] = []
 var matches: [AXUIElement] = []
 var wheelAnchorElements: [String: [AXUIElement]] = [:]
-let wheelAnchors = ["finding-detail-heading", "finding-detail-actions", "settings-text-scale-100", "scan-phase"]
+let wheelAnchors = ["finding-detail-heading", "finding-detail-actions", "settings-text-scale-100", "scan-phase", "overview-scan-report"]
 let wanted = args.count >= 4 && args[1] != "capture" ? args[3] : ""
 var count = 0
 func visit(_ element: AXUIElement, _ depth: Int) {
@@ -455,9 +455,9 @@ if args[1] == "seed-focus" {
     print("seeded")
 } else if args[1] == "wheel" {
     // Only disposable GitHub-hosted sessions, and only the actual owned
-    // settings viewport, scan viewport or detail body. No caller-supplied screen coordinates.
+    // settings, scan, overview viewport or detail body. No caller-supplied screen coordinates.
     guard hosted, args.count == 5,
-          ["settings-scroll-viewport", "finding-detail-sheet", "scan-scroll-viewport"].contains(wanted),
+          ["settings-scroll-viewport", "finding-detail-sheet", "scan-scroll-viewport", "overview-scroll-viewport"].contains(wanted),
           ["up", "down"].contains(args[4]), matches.count == 1,
           isFocused(windowState()), CGPreflightPostEventAccess(),
           let windowRaw = findingGeometry(windows[0])
@@ -504,10 +504,12 @@ if args[1] == "seed-focus" {
     // shifts. The same owned AX anchor may be vertically offscreen.
     let settingsWheel = wanted == "settings-scroll-viewport"
     let scanWheel = wanted == "scan-scroll-viewport"
-    let paddingWheel = settingsWheel || scanWheel
+    let overviewWheel = wanted == "overview-scroll-viewport"
+    let paddingWheel = settingsWheel || scanWheel || overviewWheel
     func paddingAnchor() -> [CGFloat] {
-        guard let elements = wheelAnchorElements[settingsWheel ? "settings-text-scale-100" : "scan-phase"], elements.count == 1,
+        guard let elements = wheelAnchorElements[settingsWheel ? "settings-text-scale-100" : (scanWheel ? "scan-phase" : "overview-scan-report")], elements.count == 1,
               (!settingsWheel || text(elements[0], kAXRoleAttribute) == "AXButton"),
+              (!overviewWheel || text(elements[0], kAXRoleAttribute) == "AXGroup"),
               attribute(elements[0], kAXEnabledAttribute) as? Bool != false,
               let bounds = findingGeometry(elements[0]) else { fail("Missing measured wheel anchor") }
         var anchorOwner: pid_t = 0
@@ -557,7 +559,7 @@ if args[1] == "seed-focus" {
     ]
     if paddingWheel {
         receipt["anchor_bounds"] = anchor
-        receipt["point_policy"] = settingsWheel ? "measured-settings-left-padding" : "measured-scan-left-padding"
+        receipt["point_policy"] = settingsWheel ? "measured-settings-left-padding" : (scanWheel ? "measured-scan-left-padding" : "measured-overview-left-padding")
     }
     let data = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
     print(String(decoding: data, as: UTF8.self))
