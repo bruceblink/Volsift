@@ -452,78 +452,84 @@ impl DiskloomApp {
                         }
                     }))
                     .child(
-                        Button::new(format!("{row_id}-button"))
-                            .accessibility_id(row_id)
-                            .accessibility_label(format!(
-                                "{name}；{description}{}",
-                                if marked { "；候选" } else { "" }
-                            ))
-                            .ghost()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .h(super::visual::control_height(48.0))
-                            .px(px(8.0))
-                            .border_1()
-                            .border_color(if highlighted || selected == Some(target) {
-                                brand_cyan()
-                            } else {
-                                border()
-                            })
-                            .bg(if highlighted {
-                                surface_raised()
-                            } else {
-                                surface()
-                            })
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .min_w(px(0.0))
-                                    .gap(px(3.0))
-                                    .child(
-                                        h_flex()
-                                            .w_full()
-                                            .min_w(px(0.0))
-                                            .gap(px(6.0))
-                                            .child(
-                                                TextRole::Field
-                                                    .element()
-                                                    .flex_1()
-                                                    .truncate()
-                                                    .child(name),
-                                            )
-                                            .children(marked.then(|| {
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(brand_cyan())
-                                                    .child("候选")
-                                            }))
-                                            .children(matches!(target, Target::Other(_)).then(
-                                                || {
+                        self.overview_reveal.nested_button(
+                            i,
+                            token,
+                            &self.usage_list_scroll,
+                            Button::new(format!("{row_id}-button"))
+                                .accessibility_id(row_id)
+                                .accessibility_label(format!(
+                                    "{name}；{description}{}",
+                                    if marked { "；候选" } else { "" }
+                                ))
+                                .ghost()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .h(super::visual::control_height(48.0))
+                                .px(px(8.0))
+                                .border_1()
+                                .border_color(if highlighted || selected == Some(target) {
+                                    brand_cyan()
+                                } else {
+                                    border()
+                                })
+                                .bg(if highlighted {
+                                    surface_raised()
+                                } else {
+                                    surface()
+                                })
+                                .child(
+                                    v_flex()
+                                        .w_full()
+                                        .min_w(px(0.0))
+                                        .gap(px(3.0))
+                                        .child(
+                                            h_flex()
+                                                .w_full()
+                                                .min_w(px(0.0))
+                                                .gap(px(6.0))
+                                                .child(
+                                                    TextRole::Field
+                                                        .element()
+                                                        .flex_1()
+                                                        .truncate()
+                                                        .child(name),
+                                                )
+                                                .children(marked.then(|| {
                                                     div()
                                                         .text_xs()
-                                                        .text_color(muted())
-                                                        .child("展开")
-                                                },
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(if info.partial {
-                                                warning()
-                                            } else {
-                                                muted()
-                                            })
-                                            .truncate()
-                                            .child(description),
-                                    ),
-                            )
-                            .semantic_click_deferred(
-                                true,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.usage_activate(token, target, window, cx)
-                                }),
-                            ),
+                                                        .text_color(brand_cyan())
+                                                        .child("候选")
+                                                }))
+                                                .children(matches!(target, Target::Other(_)).then(
+                                                    || {
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(muted())
+                                                            .child("展开")
+                                                    },
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(if info.partial {
+                                                    warning()
+                                                } else {
+                                                    muted()
+                                                })
+                                                .truncate()
+                                                .child(description),
+                                        ),
+                                )
+                                .semantic_click_deferred(
+                                    true,
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.usage_activate(token, target, window, cx)
+                                    }),
+                                ),
+                            cx,
+                        ),
                     ),
             );
         }
@@ -611,6 +617,9 @@ impl DiskloomApp {
                 list.h(px(266.0))
                     .pr(px(8.0))
                     .id(format!("usage-list-{}-{page}", token.version))
+                    .role(Role::Group)
+                    .accessibility_id("usage-list-viewport")
+                    .aria_label("目录列表滚动区域")
                     .overflow_y_scroll()
                     .track_scroll(&self.usage_list_scroll)
                     .vertical_scrollbar(&self.usage_list_scroll),
