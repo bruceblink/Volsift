@@ -99,7 +99,10 @@ impl DiskloomApp {
             return;
         };
         if self.usage_focus_handle.is_none() {
-            self.usage_focus_handle = Some(cx.focus_handle());
+            // Explicitly tracked handles keep their own tab configuration in
+            // GPUI Kit 1.0. Element-level tab_index only configures handles
+            // allocated by the element itself, not this persistent handle.
+            self.usage_focus_handle = Some(cx.focus_handle().tab_index(0).tab_stop(true));
         }
         let previous = self.usage_browser.token();
         self.usage_browser
@@ -917,7 +920,6 @@ impl DiskloomApp {
             .track_focus(handle)
             .key_context("VolsiftUsageBrowser")
             .on_action(cx.listener(Self::usage_open_selection))
-            .tab_index(0)
             .w_full()
             .min_w(px(0.0))
             .gap(px(8.0))
