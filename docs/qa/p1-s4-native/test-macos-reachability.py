@@ -15,6 +15,7 @@ import macos_scan_focus as scan_focus
 import macos_overview_reachability as overview_scroll
 import macos_overview_focus as overview_focus
 import macos_directory_entry as directory_entry
+import macos_directory_rows as directory_rows
 
 
 class FakeNative:
@@ -1127,6 +1128,51 @@ class DirectoryEntryTests(unittest.TestCase):
             mutate(changed["directory_entry_reachability"])
             self.assertFalse(directory_entry.directory_entry_probe_passed(changed))
 
+
+
+class DirectoryRowsTests(unittest.TestCase):
+    def receipt(self, percent):
+        height = 48 * percent // 100
+        outer = [100, 100, 700, 420]
+        inner = [110, 142, 680, 266]
+        labels = {ident: [f"small-{i:03}；文件"] for i, ident in enumerate(directory_rows.ROWS)}
+        state = dict(window=[0, 0, 980, 640], outer=outer, inner=inner,
+                     selection=["键盘已选择：其他小项"], labels=labels,
+                     rows={ident: [110, 142+i*(height+4), 660, height]
+                           for i, ident in enumerate(directory_rows.ROWS)})
+        steps = []
+        before = state
+        for key, ident in directory_rows.SEQUENCE:
+            after = copy.deepcopy(before)
+            if ident in directory_rows.ROWS:
+                row = after["rows"][ident]
+                dy = (inner[1]-row[1] if row[1] < inner[1] else
+                      min(0, inner[1]+inner[3]-row[1]-row[3]))
+                for r in after["rows"].values():
+                    r[1] += dy
+            steps.append(dict(key=key, id=ident, observed=ident, candidates=[ident], state=after,
+                delta=directory_rows.transition(before, after, ident, key)))
+            before = after
+        return dict(requested_text_scale=percent, directory_entry_reachability=dict(pid=7),
+                    directory_rows_reachability=dict(status="passed", pid=7,
+                        text_scale_percent=percent, focus=steps))
+
+    def test_inner_scroll_roundtrip_both_scales(self):
+        for percent in (100, 200):
+            self.assertTrue(directory_rows.directory_rows_probe_passed(self.receipt(percent)))
+
+    def test_reject_changed_focus_selection_clipping_and_fabricated_scroll(self):
+        for mutate in (
+            lambda p: p["focus"].pop(),
+            lambda p: p["focus"][5].update(candidates=["usage-keyboard"]),
+            lambda p: p["focus"][5]["state"].update(selection=["键盘未选择"]),
+            lambda p: p["focus"][5]["state"]["rows"]["usage-row-0-1"].__setitem__(1, 700),
+            lambda p: p["focus"][5]["delta"].update(inner_delta=30),
+            lambda p: p["focus"][5]["state"]["inner"].__setitem__(1, 500),
+        ):
+            child = self.receipt(200)
+            mutate(child["directory_rows_reachability"])
+            self.assertFalse(directory_rows.directory_rows_probe_passed(child))
 
 if __name__ == "__main__":
     unittest.main()

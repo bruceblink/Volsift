@@ -9,7 +9,7 @@ use std::{
     rc::Rc,
 };
 
-use super::DiskloomApp;
+use super::{DiskloomApp, usage_browser::ViewToken};
 
 /// Measurements are recorded during layout, whether or not the control has
 /// focus. A focus-only frame may reuse the view's cached layout.
@@ -22,6 +22,12 @@ struct Measurement {
 }
 
 impl Measurement {
+    fn current(self, scroll: &ScrollHandle) -> bool {
+        self.viewport == scroll.bounds()
+            && self.offset == scroll.offset()
+            && self.max == scroll.max_offset().y
+    }
+
     fn next(
         self,
         viewport: Bounds<Pixels>,
@@ -37,9 +43,16 @@ impl Measurement {
     }
 }
 
+#[derive(Clone, Copy)]
+struct NestedMeasurement {
+    token: ViewToken,
+    row: Measurement,
+}
+
 struct Target {
     focus: FocusHandle,
     measurement: Rc<Cell<Option<Measurement>>>,
+    nested: Rc<Cell<Option<NestedMeasurement>>>,
     subscription: Option<Subscription>,
 }
 
@@ -87,11 +100,68 @@ impl PageReveal {
             let target = targets.entry(id.to_owned()).or_insert_with(|| Target {
                 focus: cx.focus_handle(),
                 measurement: Rc::new(Cell::new(None)),
+                nested: Rc::new(Cell::new(None)),
                 subscription: None,
             });
             (target.focus.clone(), Rc::clone(&target.measurement))
         };
         self.measure(button.track_focus(&focus), in_scroll, measurement)
+    }
+
+    /// Reveal the bounded inner viewport in the page, and the focused row
+    /// inside that viewport. Both measurements belong to the same prepaint.
+    pub(super) fn nested_button(
+        &self,
+        slot: usize,
+        token: ViewToken,
+        inner: &ScrollHandle,
+        button: Button,
+        cx: &mut Context<DiskloomApp>,
+    ) -> Div {
+        let (focus, measurement, nested) = {
+            let mut targets = self.targets.borrow_mut();
+            let target = targets
+                .entry(format!("usage-row-reveal-{slot}"))
+                .or_insert_with(|| Target {
+                    focus: cx.focus_handle(),
+                    measurement: Rc::new(Cell::new(None)),
+                    nested: Rc::new(Cell::new(None)),
+                    subscription: None,
+                });
+            (
+                target.focus.clone(),
+                Rc::clone(&target.measurement),
+                Rc::clone(&target.nested),
+            )
+        };
+        let outer = self.scroll.clone();
+        let inner = inner.clone();
+        div()
+            .w_full()
+            .min_w(px(0.))
+            .child(button.track_focus(&focus))
+            .on_children_prepainted(move |bounds, _, _| {
+                measurement.set(None);
+                nested.set(None);
+                if let [row] = bounds.as_slice() {
+                    let viewport = inner.bounds();
+                    measurement.set(Some(Measurement {
+                        viewport: outer.bounds(),
+                        target: viewport,
+                        offset: outer.offset(),
+                        max: outer.max_offset().y,
+                    }));
+                    nested.set(Some(NestedMeasurement {
+                        token,
+                        row: Measurement {
+                            viewport,
+                            target: *row,
+                            offset: inner.offset(),
+                            max: inner.max_offset().y,
+                        },
+                    }));
+                }
+            })
     }
 
     /// A composite already owns its real focus handle. Reveal only its
@@ -103,6 +173,7 @@ impl PageReveal {
             let target = targets.entry(id.to_owned()).or_insert_with(|| Target {
                 focus: focus.clone(),
                 measurement: Rc::new(Cell::new(None)),
+                nested: Rc::new(Cell::new(None)),
                 subscription: None,
             });
             Rc::clone(&target.measurement)
@@ -152,6 +223,7 @@ impl PageReveal {
             let focus = target.focus.clone();
             let listener_focus = focus.clone();
             let measurement = Rc::clone(&target.measurement);
+            let nested = Rc::clone(&target.nested);
             let scroll = self.scroll.clone();
             let app = app.clone();
             let id = id.clone();
@@ -163,6 +235,7 @@ impl PageReveal {
                 let app = app.clone();
                 let id = id.clone();
                 let measured = measurement.get();
+                let nested = nested.get();
                 // Focus listeners run during DrawPhase::Focus. Refresh is
                 // suppressed there; defer the actual change until drawing ends.
                 window.defer(cx, move |window, cx| {
@@ -172,14 +245,25 @@ impl PageReveal {
                     if app.read(cx).active_page != page || !focus.is_focused(window) {
                         return;
                     }
-                    let next = measured.and_then(|m| {
-                        m.next(scroll.bounds(), scroll.offset(), scroll.max_offset().y)
-                    });
+                    let Some(measured) = measured else { return; };
+                    if !measured.current(&scroll) {
+                        return;
+                    }
+                    let next = measured.next(scroll.bounds(), scroll.offset(), scroll.max_offset().y);
+                    let inner_next = if let Some(nested) = nested {
+                        let state = app.read(cx);
+                        let inner = state.usage_list_scroll.clone();
+                        if !state.usage_browser.matches(nested.token) || !nested.row.current(&inner) {
+                            return;
+                        }
+                        let next = nested.row.next(inner.bounds(), inner.offset(), inner.max_offset().y);
+                        next.map(|position| (inner, position))
+                    } else { None };
                     #[cfg(feature = "ui-acceptance")]
                     if super::semantic_button::trace_enabled() {
                         eprintln!(
                             "P7_FOCUS_REVEAL page={page} id={id} measured={} current_y={:?} next_y={:?}",
-                            measured.is_some(),
+                            true,
                             scroll.offset().y,
                             next.map(|p| p.y),
                         );
@@ -188,10 +272,15 @@ impl PageReveal {
                     let _ = &id;
                     // If a newer scroll or layout intervened, do not overwrite
                     // it. A focus event is a one-shot, not a persistent lock.
-                    let Some(position) = next else {
+                    if next.is_none() && inner_next.is_none() {
                         return;
-                    };
-                    scroll.set_offset(position);
+                    }
+                    if let Some(position) = next {
+                        scroll.set_offset(position);
+                    }
+                    if let Some((inner, position)) = inner_next {
+                        inner.set_offset(position);
+                    }
                     app.update(cx, |_, cx| cx.notify());
                     window.refresh();
                     // Use the established macOS native-frame publication path
