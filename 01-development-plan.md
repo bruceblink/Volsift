@@ -10,7 +10,7 @@
 ## 阶段 0：已完成的初始化
 
 - 建立 `/Users/bruceblink/Project/diskloom` 独立 Cargo workspace。
-- 固定 GPUI Kit `0.11.0`，使用 GPUI Kit 的组件库和平台 backend。
+- 使用 GPUI Kit `~1.0.0`（锁定 1.0.0），使用默认官方 GPUI 0.3.0 后端和组件库；升级后必须通过现有 macOS 原生交互和清理契约门禁。
 - 建立核心、规则、扫描器、CLI 和桌面启动壳的职责边界。
 - 完成规则单元测试、合成目录扫描测试和 CLI JSON 输出。
 
