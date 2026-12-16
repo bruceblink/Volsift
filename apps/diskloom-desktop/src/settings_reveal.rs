@@ -97,7 +97,7 @@ impl PageReveal {
     /// A composite already owns its real focus handle. Reveal only its
     /// meaningful bounded entry/header, not the entire overflowing group.
     /// The anchor itself remains non-focusable.
-    pub(super) fn anchor(&self, id: &str, focus: &FocusHandle, content: Div) -> Div {
+    pub(super) fn anchor(&self, id: &str, focus: &FocusHandle, content: impl IntoElement) -> Div {
         let measurement = {
             let mut targets = self.targets.borrow_mut();
             let target = targets.entry(id.to_owned()).or_insert_with(|| Target {
