@@ -262,8 +262,7 @@ impl PageReveal {
                     #[cfg(feature = "ui-acceptance")]
                     if super::semantic_button::trace_enabled() {
                         eprintln!(
-                            "P7_FOCUS_REVEAL page={page} id={id} measured={} current_y={:?} next_y={:?}",
-                            true,
+                            "P7_FOCUS_REVEAL page={page} id={id} measured=true current_y={:?} next_y={:?}",
                             scroll.offset().y,
                             next.map(|p| p.y),
                         );
