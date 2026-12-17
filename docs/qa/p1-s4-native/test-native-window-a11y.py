@@ -52,6 +52,28 @@ class HarnessTests(unittest.TestCase):
             with self.subTest(data=data), self.assertRaises(RuntimeError):
                 module.require_focused(data, "finding-detail-0")
 
+    def test_usage_detail_probe_requires_keyboard_round_trip_and_focus_return(self):
+        controls = (("setup", "usage-copy-path"),
+                    ("tab", "usage-candidate-detail"),
+                    ("tab", "usage-candidate-select"),
+                    ("shift-tab", "usage-candidate-detail"))
+        detail = [120, 500, 600, 160]
+        viewport = [100, 100, 800, 540]
+        focus = [dict(input=key, control=control, observed_focus_id=control,
+                      detail_bounds=detail, viewport_bounds=viewport)
+                 for key, control in controls]
+        child = {"requested_text_scale": 100,
+                 "usage_detail_reachability": {
+                     "status": "passed", "text_scale_percent": 100, "pid": 42,
+                     "focus": focus, "detail_bounds": detail,
+                     "viewport_bounds": viewport,
+                     "focus_return": {"observed_focus_id": "usage-candidate-detail",
+                                      "detail_bounds": detail,
+                                      "viewport_bounds": viewport}}}
+        self.assertTrue(module.usage_detail_probe_passed(child))
+        child["usage_detail_reachability"]["focus_return"]["observed_focus_id"] = "usage-copy-path"
+        self.assertFalse(module.usage_detail_probe_passed(child))
+
     def test_finding_id_uses_exact_path_suffix_and_unique_original_id(self):
         nodes = [
             {"id": "finding-detail-2", "enabled": True, "labels": ["查看详情：/tmp/project/target"]},
@@ -186,6 +208,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_arrows_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
+                    mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -307,6 +330,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_arrows_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
+                    mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -344,6 +368,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_arrows_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
+                    mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -381,6 +406,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_arrows_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
+                    mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -418,6 +444,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_arrows_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
+                    mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -488,6 +515,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_arrows_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
+                    mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -523,6 +551,7 @@ class HarnessTests(unittest.TestCase):
                         mock.patch.object(module, "run_test", side_effect=fake_run), \
                         mock.patch.object(module, "aggregate_navigation_probe_passed",
                             side_effect=lambda child: child["requested_text_scale"] != missing_percent), \
+                        mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
                         mock.patch("builtins.print"):
                     with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                         module.run_matrix(binary, root / "helper", root / "output")
