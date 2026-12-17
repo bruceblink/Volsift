@@ -17,6 +17,7 @@ import macos_overview_focus as overview_focus
 import macos_directory_entry as directory_entry
 import macos_directory_rows as directory_rows
 import macos_directory_arrows as directory_arrows
+import macos_directory_navigation as directory_navigation
 
 
 class FakeNative:
@@ -1228,6 +1229,59 @@ class DirectoryArrowsTests(unittest.TestCase):
             child = self.receipt(200)
             mutate(child["directory_arrows_reachability"])
             self.assertFalse(directory_arrows.directory_arrows_probe_passed(child))
+
+class DirectoryNavigationTests(unittest.TestCase):
+    @staticmethod
+    def receipt(percent):
+        root = "返回目录 fixture"
+        steps = []
+        before = None
+        for key, path, selected in directory_navigation.SEQUENCE:
+            # Native geometry model: arrows reveal list, directory switches
+            # return to the header. The real helper must supply these bounds.
+            y = -150 if key == "down" else 115
+            height = 45*percent/100
+            def control(bounds, label, enabled=True):
+                return dict(bounds=bounds, labels=[label], enabled=enabled)
+            s = dict(window=[0, 0, 980, 640], outer=[100, 100, 800, 500],
+                inner=[115, 310 if key == "down" else 680, 760, 266],
+                anchor=[115, y, 760, height+24],
+                back=control([115, y, 100, height], "返回上级", bool(path)),
+                selection=control([115, y+height, 300, 24],
+                    "键盘未选择" if selected is None else f"键盘已选择：{selected}"),
+                row=control([115, 310 if key == "down" else 680, 750, 48*percent/100],
+                    directory_navigation.FIRST_ROWS[path]+" · 8 KiB · 100%"),
+                crumbs=[control([225+i*100, y, 95, height], label, i<len(path))
+                    for i, label in enumerate([root]+[f"返回目录 {name}" for name in path])])
+            steps.append(dict(key=key, path=list(path), selected=selected,
+                focus=directory_navigation.BROWSER, candidates=[directory_navigation.BROWSER],
+                state=s, delta=directory_navigation.movement(before or s, s, key)))
+            before = s
+        return dict(requested_text_scale=percent, directory_arrows_reachability=dict(pid=7),
+            directory_navigation_reachability=dict(pid=7, status="passed",
+                text_scale_percent=percent, steps=steps))
+
+    def test_nested_navigation_and_return_at_both_scales(self):
+        for percent in (100, 200):
+            self.assertTrue(directory_navigation.directory_navigation_probe_passed(self.receipt(percent)))
+
+    def test_reject_incomplete_or_false_navigation_evidence(self):
+        for mutate in (
+            lambda p: p["steps"].pop(),
+            lambda p: p.update(pid=8),
+            lambda p: p["steps"][2].update(focus="usage-back"),
+            lambda p: p["steps"][2]["state"]["crumbs"][1].update(labels=["返回目录 other"]),
+            lambda p: p["steps"][4]["state"]["crumbs"][2].update(enabled=True),
+            lambda p: p["steps"][6]["state"]["selection"].update(labels=["键盘已选择：target"]),
+            lambda p: p["steps"][2]["state"]["anchor"].__setitem__(1, -100),
+            lambda p: p["steps"][4].update(delta=0),
+            lambda p: p["steps"][5]["state"]["row"].update(labels=["other；文件；8 KiB"]),
+            lambda p: p["steps"][7]["state"]["inner"].__setitem__(1, 700),
+            lambda p: p["steps"][8]["state"]["back"].update(enabled=True),
+        ):
+            child = self.receipt(200)
+            mutate(child["directory_navigation_reachability"])
+            self.assertFalse(directory_navigation.directory_navigation_probe_passed(child))
 
 if __name__ == "__main__":
     unittest.main()

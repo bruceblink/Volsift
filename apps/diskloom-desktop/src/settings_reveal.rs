@@ -28,6 +28,16 @@ impl Measurement {
             && self.max == scroll.max_offset().y
     }
 
+    fn navigation_offset(self) -> Pixels {
+        if self.viewport.size.height <= px(0.) || self.target.size.height <= px(0.) {
+            return self.offset.y;
+        }
+        // A new breadcrumb can wrap. Align the stable header origin, leaving
+        // room below it instead of revealing only the old header height.
+        (self.offset.y + self.viewport.top() - self.target.top())
+            .clamp(-self.max.max(px(0.)), px(0.))
+    }
+
     fn next(
         self,
         viewport: Bounds<Pixels>,
@@ -99,6 +109,26 @@ impl PageReveal {
         let next = revealed_offset(viewport, target, offset.y, max);
         if (next - offset.y).abs() > px(0.5) {
             self.scroll.set_offset(Point { y: next, ..offset });
+        }
+    }
+
+    /// Directory navigation retains the composite focus; no focus listener
+    /// fires. Use the last valid header geometry, not the overflowing group.
+    pub(super) fn reveal_navigation_header(&self) {
+        let targets = self.targets.borrow();
+        let Some(measured) = targets
+            .get("usage-keyboard-browser")
+            .and_then(|target| target.measurement.get())
+            .filter(|measurement| measurement.current(&self.scroll))
+        else {
+            return;
+        };
+        let next = measured.navigation_offset();
+        if (next - measured.offset.y).abs() > px(0.5) {
+            self.scroll.set_offset(Point {
+                y: next,
+                ..measured.offset
+            });
         }
     }
 
@@ -326,6 +356,49 @@ mod tests {
             origin: point(px(0.), px(top)),
             size: size(px(100.), px(height)),
         }
+    }
+
+    #[test]
+    fn directory_navigation_aligns_header_origin_and_clamps_scroll() {
+        let measured = Measurement {
+            viewport: rect(100., 300.),
+            target: rect(-180., 70.),
+            offset: point(px(0.), px(-500.)),
+            max: px(900.),
+        };
+        assert_eq!(measured.navigation_offset(), px(-220.));
+        assert_eq!(
+            Measurement {
+                target: rect(100., 160.),
+                ..measured
+            }
+            .navigation_offset(),
+            px(-500.)
+        );
+        assert_eq!(
+            Measurement {
+                target: rect(-600., 70.),
+                ..measured
+            }
+            .navigation_offset(),
+            px(0.)
+        );
+        assert_eq!(
+            Measurement {
+                target: rect(700., 70.),
+                ..measured
+            }
+            .navigation_offset(),
+            px(-900.)
+        );
+        assert_eq!(
+            Measurement {
+                target: rect(100., 0.),
+                ..measured
+            }
+            .navigation_offset(),
+            px(-500.)
+        );
     }
 
     #[test]
