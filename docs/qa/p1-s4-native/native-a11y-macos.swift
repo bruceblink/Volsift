@@ -443,7 +443,13 @@ if args[1] == "seed-focus" {
     let drawerSeed = hosted && wanted == "close-finding-detail" &&
         nodes.filter { ($0["id"] as? String) == "finding-detail-actions" }.count == 1 &&
         nodes.filter { ($0["id"] as? String) == "finding-detail-sheet" }.count == 1
-    guard args.count == 4, (wanted == "nav-overview" || drawerSeed), matches.count == 1,
+    // The directory detail probe starts from the path-copy action. Keep this
+    // seed scoped to the active overview detail group and its scroll viewport;
+    // it is setup only and never represents a keyboard transition.
+    let usageDetailSeed = hosted && wanted == "usage-copy-path" &&
+        nodes.filter { ($0["id"] as? String) == "usage-detail" }.count == 1 &&
+        nodes.filter { ($0["id"] as? String) == "overview-scroll-viewport" }.count == 1
+    guard args.count == 4, (wanted == "nav-overview" || drawerSeed || usageDetailSeed), matches.count == 1,
           attribute(matches[0], kAXEnabledAttribute) as? Bool != false,
           isFocused(windowState()) else { fail("Invalid native focus seed") }
     var owner: pid_t = 0
