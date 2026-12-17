@@ -645,25 +645,30 @@ impl DiskloomApp {
                     .gap(px(5.0))
                     .flex_wrap()
                     .child(
-                        Button::new("usage-prev")
-                            .secondary()
-                            .h(super::visual::control_height(30.0))
-                            .label("上一页")
-                            .disabled(page == 0)
-                            .accessibility_id("usage-prev")
-                            .semantic_click_deferred(
-                                page > 0,
-                                cx.listener(move |this, _, window, cx| {
-                                    let Some(tree) = this.usage_context(token) else {
-                                        return;
-                                    };
-                                    if this.usage_browser.set_page(page.saturating_sub(1)) {
-                                        this.usage_scroll_to_selected(&tree);
-                                        cx.notify();
-                                    }
-                                    this.usage_focus_keyboard(window, cx);
-                                }),
-                            ),
+                        self.overview_reveal.button(
+                            "usage-prev",
+                            Button::new("usage-prev")
+                                .secondary()
+                                .h(super::visual::control_height(30.0))
+                                .label("上一页")
+                                .disabled(page == 0)
+                                .accessibility_id("usage-prev")
+                                .semantic_click_deferred(
+                                    page > 0,
+                                    cx.listener(move |this, _, window, cx| {
+                                        let Some(tree) = this.usage_context(token) else {
+                                            return;
+                                        };
+                                        if this.usage_browser.set_page(page.saturating_sub(1)) {
+                                            this.usage_scroll_to_selected(&tree);
+                                            cx.notify();
+                                        }
+                                        this.usage_focus_keyboard(window, cx);
+                                    }),
+                                ),
+                            true,
+                            cx,
+                        ),
                     )
                     .child(div().flex_1().text_xs().text_color(muted()).child(format!(
                         "{}/{} 页 · {} 项",
@@ -672,25 +677,30 @@ impl DiskloomApp {
                         browser.row_count()
                     )))
                     .child(
-                        Button::new("usage-next")
-                            .secondary()
-                            .h(super::visual::control_height(30.0))
-                            .label("下一页")
-                            .disabled(page + 1 >= pages)
-                            .accessibility_id("usage-next")
-                            .semantic_click_deferred(
-                                page + 1 < browser.page_count(),
-                                cx.listener(move |this, _, window, cx| {
-                                    let Some(tree) = this.usage_context(token) else {
-                                        return;
-                                    };
-                                    if this.usage_browser.set_page(page + 1) {
-                                        this.usage_scroll_to_selected(&tree);
-                                        cx.notify();
-                                    }
-                                    this.usage_focus_keyboard(window, cx);
-                                }),
-                            ),
+                        self.overview_reveal.button(
+                            "usage-next",
+                            Button::new("usage-next")
+                                .secondary()
+                                .h(super::visual::control_height(30.0))
+                                .label("下一页")
+                                .disabled(page + 1 >= pages)
+                                .accessibility_id("usage-next")
+                                .semantic_click_deferred(
+                                    page + 1 < browser.page_count(),
+                                    cx.listener(move |this, _, window, cx| {
+                                        let Some(tree) = this.usage_context(token) else {
+                                            return;
+                                        };
+                                        if this.usage_browser.set_page(page + 1) {
+                                            this.usage_scroll_to_selected(&tree);
+                                            cx.notify();
+                                        }
+                                        this.usage_focus_keyboard(window, cx);
+                                    }),
+                                ),
+                            true,
+                            cx,
+                        ),
                     ),
             )
             .into_any_element()
