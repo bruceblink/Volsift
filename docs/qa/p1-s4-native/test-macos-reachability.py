@@ -18,6 +18,7 @@ import macos_directory_entry as directory_entry
 import macos_directory_rows as directory_rows
 import macos_directory_arrows as directory_arrows
 import macos_directory_navigation as directory_navigation
+import macos_aggregate_navigation as aggregate_navigation
 
 
 class FakeNative:
@@ -1282,6 +1283,58 @@ class DirectoryNavigationTests(unittest.TestCase):
             child = self.receipt(200)
             mutate(child["directory_navigation_reachability"])
             self.assertFalse(directory_navigation.directory_navigation_probe_passed(child))
+
+class AggregateNavigationTests(unittest.TestCase):
+    @staticmethod
+    def receipt(percent):
+        steps = []
+        before = None
+        for key, expanded, selected, slot in aggregate_navigation.SEQUENCE:
+            y = -150 if slot is not None else 115
+            h = 45*percent/100
+            row_y = 310 if slot is not None else 680
+            row_h = 48*percent/100
+            def control(bounds, label, enabled=True):
+                return dict(bounds=bounds, labels=[label], enabled=enabled)
+            names = ["small-000；文件", "small-001；文件"] if expanded else [
+                "project；目录", "其他小项；聚合项"]
+            s = dict(window=[0, 0, 980, 640], outer=[100, 100, 800, 500],
+                inner=[115, row_y, 760, 266], anchor=[115, y, 760, h+24],
+                back=control([115, y, 100, h], "返回上级", expanded),
+                crumb=control([225, y, 95, h], "返回目录 fixture", False),
+                selection=control([115, y+h, 300, 24],
+                    "键盘未选择" if selected is None else f"键盘已选择：{selected}"),
+                rows=[control([115, row_y+i*row_h, 750, row_h], name+" · 8 KiB")
+                    for i, name in enumerate(names)],
+                close=control([115, y+h+40, 200, h], "返回目录列表") if expanded else None)
+            steps.append(dict(key=key, expanded=expanded, selected=selected, slot=slot,
+                focus=aggregate_navigation.BROWSER, candidates=[aggregate_navigation.BROWSER],
+                state=s, delta=aggregate_navigation.movement(before or s, s, key)))
+            before = s
+        return dict(requested_text_scale=percent, directory_navigation_reachability=dict(pid=7),
+            aggregate_navigation_reachability=dict(pid=7, status="passed",
+                text_scale_percent=percent, steps=steps))
+
+    def test_both_keyboard_exit_routes_and_root_noop(self):
+        for percent in (100, 200):
+            self.assertTrue(aggregate_navigation.aggregate_navigation_probe_passed(self.receipt(percent)))
+
+    def test_reject_wrong_aggregate_identity_or_geometry(self):
+        for mutate in (
+            lambda p: p["steps"].pop(),
+            lambda p: p.update(pid=8),
+            lambda p: p["steps"][3].update(focus="usage-close-group"),
+            lambda p: p["steps"][3]["state"].update(close=None),
+            lambda p: p["steps"][4]["state"]["rows"][0].update(labels=["small-002；文件 · 8 KiB"]),
+            lambda p: p["steps"][5]["state"]["crumb"].update(labels=["返回目录 child"]),
+            lambda p: p["steps"][8]["state"]["back"].update(enabled=False),
+            lambda p: p["steps"][10].update(delta=0),
+            lambda p: p["steps"][11]["state"]["inner"].__setitem__(1, 700),
+            lambda p: p["steps"][5]["state"]["selection"].update(labels=["键盘已选择：其他小项"]),
+        ):
+            child = self.receipt(200)
+            mutate(child["aggregate_navigation_reachability"])
+            self.assertFalse(aggregate_navigation.aggregate_navigation_probe_passed(child))
 
 if __name__ == "__main__":
     unittest.main()

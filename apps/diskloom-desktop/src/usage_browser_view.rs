@@ -245,6 +245,7 @@ impl DiskloomApp {
             return false;
         };
         let previous_directory = self.usage_browser.focus();
+        let previous_group = self.usage_browser.expanded();
         let changed = match key {
             "up" => self.usage_browser.move_selection(&tree, false),
             "down" => self.usage_browser.move_selection(&tree, true),
@@ -276,7 +277,8 @@ impl DiskloomApp {
                 self.overview_reveal
                     .reveal_list_viewport(&self.usage_list_scroll);
             } else if matches!(key, "enter" | "escape" | "backspace")
-                && self.usage_browser.focus() != previous_directory
+                && (self.usage_browser.focus() != previous_directory
+                    || self.usage_browser.expanded() != previous_group)
             {
                 self.overview_reveal.reveal_navigation_header();
             }
