@@ -59,8 +59,14 @@ class HarnessTests(unittest.TestCase):
                     ("shift-tab", "usage-candidate-detail"))
         detail = [120, 500, 600, 160]
         viewport = [100, 100, 800, 540]
+        buttons = {
+            "usage-copy-path": [130, 510, 180, 40],
+            "usage-candidate-detail": [130, 560, 180, 40],
+            "usage-candidate-select": [320, 560, 180, 40],
+        }
         focus = [dict(input=key, control=control, observed_focus_id=control,
-                      detail_bounds=detail, viewport_bounds=viewport)
+                      detail_bounds=detail, viewport_bounds=viewport,
+                      buttons=buttons, focused_control=control)
                  for key, control in controls]
         child = {"requested_text_scale": 100,
                  "usage_detail_reachability": {
@@ -69,7 +75,9 @@ class HarnessTests(unittest.TestCase):
                      "viewport_bounds": viewport,
                      "focus_return": {"observed_focus_id": "usage-candidate-detail",
                                       "detail_bounds": detail,
-                                      "viewport_bounds": viewport}}}
+                                      "viewport_bounds": viewport,
+                                      "buttons": buttons,
+                                      "focused_control": "usage-candidate-detail"}}}
         self.assertTrue(module.usage_detail_probe_passed(child))
         child["usage_detail_reachability"]["focus_return"]["observed_focus_id"] = "usage-copy-path"
         self.assertFalse(module.usage_detail_probe_passed(child))

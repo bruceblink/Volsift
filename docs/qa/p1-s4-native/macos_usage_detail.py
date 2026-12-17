@@ -18,7 +18,7 @@ SEQUENCE = (
 )
 
 
-def observe_geometry(data, pid, percent):
+def observe_geometry(data, pid, percent, focused):
     require(data.get("pid") == pid
             and data.get("coordinate_space") == "macOS AX screen points",
             "Wrong directory detail process or coordinate space")
@@ -35,13 +35,16 @@ def observe_geometry(data, pid, percent):
         require(action.get("enabled") is True, f"Disabled directory detail action: {ident}")
         buttons[ident] = rect(action.get("bounds"))
         require(buttons[ident][3] >= 30 * percent / 100
-                and contains(rect(group.get("bounds")), action.get("bounds"))
-                and contains(rect(viewport.get("bounds")), action.get("bounds")),
-                f"Directory detail action clipped or outside its viewport: {ident}")
+                and contains(rect(group.get("bounds")), action.get("bounds")),
+                f"Directory detail action has invalid bounds: {ident}")
+        if ident == focused:
+            require(contains(rect(viewport.get("bounds")), action.get("bounds")),
+                    f"Focused directory detail action clipped or outside its viewport: {ident}")
     return {
         "detail_bounds": rect(group.get("bounds")),
         "viewport_bounds": rect(viewport.get("bounds")),
         "buttons": buttons,
+        "focused_control": focused,
     }
 
 
@@ -59,13 +62,18 @@ def usage_detail_probe_passed(child):
                 == list(SEQUENCE), "Incomplete directory detail focus sequence")
         for item in focus:
             require(item.get("observed_focus_id") == item["control"]
+                    and item.get("focused_control") == item["control"]
                     and item.get("detail_bounds") == probe.get("detail_bounds")
-                    and item.get("viewport_bounds") == probe.get("viewport_bounds"),
+                    and item.get("viewport_bounds") == probe.get("viewport_bounds")
+                    and contains(item["viewport_bounds"], item["buttons"][item["control"]]),
                     "Directory detail focus or geometry changed")
         restored = probe.get("focus_return", {})
         require(restored.get("observed_focus_id") == CANDIDATE_DETAIL
+                and restored.get("focused_control") == CANDIDATE_DETAIL
                 and restored.get("detail_bounds") == probe.get("detail_bounds")
-                and restored.get("viewport_bounds") == probe.get("viewport_bounds"),
+                and restored.get("viewport_bounds") == probe.get("viewport_bounds")
+                and contains(restored["viewport_bounds"],
+                             restored["buttons"][CANDIDATE_DETAIL]),
                 "Directory detail focus did not return to the opener")
         return True
     except (RuntimeError, TypeError, KeyError, AttributeError):
@@ -79,16 +87,16 @@ def run_usage_detail_probe(command, pid, percent, probe, save):
                  focus=[], focus_return={})
     last = {}
 
-    def read():
+    def read(focused):
         nonlocal last
         last = json.loads(command("reachability-list"))
-        return observe_geometry(last, pid, percent)
+        return observe_geometry(last, pid, percent, focused)
 
     def observe(expected):
         deadline = time.monotonic() + 15
         previous = None
         while time.monotonic() < deadline:
-            geometry = read()
+            geometry = read(expected)
             focused = last.get("focused_id") == expected
             stable = geometry == previous
             if focused and stable:
