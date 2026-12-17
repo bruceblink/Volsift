@@ -184,6 +184,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_entry_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_rows_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_arrows_probe_passed", return_value=True), \
+                    mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -303,6 +304,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_entry_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_rows_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_arrows_probe_passed", return_value=True), \
+                    mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -338,6 +340,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_entry_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_rows_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_arrows_probe_passed", return_value=True), \
+                    mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -373,6 +376,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_entry_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_rows_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_arrows_probe_passed", return_value=True), \
+                    mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -408,6 +412,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_entry_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_rows_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_arrows_probe_passed", return_value=True), \
+                    mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")
@@ -476,6 +481,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_entry_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_rows_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_arrows_probe_passed", return_value=True), \
+                    mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
                     module.run_matrix(binary, root / "helper", root / "output")

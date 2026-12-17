@@ -244,6 +244,7 @@ impl DiskloomApp {
         let Some(tree) = self.usage_context(token) else {
             return false;
         };
+        let previous_directory = self.usage_browser.focus();
         let changed = match key {
             "up" => self.usage_browser.move_selection(&tree, false),
             "down" => self.usage_browser.move_selection(&tree, true),
@@ -274,6 +275,10 @@ impl DiskloomApp {
                 // receive Tab focus, but must still be visible in both scrolls.
                 self.overview_reveal
                     .reveal_list_viewport(&self.usage_list_scroll);
+            } else if matches!(key, "enter" | "escape" | "backspace")
+                && self.usage_browser.focus() != previous_directory
+            {
+                self.overview_reveal.reveal_navigation_header();
             }
             cx.notify();
             window.refresh();
