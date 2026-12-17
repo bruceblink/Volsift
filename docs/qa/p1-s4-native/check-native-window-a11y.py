@@ -20,6 +20,7 @@ from macos_overview_reachability import run_overview_probe, overview_probe_passe
 from macos_overview_focus import run_overview_focus_probe, overview_focus_probe_passed
 from macos_directory_entry import run_directory_entry_probe, directory_entry_probe_passed
 from macos_directory_rows import run_directory_rows_probe, directory_rows_probe_passed
+from macos_directory_pagination import run_directory_pagination_probe, directory_pagination_probe_passed
 from macos_directory_arrows import run_directory_arrows_probe, directory_arrows_probe_passed
 from macos_directory_navigation import run_directory_navigation_probe, directory_navigation_probe_passed
 from macos_aggregate_navigation import run_aggregate_navigation_probe, aggregate_navigation_probe_passed
@@ -592,6 +593,9 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                         row_probe = receipt["directory_rows_reachability"] = {}
                         run_directory_rows_probe(command, proc.pid, text_percent,
                                                  directory_entry, row_probe, save)
+                        pagination = receipt["directory_pagination_reachability"] = {}
+                        run_directory_pagination_probe(command, proc.pid, text_percent,
+                                                       row_probe, pagination, save)
                     invoke("usage-close-group")
                     wait("usage-close-group", absent=True)
                     wait("usage-row-0-0", "project；目录")
@@ -841,6 +845,7 @@ def run_matrix(binary, helper, output):
                       and scan_focus_probe_passed(child) and overview_probe_passed(child)
                       and overview_focus_probe_passed(child) and directory_entry_probe_passed(child)
                       and directory_rows_probe_passed(child) and directory_arrows_probe_passed(child)
+                      and directory_pagination_probe_passed(child)
                       and directory_navigation_probe_passed(child)
                         and aggregate_navigation_probe_passed(child)
                         and usage_detail_probe_passed(child))
@@ -858,6 +863,7 @@ def run_matrix(binary, helper, output):
             "overview_focus_reachability": child.get("overview_focus_reachability", {}).get("status"),
             "directory_entry_reachability": child.get("directory_entry_reachability", {}).get("status"),
             "directory_rows_reachability": child.get("directory_rows_reachability", {}).get("status"),
+            "directory_pagination_reachability": child.get("directory_pagination_reachability", {}).get("status"),
             "directory_arrows_reachability": child.get("directory_arrows_reachability", {}).get("status"),
             "directory_navigation_reachability": child.get("directory_navigation_reachability", {}).get("status"),
             "aggregate_navigation_reachability": child.get("aggregate_navigation_reachability", {}).get("status"),
@@ -889,6 +895,7 @@ def run_matrix(binary, helper, output):
                   and scan_focus_probe_passed(child) and overview_probe_passed(child)
                   and overview_focus_probe_passed(child) and directory_entry_probe_passed(child)
                       and directory_rows_probe_passed(child) and directory_arrows_probe_passed(child)
+                      and directory_pagination_probe_passed(child)
                       and directory_navigation_probe_passed(child)
                       and aggregate_navigation_probe_passed(child)
                       and usage_detail_probe_passed(child))
@@ -905,6 +912,7 @@ def run_matrix(binary, helper, output):
         "overview_focus_reachability": child.get("overview_focus_reachability", {}).get("status"),
         "directory_entry_reachability": child.get("directory_entry_reachability", {}).get("status"),
             "directory_rows_reachability": child.get("directory_rows_reachability", {}).get("status"),
+            "directory_pagination_reachability": child.get("directory_pagination_reachability", {}).get("status"),
             "directory_arrows_reachability": child.get("directory_arrows_reachability", {}).get("status"),
             "directory_navigation_reachability": child.get("directory_navigation_reachability", {}).get("status"),
             "aggregate_navigation_reachability": child.get("aggregate_navigation_reachability", {}).get("status"),
