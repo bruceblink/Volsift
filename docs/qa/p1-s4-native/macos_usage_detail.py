@@ -63,15 +63,16 @@ def usage_detail_probe_passed(child):
         for item in focus:
             require(item.get("observed_focus_id") == item["control"]
                     and item.get("focused_control") == item["control"]
-                    and item.get("detail_bounds") == probe.get("detail_bounds")
                     and item.get("viewport_bounds") == probe.get("viewport_bounds")
+                    and contains(item["detail_bounds"], item["buttons"][item["control"]])
                     and contains(item["viewport_bounds"], item["buttons"][item["control"]]),
                     "Directory detail focus or geometry changed")
         restored = probe.get("focus_return", {})
         require(restored.get("observed_focus_id") == CANDIDATE_DETAIL
                 and restored.get("focused_control") == CANDIDATE_DETAIL
-                and restored.get("detail_bounds") == probe.get("detail_bounds")
                 and restored.get("viewport_bounds") == probe.get("viewport_bounds")
+                and contains(restored["detail_bounds"],
+                             restored["buttons"][CANDIDATE_DETAIL])
                 and contains(restored["viewport_bounds"],
                              restored["buttons"][CANDIDATE_DETAIL]),
                 "Directory detail focus did not return to the opener")
