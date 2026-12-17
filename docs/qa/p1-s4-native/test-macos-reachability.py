@@ -16,6 +16,7 @@ import macos_overview_reachability as overview_scroll
 import macos_overview_focus as overview_focus
 import macos_directory_entry as directory_entry
 import macos_directory_rows as directory_rows
+import macos_directory_arrows as directory_arrows
 
 
 class FakeNative:
@@ -1173,6 +1174,60 @@ class DirectoryRowsTests(unittest.TestCase):
             child = self.receipt(200)
             mutate(child["directory_rows_reachability"])
             self.assertFalse(directory_rows.directory_rows_probe_passed(child))
+
+
+class DirectoryArrowsTests(unittest.TestCase):
+    def receipt(self, percent):
+        height = 48 * percent // 100
+        stride = height + 4
+        outer = [100, 100, 700, 420]
+        initial = dict(window=[0, 0, 980, 640], outer=outer, inner=[110, 570, 680, 266],
+                       page=0, rows=[[110, 570+i*stride, 660, height] for i in range(20)],
+                       labels=[[f"small-{i:03}；文件"] for i in range(20)],
+                       selection=["键盘已选择：其他小项"])
+        before = initial
+        steps = []
+        scroll = 0
+        for key, index in directory_arrows.SEQUENCE:
+            after = copy.deepcopy(before)
+            if index is not None:
+                page, slot = divmod(index, 20)
+                inner = [110, 254, 680, 266]
+                top = slot*stride-scroll
+                if top < 0:
+                    scroll = slot*stride
+                elif top+height > 266:
+                    scroll = slot*stride+height-266
+                after.update(page=page, inner=inner,
+                    rows=[[110, inner[1]+i*stride-scroll, 660, height] for i in range(20)],
+                    labels=[[f"small-{page*20+i:03}；文件"] for i in range(20)],
+                    selection=[f"键盘已选择：small-{index:03}"])
+            steps.append(dict(key=key, index=index, focus=directory_arrows.BROWSER,
+                candidates=[directory_arrows.BROWSER], state=after,
+                delta=directory_arrows.movement(before, after, key, index)))
+            before = after
+        return dict(requested_text_scale=percent, directory_rows_reachability=dict(pid=7),
+                    directory_arrows_reachability=dict(pid=7, status="passed",
+                        text_scale_percent=percent, steps=steps))
+
+    def test_cross_page_and_reverse_at_both_scales(self):
+        for percent in (100, 200):
+            self.assertTrue(directory_arrows.directory_arrows_probe_passed(self.receipt(percent)))
+
+    def test_reject_wrong_focus_page_identity_selection_or_displacement(self):
+        for mutate in (
+            lambda p: p["steps"].pop(),
+            lambda p: p["steps"][21].update(focus="usage-row-1-0"),
+            lambda p: p["steps"][21]["state"].update(page=0),
+            lambda p: p["steps"][21]["state"]["labels"][0].__setitem__(0, "small-000；文件"),
+            lambda p: p["steps"][21]["state"].update(selection=["键盘已选择：small-019"]),
+            lambda p: p["steps"][21]["delta"].update(inner_delta=0),
+            lambda p: p["steps"][21]["state"]["rows"][0].__setitem__(1, 950),
+            lambda p: p["steps"][1]["delta"].update(outer_delta=0),
+        ):
+            child = self.receipt(200)
+            mutate(child["directory_arrows_reachability"])
+            self.assertFalse(directory_arrows.directory_arrows_probe_passed(child))
 
 if __name__ == "__main__":
     unittest.main()

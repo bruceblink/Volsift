@@ -691,6 +691,44 @@ mod tests {
         assert!(browser.expanded().is_none());
     }
     #[test]
+    fn arrow_selection_crosses_full_and_partial_pages_without_stale_row_indices() {
+        let (tree, _, _, _) = fixture();
+        let root = tree.root_id();
+        let mut browser = UsageBrowser::default();
+        browser.sync(1, &tree, 300.0);
+        assert!(browser.activate(&tree, Target::Other(root)));
+        let count = browser.row_count();
+        assert_eq!(count, 85);
+        let mut selected = Vec::new();
+        for i in 0..count {
+            let prior = browser.token().unwrap();
+            assert!(browser.move_selection(&tree, true));
+            assert_eq!(browser.page(), i / PAGE_SIZE);
+            assert_eq!(browser.selected_page_row(&tree), Some(i % PAGE_SIZE));
+            let target = browser.selected().unwrap();
+            assert_eq!(browser.page_rows()[i % PAGE_SIZE], target);
+            assert_eq!(browser.matches(prior), i == 0 || i % PAGE_SIZE != 0);
+            selected.push(target);
+        }
+        let last = browser.token().unwrap();
+        assert!(browser.move_selection(&tree, true));
+        assert!(browser.matches(last));
+        assert_eq!(browser.selected(), selected.last().copied());
+        for i in (0..count - 1).rev() {
+            let prior = browser.token().unwrap();
+            assert!(browser.move_selection(&tree, false));
+            assert_eq!(browser.page(), i / PAGE_SIZE);
+            assert_eq!(browser.selected_page_row(&tree), Some(i % PAGE_SIZE));
+            assert_eq!(browser.selected(), Some(selected[i]));
+            assert_eq!(browser.matches(prior), i % PAGE_SIZE != PAGE_SIZE - 1);
+        }
+        let first = browser.token().unwrap();
+        assert!(browser.move_selection(&tree, false));
+        assert!(browser.matches(first));
+        assert_eq!(browser.selected(), selected.first().copied());
+    }
+
+    #[test]
     fn deferred_group_order_is_exact_and_dense_indices_reset() {
         let (tree, _, _, _) = fixture();
         let root = tree.root_id();
