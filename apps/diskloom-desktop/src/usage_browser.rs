@@ -600,6 +600,45 @@ mod tests {
         assert!(!browser.matches(token));
     }
     #[test]
+    fn keyboard_aggregate_round_trip_stays_in_root_and_resets_selection() {
+        let (tree, _, _, _) = fixture();
+        let root = tree.root_id();
+        let mut browser = UsageBrowser::default();
+        browser.sync(1, &tree, 300.0);
+        let original_rows = browser.page_rows().to_vec();
+        let original_token = browser.token().unwrap();
+        for _ in 0..2 {
+            for _ in 0..original_rows.len() {
+                if browser.selected() == Some(Target::Other(root)) {
+                    break;
+                }
+                assert!(browser.move_selection(&tree, true));
+            }
+            assert_eq!(browser.selected(), Some(Target::Other(root)));
+            let closed_token = browser.token().unwrap();
+            assert!(browser.activate(&tree, browser.selected().unwrap()));
+            assert!(!browser.matches(closed_token));
+            assert_eq!(browser.expanded(), Some(root));
+            assert_eq!(browser.breadcrumbs(&tree), [root]);
+            assert_eq!(browser.selected(), Some(Target::Other(root)));
+            assert_eq!(browser.selected_page_row(&tree), None);
+            assert!(browser.move_selection(&tree, true));
+            assert_eq!(browser.selected_page_row(&tree), Some(0));
+            let expanded_token = browser.token().unwrap();
+            assert!(browser.back(&tree));
+            assert!(!browser.matches(expanded_token));
+            assert_eq!(browser.expanded(), None);
+            assert_eq!(browser.breadcrumbs(&tree), [root]);
+            assert_eq!(browser.selected(), None);
+            assert_eq!(browser.page_rows(), original_rows);
+        }
+        assert!(!browser.matches(original_token));
+        let token = browser.token().unwrap();
+        assert!(!browser.back(&tree));
+        assert!(browser.matches(token));
+    }
+
+    #[test]
     fn nested_keyboard_navigation_clears_selection_and_keeps_current_view() {
         let mut builder =
             UsageBuilder::new(Path::new("/fixture"), 20, TreeLimits::default()).unwrap();

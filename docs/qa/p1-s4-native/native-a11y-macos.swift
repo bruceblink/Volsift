@@ -183,7 +183,7 @@ let hosted = environment["GITHUB_ACTIONS"] == "true" &&
     environment["RUNNER_OS"] == "macOS"
 if args[1] == "key" {
     let keys: [String: CGKeyCode] = ["down": 125, "up": 126, "enter": 36,
-                                       "escape": 53, "tab": 48, "shift-tab": 48]
+                                       "escape": 53, "backspace": 51, "tab": 48, "shift-tab": 48]
     guard args.count == 4, let code = keys[args[3]],
           isFocused(windowState()), CGPreflightPostEventAccess(),
           let source = CGEventSource(stateID: hosted ? .combinedSessionState : .privateState),
