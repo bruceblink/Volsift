@@ -709,6 +709,10 @@ impl DiskloomApp {
             return div().into_any_element();
         };
         let mut details = v_flex()
+            .id("usage-detail")
+            .role(Role::Group)
+            .accessibility_id("usage-detail")
+            .aria_label("目录详情")
             .w_full()
             .min_w(px(0.0))
             .gap(px(5.0))
@@ -746,31 +750,37 @@ impl DiskloomApp {
             details = details
                 .child(selectable_text("usage-detail-path".to_owned(), path.text))
                 .child(
-                    Button::new("usage-copy-path")
-                        .secondary()
-                        .h(super::visual::control_height(30.0))
-                        .label(label)
-                        .accessibility_label(label)
-                        .accessibility_id("usage-copy-path")
-                        .semantic_click(
-                            true,
-                            cx.listener(move |this, _, _, cx| {
-                                let Some(tree) = this.usage_context(token) else {
-                                    return;
-                                };
-                                if let Target::Node(id) = target
-                                    && let Some(path) = tree.path(id)
-                                {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        PathText::new(&path).text,
-                                    ));
-                                }
-                            }),
-                        ),
+                    self.overview_reveal.button(
+                        "usage-copy-path",
+                        Button::new("usage-copy-path")
+                            .secondary()
+                            .h(super::visual::control_height(30.0))
+                            .label(label)
+                            .accessibility_label(label)
+                            .accessibility_id("usage-copy-path")
+                            .semantic_click(
+                                true,
+                                cx.listener(move |this, _, _, cx| {
+                                    let Some(tree) = this.usage_context(token) else {
+                                        return;
+                                    };
+                                    if let Target::Node(id) = target
+                                        && let Some(path) = tree.path(id)
+                                    {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            PathText::new(&path).text,
+                                        ));
+                                    }
+                                }),
+                            ),
+                        true,
+                        cx,
+                    ),
                 );
         }
         if let Some(index) = info.candidate {
             let opener = self.detail_target(super::detail_focus::DetailOrigin::Usage, index, cx);
+            let opener_focus = opener.focus.clone();
             let selected = self.cleanup_selected.contains(&index);
             details = details
                 .child(
@@ -784,53 +794,66 @@ impl DiskloomApp {
                         .flex_wrap()
                         .gap(px(8.0))
                         .child(
-                            Button::new("usage-candidate-detail")
-                                .ghost()
-                                .h(super::visual::control_height(32.0))
-                                .label("发现项详情")
-                                .accessibility_id("usage-candidate-detail")
-                                .track_focus(&opener.focus)
-                                .semantic_click_deferred(
-                                    true,
-                                    cx.listener(move |this, _, window, cx| {
-                                        if let Some(tree) = this.usage_context(token)
-                                            && this.usage_browser.candidate_index(
-                                                &tree,
-                                                &this.findings,
-                                                target,
-                                            ) == Some(index)
-                                        {
-                                            this.open_finding_detail(opener.clone(), window, cx);
-                                        }
-                                    }),
-                                ),
+                            self.overview_reveal.button_with_focus(
+                                "usage-candidate-detail",
+                                &opener_focus,
+                                Button::new("usage-candidate-detail")
+                                    .ghost()
+                                    .h(super::visual::control_height(32.0))
+                                    .label("发现项详情")
+                                    .accessibility_id("usage-candidate-detail")
+                                    .semantic_click_deferred(
+                                        true,
+                                        cx.listener(move |this, _, window, cx| {
+                                            if let Some(tree) = this.usage_context(token)
+                                                && this.usage_browser.candidate_index(
+                                                    &tree,
+                                                    &this.findings,
+                                                    target,
+                                                ) == Some(index)
+                                            {
+                                                this.open_finding_detail(
+                                                    opener.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }
+                                        }),
+                                    ),
+                                true,
+                            ),
                         )
                         .child(
-                            Button::new("usage-candidate-select")
-                                .ghost()
-                                .h(super::visual::control_height(32.0))
-                                .label(if selected {
-                                    "移出清理预览"
-                                } else {
-                                    "加入清理预览"
-                                })
-                                .accessibility_id("usage-candidate-select")
-                                .disabled(self.cleanup_execution.running)
-                                .semantic_click(
-                                    !self.cleanup_execution.running,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if let Some(tree) = this.usage_context(token)
-                                            && this.usage_browser.candidate_index(
-                                                &tree,
-                                                &this.findings,
-                                                target,
-                                            ) == Some(index)
-                                        {
-                                            this.update_cleanup_selection(index);
-                                            cx.notify();
-                                        }
-                                    }),
-                                ),
+                            self.overview_reveal.button(
+                                "usage-candidate-select",
+                                Button::new("usage-candidate-select")
+                                    .ghost()
+                                    .h(super::visual::control_height(32.0))
+                                    .label(if selected {
+                                        "移出清理预览"
+                                    } else {
+                                        "加入清理预览"
+                                    })
+                                    .accessibility_id("usage-candidate-select")
+                                    .disabled(self.cleanup_execution.running)
+                                    .semantic_click(
+                                        !self.cleanup_execution.running,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if let Some(tree) = this.usage_context(token)
+                                                && this.usage_browser.candidate_index(
+                                                    &tree,
+                                                    &this.findings,
+                                                    target,
+                                                ) == Some(index)
+                                            {
+                                                this.update_cleanup_selection(index);
+                                                cx.notify();
+                                            }
+                                        }),
+                                    ),
+                                true,
+                                cx,
+                            ),
                         ),
                 );
         }

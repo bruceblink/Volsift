@@ -152,6 +152,37 @@ impl PageReveal {
         self.measure(button.track_focus(&focus), in_scroll, measurement)
     }
 
+    /// Reveal a control that already owns a stable focus handle.
+    ///
+    /// Detail openers are also stored by `DetailFocus` so that a sheet can
+    /// return focus to the exact candidate. Reusing that handle here keeps
+    /// the page scroll listener and the sheet restoration path on one focus
+    /// identity. The target is replaced when a new candidate reuses the same
+    /// accessibility control.
+    pub(super) fn button_with_focus(
+        &self,
+        id: &str,
+        focus: &FocusHandle,
+        button: Button,
+        in_scroll: bool,
+    ) -> Div {
+        let measurement = {
+            let mut targets = self.targets.borrow_mut();
+            let target = targets.entry(id.to_owned()).or_insert_with(|| Target {
+                focus: focus.clone(),
+                measurement: Rc::new(Cell::new(None)),
+                nested: Rc::new(Cell::new(None)),
+                subscription: None,
+            });
+            if target.focus != *focus {
+                target.focus = focus.clone();
+                target.subscription = None;
+            }
+            Rc::clone(&target.measurement)
+        };
+        self.measure(button.track_focus(focus), in_scroll, measurement)
+    }
+
     /// Reveal the bounded inner viewport in the page, and the focused row
     /// inside that viewport. Both measurements belong to the same prepaint.
     pub(super) fn nested_button(
