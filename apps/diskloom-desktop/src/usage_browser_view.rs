@@ -268,6 +268,13 @@ impl DiskloomApp {
         }
         if changed {
             self.usage_scroll_to_selected(&tree);
+            if matches!(key, "up" | "down") && self.usage_browser.selected_page_row(&tree).is_some()
+            {
+                // The persistent group owns arrow selection. Its row need not
+                // receive Tab focus, but must still be visible in both scrolls.
+                self.overview_reveal
+                    .reveal_list_viewport(&self.usage_list_scroll);
+            }
             cx.notify();
             window.refresh();
             #[cfg(target_os = "macos")]

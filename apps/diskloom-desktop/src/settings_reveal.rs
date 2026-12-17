@@ -88,6 +88,20 @@ impl PageReveal {
         self.targets.borrow_mut().clear();
     }
 
+    /// Arrow selection keeps the composite focus. Reveal the real list
+    /// viewport in the page without creating another focus transition.
+    /// The list's ScrollHandle will reveal its selected child during layout.
+    pub(super) fn reveal_list_viewport(&self, list: &ScrollHandle) {
+        let viewport = self.scroll.bounds();
+        let target = list.bounds();
+        let offset = self.scroll.offset();
+        let max = self.scroll.max_offset().y;
+        let next = revealed_offset(viewport, target, offset.y, max);
+        if (next - offset.y).abs() > px(0.5) {
+            self.scroll.set_offset(Point { y: next, ..offset });
+        }
+    }
+
     pub(super) fn button(
         &self,
         id: &str,
