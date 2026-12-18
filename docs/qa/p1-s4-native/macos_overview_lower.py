@@ -6,21 +6,27 @@ import time
 from macos_reachability import contains, node, rect, require
 
 VIEWPORT = "overview-scroll-viewport"
+COPY = "usage-copy-path"
 CYCLE = "overview-cycle-volume"
 REFRESH = "overview-refresh-volumes"
 ALL = "open-all-findings"
 SHEET = "finding-detail-sheet"
 
 
-def sequence(rows, cycle):
-    result = [("seed", REFRESH)]
-    if cycle:
-        result += [("shift-tab", CYCLE), ("tab", REFRESH)]
-    result += [("tab", ALL)] + [("tab", row) for row in rows]
-    result += [("shift-tab", row) for row in reversed(rows[:-1])]
-    result += [("shift-tab", ALL), ("shift-tab", REFRESH),
-               ("tab", ALL), ("tab", rows[0])]
-    return result
+def sequence(rows, controls):
+    # The actual scan fixture deliberately never reads real volume capacity.
+    # Start at the last enabled directory action; native Tab must skip any
+    # disabled volume control rather than seeding a disabled AX button.
+    volume = [ident for ident in (CYCLE, REFRESH) if controls[ident]["enabled"]]
+    forward = volume + [ALL] + rows
+    return ([("seed", COPY)] + [("tab", ident) for ident in forward]
+            + [("shift-tab", ident) for ident in reversed(forward[:-1])]
+            + [("shift-tab", COPY)]
+            + [("tab", ident) for ident in volume + [ALL, rows[0]]])
+
+
+def expected_role(ident):
+    return "AXLink" if ident == ALL else "AXButton"
 
 
 def validate_identity(state, percent):
@@ -33,13 +39,15 @@ def validate_identity(state, percent):
             and all(re.fullmatch(r"overview-finding-\d+", row) for row in rows),
             "Missing or duplicated overview finding rows")
     controls = state["controls"]
-    require(set(controls) == set(rows) | {CYCLE, REFRESH, ALL},
+    require(set(controls) == set(rows) | {COPY, CYCLE, REFRESH, ALL},
             "Incomplete overview controls")
-    require(type(controls[CYCLE]["enabled"]) is bool, "Unknown volume cycle state")
+    require(all(type(controls[ident]["enabled"]) is bool for ident in (CYCLE, REFRESH)),
+            "Unknown volume control state")
     for ident, control in controls.items():
         bounds = rect(control["bounds"])
         require(bounds[3] >= (60 if ident in rows else 16) * percent / 100
-                and (ident == CYCLE or control["enabled"] is True),
+                and control["role"] == expected_role(ident)
+                and (ident in (CYCLE, REFRESH) or control["enabled"] is True),
                 "Invalid or disabled overview control: " + ident)
     require(rows == sorted(rows, key=lambda row: controls[row]["bounds"][1]),
             "Overview finding row order changed")
@@ -60,11 +68,12 @@ def read_state(data, pid, percent):
                    if re.fullmatch(r"overview-finding-\d+", n.get("id", ""))],
                   key=lambda ident: rect(node(data, ident)["bounds"])[1])
     controls = {}
-    for ident in [CYCLE, REFRESH, ALL] + rows:
+    for ident in [COPY, CYCLE, REFRESH, ALL] + rows:
         item = node(data, ident)
-        require(item["role"] == "AXButton", "Unexpected overview control role")
+        require(item["role"] == expected_role(ident),
+                "Unexpected overview control role: " + ident + " " + str(item["role"]))
         controls[ident] = dict(bounds=rect(item["bounds"]),
-                               enabled=item.get("enabled"), labels=item["labels"])
+                               enabled=item.get("enabled"), labels=item["labels"], role=item["role"])
     state = dict(window=rect(data["window_bounds"]),
                  viewport=rect(node(data, VIEWPORT)["bounds"]),
                  rows=rows, controls=controls)
@@ -79,7 +88,8 @@ def check_focus(step, first, percent):
             and state["rows"] == first["rows"], "Overview geometry or identity changed")
     for ident in state["controls"]:
         require(state["controls"][ident]["enabled"] == first["controls"][ident]["enabled"]
-                and state["controls"][ident]["labels"] == first["controls"][ident]["labels"],
+                and state["controls"][ident]["labels"] == first["controls"][ident]["labels"]
+                and state["controls"][ident]["role"] == first["controls"][ident]["role"],
                 "Overview control identity changed")
     ident = step["id"]
     target = state["controls"][ident]
@@ -100,7 +110,7 @@ def overview_lower_probe_passed(child):
         first = steps[0]["state"]
         rows = first["rows"]
         require([(s["key"], s["id"]) for s in steps] ==
-                sequence(rows, first["controls"][CYCLE]["enabled"]),
+                sequence(rows, first["controls"]),
                 "Incomplete lower overview focus sequence")
         revealed = 0
         previous = first
@@ -138,6 +148,7 @@ def run_overview_lower_probe(command, pid, percent, previous, probe, save):
     def observe(key, ident):
         deadline = time.monotonic() + 15
         prior = None
+        last_error = "geometry not yet stable"
         while time.monotonic() < deadline:
             try:
                 state = read()
@@ -147,10 +158,11 @@ def run_overview_lower_probe(command, pid, percent, previous, probe, save):
                 if state == prior:
                     return step
                 prior = state
-            except RuntimeError:
+            except RuntimeError as exc:
+                last_error = str(exc)
                 prior = None
             time.sleep(0.2)
-        raise RuntimeError("Expected reachable lower overview focus: " + ident)
+        raise RuntimeError("Expected reachable lower overview focus: " + ident + "; " + last_error)
 
     def wait_sheet(present):
         deadline = time.monotonic() + 15
@@ -175,8 +187,8 @@ def run_overview_lower_probe(command, pid, percent, previous, probe, save):
         require(previous["pid"] == pid and previous["status"] == "passed",
                 "Missing inherited aggregate navigation receipt")
         initial = read()
-        require(command("seed-focus", REFRESH) == "seeded", "Overview lower focus setup failed")
-        for key, ident in sequence(initial["rows"], initial["controls"][CYCLE]["enabled"]):
+        require(command("seed-focus", COPY) == "seeded", "Overview lower focus setup failed")
+        for key, ident in sequence(initial["rows"], initial["controls"]):
             if key != "seed":
                 require(command("key", key) == "keyed", "Missing actual overview key")
             step = observe(key, ident)
