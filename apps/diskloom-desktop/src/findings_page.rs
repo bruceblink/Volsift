@@ -377,6 +377,19 @@ impl DiskloomApp {
     }
 
     fn finding_browser(&self, cx: &mut Context<Self>) -> AnyElement {
+        let live_ids: Vec<_> = self
+            .findings_browser
+            .page_indices()
+            .iter()
+            .flat_map(|index| {
+                [
+                    format!("finding-detail-{index}"),
+                    format!("finding-copy-{index}"),
+                    format!("finding-preview-{index}"),
+                ]
+            })
+            .collect();
+        self.findings_reveal.retain_targets(&live_ids);
         let mut list = v_flex()
             .id("findings-list")
             .role(Role::Group)
@@ -432,13 +445,18 @@ impl DiskloomApp {
                     let finding = self.findings.get(index)?;
                     let selected = self.cleanup_selected.contains(&index);
                     let target = self.detail_target(DetailOrigin::Findings, index, cx);
+                    let focus = target.focus.clone();
+                    let detail_id = format!("finding-detail-{index}");
+                    let copy_id = format!("finding-copy-{index}");
+                    let preview_id = format!("finding-preview-{index}");
                     let actions = h_flex()
                         .flex_wrap()
                         .gap(px(8.0))
-                        .child(
+                        .child(self.findings_reveal.button_with_focus(
+                            &detail_id,
+                            &focus,
                             Button::new(format!("finding-{index}"))
-                                .accessibility_id(format!("finding-detail-{index}"))
-                                .track_focus(&target.focus)
+                                .accessibility_id(detail_id.clone())
                                 .accessibility_label(format!(
                                     "查看详情：{}",
                                     super::path_text::PathText::new(&finding.path).text
@@ -452,11 +470,18 @@ impl DiskloomApp {
                                         this.open_finding_detail(target.clone(), window, cx)
                                     }),
                                 ),
-                        )
-                        .child(copy_path_button(format!("finding-copy-{index}"), finding))
-                        .child(
-                            Button::new(format!("finding-preview-{index}"))
-                                .accessibility_id(format!("finding-preview-{index}"))
+                            true,
+                        ))
+                        .child(self.findings_reveal.button(
+                            &copy_id,
+                            copy_path_button(copy_id.clone(), finding),
+                            true,
+                            cx,
+                        ))
+                        .child(self.findings_reveal.button(
+                            &preview_id,
+                            Button::new(preview_id.clone())
+                                .accessibility_id(preview_id.clone())
                                 .disabled(self.cleanup_execution.running)
                                 .ghost()
                                 .h(super::visual::control_height(40.0))
@@ -468,10 +493,12 @@ impl DiskloomApp {
                                 .semantic_click(
                                     !self.cleanup_execution.running,
                                     cx.listener(move |this, _, _, cx| {
-                                        this.toggle_cleanup_item(index, cx)
+                                        this.toggle_cleanup_item(index, cx);
                                     }),
                                 ),
-                        )
+                            true,
+                            cx,
+                        ))
                         .into_any_element();
                     Some(
                         finding_card_with_actions(
