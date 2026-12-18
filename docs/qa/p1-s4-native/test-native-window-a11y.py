@@ -703,18 +703,33 @@ class HarnessTests(unittest.TestCase):
                 self.assertEqual(result["text_scale_200"]["status"],
                                  "failed" if missing_percent == 200 else "passed")
 
+    def test_overview_lower_sequence_skips_disabled_volume_buttons(self):
+        from macos_overview_lower import sequence, COPY, CYCLE, REFRESH, ALL
+        rows = ["overview-finding-7", "overview-finding-2"]
+        for cycle in (False, True):
+            for refresh in (False, True):
+                controls = {CYCLE: {"enabled": cycle}, REFRESH: {"enabled": refresh}}
+                volume = [ident for ident in (CYCLE, REFRESH) if controls[ident]["enabled"]]
+                forward = volume + [ALL] + rows
+                self.assertEqual(sequence(rows, controls),
+                    [("seed", COPY)] + [("tab", ident) for ident in forward]
+                    + [("shift-tab", ident) for ident in reversed(forward[:-1])]
+                    + [("shift-tab", COPY)]
+                    + [("tab", ident) for ident in volume + [ALL, rows[0]]])
+
     def test_overview_lower_receipt_rejects_wrong_focus_clipping_or_identity(self):
-        from macos_overview_lower import sequence, CYCLE, REFRESH, ALL, SHEET
+        from macos_overview_lower import sequence, COPY, CYCLE, REFRESH, ALL, SHEET
         rows = ["overview-finding-7", "overview-finding-2"]
         for percent in (100, 200):
             steps = []
-            for key, ident in sequence(rows, True):
+            for key, ident in sequence(rows, {CYCLE: {"enabled": False}, REFRESH: {"enabled": False}}):
                 controls = {
-                    CYCLE: dict(bounds=[110, 100, 80, 40*percent//100], enabled=True, labels=["cycle"]),
-                    REFRESH: dict(bounds=[210, 100, 80, 40*percent//100], enabled=True, labels=["refresh"]),
-                    ALL: dict(bounds=[110, 210, 100, 24*percent//100], enabled=True, labels=["all"]),
-                    rows[0]: dict(bounds=[110, 300, 560, 70*percent//100], enabled=True, labels=["/fixture/project/target"]),
-                    rows[1]: dict(bounds=[110, 600, 560, 70*percent//100], enabled=True, labels=["/fixture/project/z-secondary/target"]),
+                    COPY: dict(bounds=[110, 100, 560, 30*percent//100], enabled=True, labels=["copy"], role="AXButton"),
+                    CYCLE: dict(bounds=[110, 180, 80, 40*percent//100], enabled=False, labels=["cycle"], role="AXButton"),
+                    REFRESH: dict(bounds=[210, 180, 80, 40*percent//100], enabled=False, labels=["refresh"], role="AXButton"),
+                    ALL: dict(bounds=[110, 270, 100, 24*percent//100], enabled=True, labels=["all"], role="AXLink"),
+                    rows[0]: dict(bounds=[110, 360, 560, 70*percent//100], enabled=True, labels=["/fixture/project/target"], role="AXButton"),
+                    rows[1]: dict(bounds=[110, 680, 560, 70*percent//100], enabled=True, labels=["/fixture/project/z-secondary/target"], role="AXButton"),
                 }
                 shift = 250 if ident == rows[1] else 0
                 for control in controls.values():
@@ -730,7 +745,7 @@ class HarnessTests(unittest.TestCase):
                              steps=steps, restored=restored,
                              sheet=dict(open_key="enter", id=SHEET, close_key="escape")))
             self.assertTrue(module.overview_lower_probe_passed(child))
-            for flaw in ("focus", "clip", "label", "missing", "restore", "sheet", "pid"):
+            for flaw in ("focus", "clip", "label", "missing", "restore", "sheet", "pid", "role", "disabled"):
                 bad = copy.deepcopy(child)
                 p = bad["overview_lower_reachability"]
                 target = p["steps"][-1]
@@ -746,6 +761,10 @@ class HarnessTests(unittest.TestCase):
                     p["restored"]["id"] = rows[1]
                 elif flaw == "sheet":
                     p["sheet"]["close_key"] = "invoke"
+                elif flaw == "role":
+                    target["state"]["controls"][ALL]["role"] = "AXButton"
+                elif flaw == "disabled":
+                    target["state"]["controls"][CYCLE]["enabled"] = True
                 else:
                     p["pid"] = 99
                 with self.subTest(percent=percent, flaw=flaw):
