@@ -449,7 +449,29 @@ if args[1] == "seed-focus" {
     let usageDetailSeed = hosted && wanted == "usage-copy-path" &&
         nodes.filter { ($0["id"] as? String) == "usage-detail" }.count == 1 &&
         nodes.filter { ($0["id"] as? String) == "overview-scroll-viewport" }.count == 1
-    guard args.count == 4, (wanted == "nav-overview" || drawerSeed || usageDetailSeed), matches.count == 1,
+    // The enabled-volume probe may seed only the cycle control in the
+    // disposable synthetic A/B fixture, before any capacity action.
+    // All subsequent Tab, Shift+Tab and Enter transitions use real keys.
+    func uniqueVolumeNode(_ id: String, label: String? = nil, enabledButton: Bool = false) -> Bool {
+        let found = nodes.filter { ($0["id"] as? String) == id }
+        guard found.count == 1 else { return false }
+        let item = found[0]
+        if let label = label, (item["labels"] as? [String])?.contains(label) != true {
+            return false
+        }
+        if enabledButton {
+            return (item["role"] as? String) == "AXButton" && (item["enabled"] as? Bool) == true
+        }
+        return true
+    }
+    let volumeSeed = hosted && wanted == "overview-cycle-volume" &&
+        uniqueVolumeNode("overview-scroll-viewport") &&
+        uniqueVolumeNode("overview-volume-summary", label: "卷容量") &&
+        uniqueVolumeNode("overview-volume-name", label: "验收卷 A") &&
+        uniqueVolumeNode("overview-volume-snapshot", label: "合成容量快照 · 未刷新") &&
+        uniqueVolumeNode("overview-cycle-volume", enabledButton: true) &&
+        uniqueVolumeNode("overview-refresh-volumes", enabledButton: true)
+    guard args.count == 4, (wanted == "nav-overview" || drawerSeed || usageDetailSeed || volumeSeed), matches.count == 1,
           attribute(matches[0], kAXEnabledAttribute) as? Bool != false,
           isFocused(windowState()) else { fail("Invalid native focus seed") }
     var owner: pid_t = 0
