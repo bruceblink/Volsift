@@ -21,6 +21,7 @@ from macos_overview_focus import run_overview_focus_probe, overview_focus_probe_
 from macos_directory_entry import run_directory_entry_probe, directory_entry_probe_passed
 from macos_directory_rows import run_directory_rows_probe, directory_rows_probe_passed
 from macos_directory_pagination import run_directory_pagination_probe, directory_pagination_probe_passed
+from macos_overview_lower import run_overview_lower_probe, overview_lower_probe_passed
 from macos_directory_arrows import run_directory_arrows_probe, directory_arrows_probe_passed
 from macos_directory_navigation import run_directory_navigation_probe, directory_navigation_probe_passed
 from macos_aggregate_navigation import run_aggregate_navigation_probe, aggregate_navigation_probe_passed
@@ -621,6 +622,9 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                         aggregate_probe = receipt["aggregate_navigation_reachability"] = {}
                         run_aggregate_navigation_probe(command, proc.pid, text_percent,
                             navigation_probe, aggregate_probe, save)
+                        lower_probe = receipt["overview_lower_reachability"] = {}
+                        run_overview_lower_probe(command, proc.pid, text_percent,
+                            aggregate_probe, lower_probe, save)
                     else:
                         keyboard("down")
                         wait("usage-keyboard-selection", "键盘已选择：project")
@@ -848,7 +852,8 @@ def run_matrix(binary, helper, output):
                       and directory_pagination_probe_passed(child)
                       and directory_navigation_probe_passed(child)
                         and aggregate_navigation_probe_passed(child)
-                        and usage_detail_probe_passed(child))
+                        and usage_detail_probe_passed(child)
+                        and overview_lower_probe_passed(child))
         matrix["sizes"].append({
             "requested": [w, h], "receipt": f"{w}x{h}/receipt.json",
             "rendered_viewport": child.get("rendered_viewport"),
@@ -868,6 +873,7 @@ def run_matrix(binary, helper, output):
             "directory_navigation_reachability": child.get("directory_navigation_reachability", {}).get("status"),
             "aggregate_navigation_reachability": child.get("aggregate_navigation_reachability", {}).get("status"),
             "usage_detail_reachability": child.get("usage_detail_reachability", {}).get("status"),
+            "overview_lower_reachability": child.get("overview_lower_reachability", {}).get("status"),
             "scroll_focus_reachability_verified": child.get("scroll_focus_reachability_verified", False),
             "status": "passed" if passed else "failed",
             "error": failure or (None if passed else "Missing exact-size evidence"),
@@ -898,7 +904,8 @@ def run_matrix(binary, helper, output):
                       and directory_pagination_probe_passed(child)
                       and directory_navigation_probe_passed(child)
                       and aggregate_navigation_probe_passed(child)
-                      and usage_detail_probe_passed(child))
+                      and usage_detail_probe_passed(child)
+                        and overview_lower_probe_passed(child))
     matrix["text_scale_200"] = {
         "requested": list(WINDOW_SIZES[0]), "receipt": "text-scale-200/receipt.json",
         "rendered_viewport": child.get("rendered_viewport"),
@@ -917,6 +924,7 @@ def run_matrix(binary, helper, output):
             "directory_navigation_reachability": child.get("directory_navigation_reachability", {}).get("status"),
             "aggregate_navigation_reachability": child.get("aggregate_navigation_reachability", {}).get("status"),
             "usage_detail_reachability": child.get("usage_detail_reachability", {}).get("status"),
+            "overview_lower_reachability": child.get("overview_lower_reachability", {}).get("status"),
         "captures": len(child.get("captures", [])),
         "status": "passed" if passed else "failed",
         "error": failure or (None if passed else "Missing scaled native evidence"),

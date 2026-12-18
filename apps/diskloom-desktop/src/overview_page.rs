@@ -244,40 +244,54 @@ impl DiskloomApp {
                     ),
             )
             .child(
-                Button::new("overview-cycle-volume")
-                    .accessibility_id("overview-cycle-volume")
-                    .ghost()
-                    .disabled(!self.can_cycle_volume())
-                    .h(super::visual::control_height(40.0))
-                    .w(super::visual::control_height(40.0))
-                    .justify_center()
-                    .icon(Icon::new(IconName::ArrowRightLeft))
-                    .accessibility_label("切换容量显示卷")
-                    .tooltip("切换容量显示卷")
-                    .semantic_click(
-                        self.can_cycle_volume(),
-                        cx.listener(|this, _, _, cx| this.cycle_volume(cx)),
-                    ),
+                self.overview_reveal
+                    .button(
+                        "overview-cycle-volume",
+                        Button::new("overview-cycle-volume")
+                            .accessibility_id("overview-cycle-volume")
+                            .ghost()
+                            .disabled(!self.can_cycle_volume())
+                            .h(super::visual::control_height(40.0))
+                            .w(super::visual::control_height(40.0))
+                            .justify_center()
+                            .icon(Icon::new(IconName::ArrowRightLeft))
+                            .accessibility_label("切换容量显示卷")
+                            .tooltip("切换容量显示卷")
+                            .semantic_click(
+                                self.can_cycle_volume(),
+                                cx.listener(|this, _, _, cx| this.cycle_volume(cx)),
+                            ),
+                        true,
+                        cx,
+                    )
+                    .flex_shrink_0(),
             )
             .child(
-                Button::new("overview-refresh-volumes")
-                    .accessibility_id("overview-refresh-volumes")
-                    .ghost()
-                    .disabled(!self.can_refresh_volumes())
-                    .h(super::visual::control_height(40.0))
-                    .w(super::visual::control_height(40.0))
-                    .justify_center()
-                    .icon(Icon::new(IconName::RefreshCw))
-                    .tooltip("刷新卷容量")
-                    .accessibility_label(if self.volume_loading {
-                        "正在刷新卷容量"
-                    } else {
-                        "刷新卷容量"
-                    })
-                    .semantic_click(
-                        self.can_refresh_volumes(),
-                        cx.listener(|this, _, _, cx| this.refresh_volumes(cx)),
-                    ),
+                self.overview_reveal
+                    .button(
+                        "overview-refresh-volumes",
+                        Button::new("overview-refresh-volumes")
+                            .accessibility_id("overview-refresh-volumes")
+                            .ghost()
+                            .disabled(!self.can_refresh_volumes())
+                            .h(super::visual::control_height(40.0))
+                            .w(super::visual::control_height(40.0))
+                            .justify_center()
+                            .icon(Icon::new(IconName::RefreshCw))
+                            .tooltip("刷新卷容量")
+                            .accessibility_label(if self.volume_loading {
+                                "正在刷新卷容量"
+                            } else {
+                                "刷新卷容量"
+                            })
+                            .semantic_click(
+                                self.can_refresh_volumes(),
+                                cx.listener(|this, _, _, cx| this.refresh_volumes(cx)),
+                            ),
+                        true,
+                        cx,
+                    )
+                    .flex_shrink_0(),
             )
     }
 
