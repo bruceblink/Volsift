@@ -803,6 +803,118 @@ class HarnessTests(unittest.TestCase):
                 with self.subTest(percent=percent, flaw=flaw):
                     self.assertFalse(module.overview_lower_probe_passed(bad))
 
+    def test_enabled_volume_receipt_requires_real_key_state_and_identity(self):
+        from macos_volume_keyboard import (SEQUENCE, CYCLE, REFRESH, A, BEFORE,
+                                          volume_keyboard_passed)
+        for percent in (100, 200):
+            controls = {ident: dict(bounds=[120 + i * 90, 450, 40 * percent // 100,
+                                          40 * percent // 100], enabled=True, role="AXButton")
+                        for i, ident in enumerate((CYCLE, REFRESH))}
+            initial = dict(pid=42, native=dict(pid=42, frontmost_pid=42,
+                                              application_active=True, window_focused=True),
+                           coordinate_space="macOS AX screen points",
+                           window=[0, 0, 980, 640], viewport=[100, 90, 800, 530],
+                           controls=controls, name=[A], snapshot=[BEFORE], root=["/fixture"],
+                           scan=["重新只读扫描"],
+                           findings={"overview-finding-1": ["/fixture/project/target"],
+                                     "overview-finding-0": ["/fixture/project/z-secondary/target"]})
+            steps = []
+            for key, ident, name, snapshot in SEQUENCE:
+                state = copy.deepcopy(initial)
+                state.update(name=[name], snapshot=[snapshot], focused=ident, candidates=[ident])
+                steps.append(dict(key=key, id=ident, state=state))
+            child = dict(status="passed", binary_sha256="digest", requested_text_scale=percent,
+                         fixture_unchanged=True, exact_viewport_verified=True,
+                         volume_keyboard=dict(status="passed", pid=42, text_scale_percent=percent,
+                                              initial=initial, steps=steps))
+            self.assertTrue(volume_keyboard_passed(child, "digest", percent))
+            for flaw in ("key", "focus", "clip", "disabled", "pid", "root", "findings", "volume",
+                         "refresh", "missing", "manifest", "foreground"):
+                bad = copy.deepcopy(child)
+                p = bad["volume_keyboard"]
+                s = p["steps"][5]
+                if flaw == "key":
+                    s["key"] = "invoke"
+                elif flaw == "focus":
+                    s["state"]["focused"] = CYCLE
+                elif flaw == "clip":
+                    s["state"]["controls"][REFRESH]["bounds"][1] = 800
+                elif flaw == "disabled":
+                    s["state"]["controls"][REFRESH]["enabled"] = False
+                elif flaw == "pid":
+                    s["state"]["pid"] = 99
+                elif flaw == "foreground":
+                    s["state"]["native"]["frontmost_pid"] = 99
+                elif flaw == "root":
+                    s["state"]["root"] = ["wrong"]
+                elif flaw == "findings":
+                    s["state"]["findings"] = {}
+                elif flaw == "volume":
+                    s["state"]["name"] = [A]
+                elif flaw == "refresh":
+                    s["state"]["snapshot"] = [BEFORE]
+                elif flaw == "missing":
+                    p["steps"].pop()
+                else:
+                    bad["fixture_unchanged"] = False
+                with self.subTest(percent=percent, flaw=flaw):
+                    self.assertFalse(volume_keyboard_passed(bad, "digest", percent))
+
+    def test_enabled_volume_matrix_preserves_failure_at_each_scale(self):
+        for missing_percent in (100, 200):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                def fake_run(binary, helper, output, requested, percent, volume_keyboard_only=False):
+                    self.assertTrue(volume_keyboard_only)
+                    output.mkdir()
+                    (output / "receipt.json").write_text(json.dumps({"percent": percent}))
+                with mock.patch.object(module, "run_test", side_effect=fake_run), \
+                        mock.patch.object(module, "volume_keyboard_passed",
+                            side_effect=lambda child, digest, percent: child["percent"] != missing_percent):
+                    result = module.run_volume_keyboard_matrix(root / "binary", root / "helper",
+                                                               root, "digest")
+                self.assertEqual([r["status"] for r in result],
+                                 ["failed" if p == missing_percent else "passed" for p in (100, 200)])
+
+    def test_passed_baseline_cannot_mask_failed_enabled_volume_case(self):
+        for missing_percent in (100, 200):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                binary = root / "binary"
+                binary.write_bytes(b"fixture")
+                digest = module.hashlib.sha256(binary.read_bytes()).hexdigest()
+                def fake_run(binary, helper, output, requested, text_percent=100):
+                    output.mkdir()
+                    child = dict(status="passed", binary_sha256=digest,
+                                 exact_viewport_verified=True,
+                                 scroll_focus_reachability_verified=True,
+                                 captures=[{}] * 8, text_scale_verified=True,
+                                 requested_text_scale=text_percent)
+                    (output / "receipt.json").write_text(json.dumps(child))
+                predicates = ("settings_probe_passed", "detail_actions_probe_passed",
+                              "detail_scroll_probe_passed", "scan_probe_passed",
+                              "scan_focus_probe_passed", "overview_probe_passed",
+                              "overview_focus_probe_passed", "directory_entry_probe_passed",
+                              "directory_rows_probe_passed", "directory_arrows_probe_passed",
+                              "directory_pagination_probe_passed", "directory_navigation_probe_passed",
+                              "aggregate_navigation_probe_passed", "usage_detail_probe_passed",
+                              "overview_lower_probe_passed")
+                result = [dict(text_scale_percent=p,
+                               status="failed" if p == missing_percent else "passed")
+                          for p in (100, 200)]
+                with mock.patch.multiple(module, **{k: mock.Mock(return_value=True) for k in predicates}), \
+                        mock.patch.object(module.platform, "system", return_value="Darwin"), \
+                        mock.patch.object(module, "run_test", side_effect=fake_run), \
+                        mock.patch.object(module, "run_volume_keyboard_matrix", return_value=result), \
+                        mock.patch("builtins.print"):
+                    with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
+                        module.run_matrix(binary, root / "helper", root / "output")
+                matrix = json.loads((root / "output" / "matrix.json").read_text())
+                self.assertEqual(matrix["status"], "failed")
+                self.assertEqual(matrix["volume_keyboard"], result)
+                self.assertTrue(all(s["status"] == "passed" for s in matrix["sizes"]))
+                self.assertEqual(matrix["text_scale_200"]["status"], "passed")
+
     def test_manifest_detects_modified_file_and_created_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
