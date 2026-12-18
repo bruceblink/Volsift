@@ -651,7 +651,10 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                 else:
                     wait("usage-chart-unavailable", "本次没有可用的目录树快照")
                     wait("usage-row-0-0", absent=True)
-                invoke("nav-findings")
+                # The minimum-window probe must navigate through real Enter on the overview link.
+                # Other cases retain their original navigation path.
+                if not (system == "Darwin" and requested_size == WINDOW_SIZES[0]):
+                    invoke("nav-findings")
                 wait("overview-start-scan", absent=True)
                 wait("findings-list", "发现项列表")
                 # The scanner does not promise enumeration order. Determine
