@@ -98,6 +98,39 @@ def check_focus(step, first, percent):
             "Wrong or clipped overview focus: " + ident)
 
 
+def validate_link_destination(data, pid, source):
+    native = data.get("window_state", {})
+    require(data.get("pid") == pid and native.get("pid") == pid
+            and native.get("frontmost_pid") == pid
+            and native.get("application_active") is True
+            and native.get("window_focused") is True
+            and data.get("coordinate_space") == "macOS AX screen points"
+            and rect(data["window_bounds"]) == source["window"],
+            "Link destination lost native window identity")
+    ids = [n.get("id") for n in data["nodes"]]
+    require(ALL not in ids and "overview-start-scan" not in ids and SHEET not in ids,
+            "Link did not leave the overview for the findings page")
+    listing = node(data, "findings-list")
+    require(any("发现项列表" in label for label in listing["labels"]),
+            "Missing findings list")
+    expected = {"finding-detail-" + row.rsplit("-", 1)[1] for row in source["rows"]}
+    actual = [ident for ident in ids if re.fullmatch(r"finding-detail-\d+", ident or "")]
+    require(set(actual) == expected and len(actual) == len(expected),
+            "Findings list changed report identity")
+    for row in source["rows"]:
+        index = row.rsplit("-", 1)[1]
+        target = node(data, "finding-detail-" + index)
+        labels = source["controls"][row]["labels"]
+        suffixes = [suffix for suffix in ("/project/target", "/project/z-secondary/target")
+                    if any(suffix in label for label in labels)]
+        require(len(suffixes) == 1 and target["enabled"] is True and target["role"] == "AXButton"
+                and any(label.endswith(suffixes[0]) for label in target["labels"]),
+                "Link destination finding path or control identity changed")
+        preview = node(data, "finding-preview-" + index)
+        require(preview["enabled"] is True and any("加入预览" in label for label in preview["labels"]),
+                "Link activation changed cleanup preview selection")
+
+
 def overview_lower_probe_passed(child):
     try:
         p = child["overview_lower_reachability"]
@@ -131,6 +164,11 @@ def overview_lower_probe_passed(child):
         require(restored["id"] == rows[0] and restored["key"] == "escape",
                 "Wrong detail opener restoration")
         check_focus(restored, first, percent)
+        link = p["link_navigation"]
+        require(link["source"]["key"] == "shift-tab" and link["source"]["id"] == ALL
+                and link["key"] == "enter", "Missing keyboard link activation")
+        check_focus(link["source"], first, percent)
+        validate_link_destination(link["destination"], p["pid"], link["source"]["state"])
         return True
     except (RuntimeError, KeyError, TypeError, AttributeError, ValueError, IndexError):
         return False
@@ -200,6 +238,26 @@ def run_overview_lower_probe(command, pid, percent, previous, probe, save):
         wait_sheet(False)
         probe["sheet"] = dict(open_key="enter", id=SHEET, close_key="escape")
         probe["restored"] = observe("escape", initial["rows"][0])
+        # Continue from the restored real finding row; do not seed or click the link.
+        require(command("key", "shift-tab") == "keyed", "Missing actual link focus key")
+        link = probe["link_navigation"] = dict(source=observe("shift-tab", ALL))
+        save()
+        require(command("key", "enter") == "keyed", "Missing actual link activation key")
+        link["key"] = "enter"
+        deadline = time.monotonic() + 15
+        prior = None
+        while time.monotonic() < deadline:
+            last = json.loads(command("reachability-list"))
+            try:
+                validate_link_destination(last, pid, link["source"]["state"])
+                if last == prior:
+                    link["destination"] = last
+                    break
+                prior = last
+            except RuntimeError:
+                prior = None
+            time.sleep(0.2)
+        require("destination" in link, "Keyboard link did not reach stable findings list")
         probe["status"] = "passed"
         require(overview_lower_probe_passed(dict(requested_text_scale=percent,
             aggregate_navigation_reachability=previous, overview_lower_reachability=probe)),
