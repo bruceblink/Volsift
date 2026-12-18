@@ -98,6 +98,11 @@ impl PageReveal {
         self.targets.borrow_mut().clear();
     }
 
+    /// Dynamic report pages retain only currently rendered action identities.
+    pub(super) fn retain_targets(&self, ids: &[String]) {
+        self.targets.borrow_mut().retain(|id, _| ids.contains(id));
+    }
+
     /// Arrow selection keeps the composite focus. Reveal the real list
     /// viewport in the page without creating another focus transition.
     /// The list's ScrollHandle will reveal its selected child during layout.
