@@ -139,6 +139,7 @@ fn confidence_label(confidence: Confidence) -> &'static str {
 pub struct DiskloomApp {
     acceptance_fixture: bool,
     acceptance_real_scan: bool,
+    acceptance_volume_fixture: bool,
     active_page: String,
     root_path: Option<PathBuf>,
     choosing_directory: bool,
@@ -198,6 +199,7 @@ impl DiskloomApp {
         let app = Self {
             acceptance_fixture: false,
             acceptance_real_scan: false,
+            acceptance_volume_fixture: false,
             active_page: "overview".to_owned(),
             root_path: None,
             choosing_directory: false,
@@ -431,7 +433,7 @@ impl DiskloomApp {
     }
 
     fn can_refresh_volumes(&self) -> bool {
-        !self.acceptance_fixture
+        (!self.acceptance_fixture || self.acceptance_volume_fixture)
             && !self.volume_loading
             && !self.scanning
             && !self.choosing_directory
@@ -448,7 +450,12 @@ impl DiskloomApp {
             return;
         }
         self.volume_loading = true;
-        let task = cx.background_spawn(async { (discover_volumes(), SystemTime::now()) });
+        // Only the opt-in acceptance build can supply an in-memory snapshot.
+        // Never enumerate host volumes when running the isolated volume fixture.
+        let fixture = self.acceptance_volume_fixture.then(|| self.volumes.clone());
+        let task = cx.background_spawn(async move {
+            (fixture.unwrap_or_else(discover_volumes), SystemTime::now())
+        });
         cx.spawn(async move |this, cx| {
             let (volumes, sampled_at) = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -475,6 +482,14 @@ impl DiskloomApp {
     }
 
     fn volume_snapshot_label(&self) -> String {
+        if self.acceptance_volume_fixture {
+            return if self.volume_snapshot_at.is_some() {
+                "合成容量快照 · 已刷新"
+            } else {
+                "合成容量快照 · 未刷新"
+            }
+            .to_owned();
+        }
         if self.acceptance_real_scan {
             return "验收未读取卷容量".to_owned();
         }
