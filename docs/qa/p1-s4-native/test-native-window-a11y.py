@@ -744,8 +744,25 @@ class HarnessTests(unittest.TestCase):
                          overview_lower_reachability=dict(status="passed", pid=42, text_scale_percent=percent,
                              steps=steps, restored=restored,
                              sheet=dict(open_key="enter", id=SHEET, close_key="escape")))
+            link_source = copy.deepcopy(next(s for s in steps if s["key"] == "shift-tab" and s["id"] == ALL))
+            destination = dict(pid=42, coordinate_space="macOS AX screen points",
+                               window_bounds=link_source["state"]["window"],
+                               window_state=dict(pid=42, frontmost_pid=42, application_active=True,
+                                                 window_focused=True),
+                               nodes=[dict(id="findings-list", labels=["发现项列表"])])
+            for row in rows:
+                index = row.rsplit("-", 1)[1]
+                destination["nodes"].extend([
+                    dict(id="finding-detail-" + index, enabled=True, role="AXButton",
+                         labels=link_source["state"]["controls"][row]["labels"]),
+                    dict(id="finding-preview-" + index, enabled=True, labels=["加入预览"]),
+                ])
+            child["overview_lower_reachability"]["link_navigation"] = dict(
+                source=link_source, key="enter", destination=destination)
             self.assertTrue(module.overview_lower_probe_passed(child))
-            for flaw in ("focus", "clip", "label", "missing", "restore", "sheet", "pid", "role", "disabled"):
+            for flaw in ("focus", "clip", "label", "missing", "restore", "sheet", "pid", "role", "disabled",
+                         "link_missing", "link_key", "link_focus", "link_pid", "link_page",
+                         "link_path", "link_selection", "link_member"):
                 bad = copy.deepcopy(child)
                 p = bad["overview_lower_reachability"]
                 target = p["steps"][-1]
@@ -765,6 +782,22 @@ class HarnessTests(unittest.TestCase):
                     target["state"]["controls"][ALL]["role"] = "AXButton"
                 elif flaw == "disabled":
                     target["state"]["controls"][CYCLE]["enabled"] = True
+                elif flaw == "link_missing":
+                    del p["link_navigation"]
+                elif flaw == "link_key":
+                    p["link_navigation"]["key"] = "invoke"
+                elif flaw == "link_focus":
+                    p["link_navigation"]["source"]["focused"] = rows[0]
+                elif flaw == "link_pid":
+                    p["link_navigation"]["destination"]["window_state"]["frontmost_pid"] = 99
+                elif flaw == "link_page":
+                    p["link_navigation"]["destination"]["nodes"].append(dict(id=ALL))
+                elif flaw == "link_path":
+                    p["link_navigation"]["destination"]["nodes"][1]["labels"] = ["wrong/path"]
+                elif flaw == "link_selection":
+                    p["link_navigation"]["destination"]["nodes"][2]["labels"] = ["移出预览"]
+                elif flaw == "link_member":
+                    p["link_navigation"]["destination"]["nodes"].pop(3)
                 else:
                     p["pid"] = 99
                 with self.subTest(percent=percent, flaw=flaw):
