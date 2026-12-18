@@ -193,6 +193,7 @@ impl DiskloomApp {
 
     /// 容量刷新、卷切换和图例均使用当前显示卷，扫描范围由独立控件设置。
     fn volume_summary(&self, volume: Option<&VolumeInfo>, cx: &mut Context<Self>) -> AnyElement {
+        let snapshot_label = self.volume_snapshot_label();
         v_flex()
             .w_full()
             .min_w(px(0.0))
@@ -203,7 +204,11 @@ impl DiskloomApp {
                 div()
                     .text_color(muted())
                     .whitespace_normal()
-                    .child(self.volume_snapshot_label()),
+                    .id("overview-volume-snapshot")
+                    .role(Role::Label)
+                    .accessibility_id("overview-volume-snapshot")
+                    .aria_label(snapshot_label.clone())
+                    .child(snapshot_label),
             )
             .into_any_element()
     }
@@ -213,6 +218,7 @@ impl DiskloomApp {
             .filter(|item| item.total_space > 0)
             .map(|item| format_bytes(item.total_space))
             .unwrap_or_else(|| "未知".to_owned());
+        let name = volume.map_or_else(|| "未选择卷".to_owned(), |item| item.name.clone());
         h_flex()
             .w_full()
             .min_w(px(0.0))
@@ -228,9 +234,15 @@ impl DiskloomApp {
                     .flex_1()
                     .min_w(px(0.0))
                     .gap(px(2.0))
-                    .child(TextRole::Section.element().child(
-                        volume.map_or_else(|| "未选择卷".to_owned(), |item| item.name.clone()),
-                    ))
+                    .child(
+                        TextRole::Section
+                            .element()
+                            .id("overview-volume-name")
+                            .role(Role::Label)
+                            .accessibility_id("overview-volume-name")
+                            .aria_label(name.clone())
+                            .child(name),
+                    )
                     .child(
                         div()
                             .text_color(muted())
