@@ -26,6 +26,7 @@ from macos_directory_arrows import run_directory_arrows_probe, directory_arrows_
 from macos_directory_navigation import run_directory_navigation_probe, directory_navigation_probe_passed
 from macos_aggregate_navigation import run_aggregate_navigation_probe, aggregate_navigation_probe_passed
 from macos_usage_detail import run_usage_detail_probe, usage_detail_probe_passed
+from macos_volume_keyboard import run_volume_keyboard_probe, volume_keyboard_passed
 
 def require(condition, message):
     if not condition:
@@ -207,9 +208,11 @@ def console_receipt(receipt):
     # ASCII JSON escapes preserve every Unicode label on any such console.
     return json.dumps(receipt, ensure_ascii=True)
 
-def run_test(binary, helper, output, requested_size=None, text_percent=100):
+def run_test(binary, helper, output, requested_size=None, text_percent=100, volume_keyboard_only=False):
     system = platform.system()
     require(system in ("Darwin", "Windows", "Linux"), "Unsupported native platform")
+    require(not volume_keyboard_only or (system == "Darwin" and requested_size == WINDOW_SIZES[0]),
+            "Volume keyboard fixture requires a macOS minimum window")
     if system == "Linux":
         require(requested_size == WINDOW_SIZES[0] and text_percent == 200,
                 "Linux AT-SPI driver is scoped to the 200% minimum-window case")
@@ -267,6 +270,9 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                    DISKLOOM_UI_REAL_SCAN_ROOT=str(root), DISKLOOM_UI_PAGE="overview")
         # Do not inherit an external resize request into a baseline run.
         env.pop("DISKLOOM_UI_WINDOW_SIZE", None)
+        env.pop("DISKLOOM_UI_VOLUME_FIXTURE", None)
+        if volume_keyboard_only:
+            env["DISKLOOM_UI_VOLUME_FIXTURE"] = "1"
         if requested_size is not None:
             env["DISKLOOM_UI_WINDOW_SIZE"] = f"{requested_size[0]}x{requested_size[1]}"
         if system == "Darwin":
@@ -488,6 +494,26 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
                 wait("overview-start-scan", "开始只读扫描", enabled=True)
                 wait("usage-chart-unavailable", "选择目录并扫描后")
                 wait("overview-volume-summary", "卷容量")
+                if volume_keyboard_only:
+                    # Independent focused case; keep the full original matrix unchanged.
+                    invoke("overview-start-scan")
+                    wait("overview-start-scan", "重新只读扫描", enabled=True)
+                    invoke("nav-scan")
+                    wait("scan-phase", "扫描完成")
+                    invoke("nav-overview")
+                    wait("overview-start-scan", "重新只读扫描", enabled=True)
+                    wait("overview-volume-name", "验收卷 A")
+                    wait("overview-volume-snapshot", "合成容量快照 · 未刷新")
+                    probe = receipt["volume_keyboard"] = {}
+                    run_volume_keyboard_probe(command, proc.pid, text_percent, probe, save)
+                    validate_viewport(observed_viewport(output / "desktop.log"),
+                                      requested_size, text_percent, initial["scale_factor"])
+                    require(manifest(root) == before, "Volume fixture mutated")
+                    receipt["exact_viewport_verified"] = True
+                    receipt["status"] = "passed"
+                    # The enclosing finally terminates the process and verifies the
+                    # manifest again. The matrix independently checks the saved receipt.
+                    return
                 capture("01-overview-before")
                 invoke("overview-start-scan")
                 wait("overview-start-scan", "重新只读扫描", enabled=True)
@@ -824,6 +850,26 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100):
     require(receipt["status"] == "passed", "Native accessibility acceptance failed")
     print(console_receipt(receipt))
 
+def run_volume_keyboard_matrix(binary, helper, output, digest):
+    results = []
+    for percent in (100, 200):
+        directory = output / f"volume-keyboard-{percent}"
+        failure = None
+        try:
+            run_test(binary, helper, directory, WINDOW_SIZES[0], percent,
+                     volume_keyboard_only=True)
+        except Exception as exc:
+            failure = str(exc)
+        receipt_path = directory / "receipt.json"
+        child = json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.is_file() else {}
+        passed = failure is None and volume_keyboard_passed(child, digest, percent)
+        results.append(dict(text_scale_percent=percent,
+                            receipt=f"volume-keyboard-{percent}/receipt.json",
+                            status="passed" if passed else "failed",
+                            error=failure or (None if passed else "Missing enabled volume evidence")))
+    return results
+
+
 def run_matrix(binary, helper, output):
     output.mkdir(parents=True, exist_ok=False)
     system = platform.system()
@@ -932,8 +978,13 @@ def run_matrix(binary, helper, output):
         "status": "passed" if passed else "failed",
         "error": failure or (None if passed else "Missing scaled native evidence"),
     }
-    if passed and len(matrix["sizes"]) == len(WINDOW_SIZES) and all(
-            item["status"] == "passed" for item in matrix["sizes"]):
+    baseline_passed = passed and len(matrix["sizes"]) == len(WINDOW_SIZES) and all(
+        item["status"] == "passed" for item in matrix["sizes"])
+    if baseline_passed and system == "Darwin":
+        matrix["volume_keyboard"] = run_volume_keyboard_matrix(binary, helper, output, digest)
+        baseline_passed = (len(matrix["volume_keyboard"]) == 2 and
+                           all(item["status"] == "passed" for item in matrix["volume_keyboard"]))
+    if baseline_passed:
         matrix["status"] = "passed"
     (output / "matrix.json").write_text(json.dumps(matrix, ensure_ascii=False, indent=2), encoding="utf-8")
     print(console_receipt(matrix))
