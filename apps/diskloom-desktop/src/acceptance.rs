@@ -66,6 +66,9 @@ pub(super) fn configure(mut app: DiskloomApp) -> DiskloomApp {
             app.acceptance_fixture = true;
             app.acceptance_real_scan = true;
             app.volumes_loaded = true;
+            if std::env::var("DISKLOOM_UI_VOLUME_FIXTURE").is_ok_and(|value| value == "1") {
+                configure_volume_fixture(&mut app, &path);
+            }
             app.select_root(path);
         }
         return app;
@@ -174,6 +177,28 @@ pub(super) fn configure(mut app: DiskloomApp) -> DiskloomApp {
     app
 }
 
+/// Explicit real-tree acceptance only; these two snapshots are display data,
+/// not discovered volumes or additional scan/cleanup grants.
+fn configure_volume_fixture(app: &mut DiskloomApp, root: &std::path::Path) {
+    app.acceptance_volume_fixture = true;
+    app.volumes = vec![
+        VolumeInfo {
+            name: "验收卷 A".to_owned(),
+            filesystem: "fixture".to_owned(),
+            mount_point: root.to_path_buf(),
+            total_space: 512 * 1024_u64.pow(3),
+            available_space: 256 * 1024_u64.pow(3),
+        },
+        VolumeInfo {
+            name: "验收卷 B".to_owned(),
+            filesystem: "fixture".to_owned(),
+            mount_point: root.join("synthetic-volume-b"),
+            total_space: 256 * 1024_u64.pow(3),
+            available_space: 64 * 1024_u64.pow(3),
+        },
+    ];
+}
+
 /// Synthetic tree fixtures exercise the real immutable snapshot and renderer.
 /// They do not invoke scan, authorization, or cleanup.
 fn configure_tree(app: &mut DiskloomApp, scenario: &str) {
@@ -270,6 +295,29 @@ fn configure_tree(app: &mut DiskloomApp, scenario: &str) {
 #[cfg(test)]
 mod tree_tests {
     use super::*;
+    #[test]
+    fn volume_fixture_refresh_preserves_scan_root_and_selected_volume() {
+        let mut app = DiskloomApp::new();
+        app.acceptance_fixture = true;
+        app.acceptance_real_scan = true;
+        app.volumes_loaded = true;
+        let root = PathBuf::from("/fixture/tree");
+        assert!(!app.can_refresh_volumes());
+        configure_volume_fixture(&mut app, &root);
+        app.select_root(root.clone());
+        assert_eq!(app.selected_volume, Some(0));
+        assert!(app.can_cycle_volume());
+        assert!(app.can_refresh_volumes());
+        assert_eq!(app.volume_snapshot_label(), "合成容量快照 · 未刷新");
+        app.selected_volume = Some(1);
+        let snapshot = app.volumes.clone();
+        app.apply_volume_snapshot(snapshot, SystemTime::now());
+        assert_eq!(app.selected_volume, Some(1));
+        assert_eq!(app.root_path.as_ref(), Some(&root));
+        assert!(app.cleanup_selected.is_empty());
+        assert_eq!(app.volume_snapshot_label(), "合成容量快照 · 已刷新");
+    }
+
     #[test]
     fn synthetic_tree_fixtures_keep_candidate_identity_and_zero_partial_distinct() {
         for scenario in ["tree-results", "tree-partial", "tree-zero"] {
