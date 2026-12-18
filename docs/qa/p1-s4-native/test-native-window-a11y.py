@@ -218,6 +218,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
+                    mock.patch.object(module, "overview_lower_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_pagination_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
@@ -341,6 +342,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
+                    mock.patch.object(module, "overview_lower_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_pagination_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
@@ -380,6 +382,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
+                    mock.patch.object(module, "overview_lower_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_pagination_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
@@ -419,6 +422,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
+                    mock.patch.object(module, "overview_lower_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_pagination_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
@@ -458,6 +462,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
+                    mock.patch.object(module, "overview_lower_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_pagination_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
@@ -530,6 +535,7 @@ class HarnessTests(unittest.TestCase):
                     mock.patch.object(module, "directory_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
                     mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
+                    mock.patch.object(module, "overview_lower_probe_passed", return_value=True), \
                     mock.patch.object(module, "directory_pagination_probe_passed", return_value=True), \
                     mock.patch("builtins.print"):
                 with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
@@ -567,6 +573,7 @@ class HarnessTests(unittest.TestCase):
                         mock.patch.object(module, "aggregate_navigation_probe_passed",
                             side_effect=lambda child: child["requested_text_scale"] != missing_percent), \
                         mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
+                        mock.patch.object(module, "overview_lower_probe_passed", return_value=True), \
                         mock.patch.object(module, "directory_pagination_probe_passed", return_value=True), \
                         mock.patch("builtins.print"):
                     with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
@@ -604,6 +611,7 @@ class HarnessTests(unittest.TestCase):
                         mock.patch.object(module, "run_test", side_effect=fake_run), \
                         mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
                         mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
+                        mock.patch.object(module, "overview_lower_probe_passed", return_value=True), \
                         mock.patch.object(module, "directory_pagination_probe_passed",
                             side_effect=lambda child: child["requested_text_scale"] != missing_percent), \
                         mock.patch("builtins.print"):
@@ -655,6 +663,93 @@ class HarnessTests(unittest.TestCase):
                     else:
                         items.pop(next_index)
                     self.assertFalse(module.directory_pagination_probe_passed(bad))
+
+    def test_macos_matrix_rejects_missing_overview_lower_probe_at_either_scale(self):
+        for missing_percent in (100, 200):
+            with self.subTest(missing_percent=missing_percent), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                binary = root / "desktop"
+                binary.write_bytes(b"test fixture")
+                digest = module.hashlib.sha256(binary.read_bytes()).hexdigest()
+
+                def fake_run(binary, helper, output, requested, text_percent=100):
+                    output.mkdir()
+                    child = {"status": "passed", "binary_sha256": digest,
+                             "exact_viewport_verified": True,
+                             "scroll_focus_reachability_verified": True,
+                             "captures": [{}] * 8, "text_scale_verified": True,
+                             "requested_text_scale": text_percent}
+                    (output / "receipt.json").write_text(json.dumps(child), encoding="utf-8")
+
+                old = ("settings_probe_passed", "detail_actions_probe_passed",
+                       "detail_scroll_probe_passed", "scan_probe_passed", "scan_focus_probe_passed",
+                       "overview_probe_passed", "overview_focus_probe_passed",
+                       "directory_entry_probe_passed", "directory_rows_probe_passed",
+                       "directory_arrows_probe_passed", "directory_navigation_probe_passed")
+                with mock.patch.multiple(module, **{k: mock.Mock(return_value=True) for k in old}), \
+                        mock.patch.object(module.platform, "system", return_value="Darwin"), \
+                        mock.patch.object(module, "run_test", side_effect=fake_run), \
+                        mock.patch.object(module, "aggregate_navigation_probe_passed", return_value=True), \
+                        mock.patch.object(module, "usage_detail_probe_passed", return_value=True), \
+                        mock.patch.object(module, "directory_pagination_probe_passed", return_value=True), \
+                        mock.patch.object(module, "overview_lower_probe_passed",
+                            side_effect=lambda child: child["requested_text_scale"] != missing_percent), \
+                        mock.patch("builtins.print"):
+                    with self.assertRaisesRegex(RuntimeError, "Native three-size matrix failed"):
+                        module.run_matrix(binary, root / "helper", root / "output")
+                result = json.loads((root / "output" / "matrix.json").read_text(encoding="utf-8"))
+                self.assertEqual([item["status"] for item in result["sizes"]],
+                                 ["failed" if missing_percent == 100 else "passed", "passed", "passed"])
+                self.assertEqual(result["text_scale_200"]["status"],
+                                 "failed" if missing_percent == 200 else "passed")
+
+    def test_overview_lower_receipt_rejects_wrong_focus_clipping_or_identity(self):
+        from macos_overview_lower import sequence, CYCLE, REFRESH, ALL, SHEET
+        rows = ["overview-finding-7", "overview-finding-2"]
+        for percent in (100, 200):
+            steps = []
+            for key, ident in sequence(rows, True):
+                controls = {
+                    CYCLE: dict(bounds=[110, 100, 80, 40*percent//100], enabled=True, labels=["cycle"]),
+                    REFRESH: dict(bounds=[210, 100, 80, 40*percent//100], enabled=True, labels=["refresh"]),
+                    ALL: dict(bounds=[110, 210, 100, 24*percent//100], enabled=True, labels=["all"]),
+                    rows[0]: dict(bounds=[110, 300, 560, 70*percent//100], enabled=True, labels=["/fixture/project/target"]),
+                    rows[1]: dict(bounds=[110, 600, 560, 70*percent//100], enabled=True, labels=["/fixture/project/z-secondary/target"]),
+                }
+                shift = 250 if ident == rows[1] else 0
+                for control in controls.values():
+                    control["bounds"][1] -= shift
+                state = dict(window=[0, 0, 980, 640], viewport=[100, 90, 800, 500],
+                             rows=rows, controls=controls)
+                steps.append(dict(key=key, id=ident, state=state, focused=ident, candidates=[ident]))
+            # Row zero stays visible after the second-row forward reveal and reverse Tab.
+            restored = copy.deepcopy(steps[-1])
+            restored["key"] = "escape"
+            child = dict(requested_text_scale=percent, aggregate_navigation_reachability={"pid": 42},
+                         overview_lower_reachability=dict(status="passed", pid=42, text_scale_percent=percent,
+                             steps=steps, restored=restored,
+                             sheet=dict(open_key="enter", id=SHEET, close_key="escape")))
+            self.assertTrue(module.overview_lower_probe_passed(child))
+            for flaw in ("focus", "clip", "label", "missing", "restore", "sheet", "pid"):
+                bad = copy.deepcopy(child)
+                p = bad["overview_lower_reachability"]
+                target = p["steps"][-1]
+                if flaw == "focus":
+                    target["focused"] = ALL
+                elif flaw == "clip":
+                    target["state"]["controls"][rows[0]]["bounds"][1] = 700
+                elif flaw == "label":
+                    target["state"]["controls"][rows[0]]["labels"] = ["other"]
+                elif flaw == "missing":
+                    p["steps"].pop()
+                elif flaw == "restore":
+                    p["restored"]["id"] = rows[1]
+                elif flaw == "sheet":
+                    p["sheet"]["close_key"] = "invoke"
+                else:
+                    p["pid"] = 99
+                with self.subTest(percent=percent, flaw=flaw):
+                    self.assertFalse(module.overview_lower_probe_passed(bad))
 
     def test_manifest_detects_modified_file_and_created_directory(self):
         with tempfile.TemporaryDirectory() as tmp:

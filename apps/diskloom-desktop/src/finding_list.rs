@@ -183,19 +183,24 @@ impl DiskloomApp {
                             .child(format!("当前状态：{}", self.scan_phase().label())),
                     )
                     .child(
-                        Button::new("open-all-findings")
-                            .accessibility_id("open-all-findings")
-                            .link()
-                            .compact()
-                            .label(format!("查看全部 {} 项", self.findings.len()))
-                            .semantic_click(
-                                true,
-                                cx.listener(|this, _, _, cx| {
-                                    this.reset_findings_browser();
-                                    this.active_page = "findings".to_owned();
-                                    cx.notify();
-                                }),
-                            ),
+                        self.overview_reveal.button(
+                            "open-all-findings",
+                            Button::new("open-all-findings")
+                                .accessibility_id("open-all-findings")
+                                .link()
+                                .compact()
+                                .label(format!("查看全部 {} 项", self.findings.len()))
+                                .semantic_click(
+                                    true,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.reset_findings_browser();
+                                        this.active_page = "findings".to_owned();
+                                        cx.notify();
+                                    }),
+                                ),
+                            true,
+                            cx,
+                        ),
                     ),
             );
 
@@ -230,13 +235,22 @@ impl DiskloomApp {
                         })
                         .enumerate()
                         .map(|(row, (index, finding))| {
-                            overview_finding_row(
-                                self.detail_target(DetailOrigin::Overview, index, cx),
-                                finding,
-                                row + 1 < top_indices.len(),
-                                side_by_side,
-                                cx,
-                            )
+                            let target = self.detail_target(DetailOrigin::Overview, index, cx);
+                            let focus = target.focus.clone();
+                            self.overview_reveal
+                                .button_with_focus(
+                                    &format!("overview-finding-{index}"),
+                                    &focus,
+                                    overview_finding_row(
+                                        target,
+                                        finding,
+                                        row + 1 < top_indices.len(),
+                                        side_by_side,
+                                        cx,
+                                    ),
+                                    true,
+                                )
+                                .w_full()
                         }),
                 );
             section = section.child(rows);
@@ -293,7 +307,6 @@ fn overview_finding_row(
     let content = overview_finding_content(finding, side_by_side, name, path_label, path_note);
     let row = Button::new(format!("overview-finding-{index}"))
         .accessibility_id(format!("overview-finding-{index}"))
-        .track_focus(&target.focus)
         .ghost()
         .w_full()
         .min_w(px(0.0))
