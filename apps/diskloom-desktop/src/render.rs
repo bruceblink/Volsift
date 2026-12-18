@@ -70,6 +70,9 @@ impl Render for DiskloomApp {
         if self.active_page != "settings" {
             self.settings_reveal.leave();
         }
+        if self.active_page != "findings" {
+            self.findings_reveal.leave();
+        }
         self.detail_focus.begin_frame();
         let content = self.page_content(compact, cx);
         if self.active_page == "settings" {
@@ -78,6 +81,8 @@ impl Render for DiskloomApp {
             self.scan_reveal.bind("scan", window, cx);
         } else if self.active_page == "overview" {
             self.overview_reveal.bind("overview", window, cx);
+        } else if self.active_page == "findings" {
+            self.findings_reveal.bind("findings", window, cx);
         }
         self.detail_focus.finish_frame();
         h_flex()
