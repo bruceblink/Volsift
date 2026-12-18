@@ -174,6 +174,7 @@ pub struct DiskloomApp {
     scan_reveal: settings_reveal::PageReveal,
     overview_reveal: settings_reveal::PageReveal,
     findings_scroll: gpui_kit::ScrollHandle,
+    findings_reveal: settings_reveal::PageReveal,
     findings_scroll_revision: u64,
     findings_search: Option<Entity<InputState>>,
     findings_search_subscription: Option<Subscription>,
@@ -196,6 +197,7 @@ pub struct DiskloomApp {
 impl DiskloomApp {
     /// 创建初始界面状态。
     pub fn new() -> Self {
+        let findings_reveal = settings_reveal::PageReveal::default();
         let app = Self {
             acceptance_fixture: false,
             acceptance_real_scan: false,
@@ -233,7 +235,8 @@ impl DiskloomApp {
             findings_browser: FindingsBrowser::default(),
             scan_reveal: settings_reveal::PageReveal::default(),
             overview_reveal: settings_reveal::PageReveal::default(),
-            findings_scroll: gpui_kit::ScrollHandle::new(),
+            findings_scroll: findings_reveal.scroll.clone(),
+            findings_reveal,
             findings_scroll_revision: 0,
             findings_search: None,
             findings_search_subscription: None,
@@ -381,7 +384,9 @@ impl DiskloomApp {
         self.findings_browser.refresh(&self.findings);
         if self.findings_scroll_revision != self.findings_browser.scroll_revision {
             self.findings_scroll_revision = self.findings_browser.scroll_revision;
+            self.findings_reveal.leave();
             self.findings_scroll = gpui_kit::ScrollHandle::new();
+            self.findings_reveal.scroll = self.findings_scroll.clone();
         }
         if self
             .selected_finding
