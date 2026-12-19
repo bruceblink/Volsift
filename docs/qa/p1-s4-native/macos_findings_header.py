@@ -23,14 +23,32 @@ HEADER_VIEWPORT = "scaled-findings-header"
 LIST_VIEWPORT = "findings-list"
 
 
-def sequence(primary):
+def sequence(primary, header_ids=HEADER_IDS):
     """从首个真实发现项动作往返到标题区，再返回原动作。"""
-    backward = [("shift-tab", ident) for ident in reversed(HEADER_IDS)]
-    forward = [("tab", ident) for ident in HEADER_IDS[1:]]
+    backward = [("shift-tab", ident) for ident in reversed(header_ids)]
+    forward = [("tab", ident) for ident in header_ids[1:]]
     return backward + forward + [("tab", primary)]
 
 
-def read_state(data, pid, primary):
+def raw_node(data, ident):
+    matches = [item for item in data["nodes"] if item.get("id") == ident]
+    require(len(matches) == 1, f"Missing/ambiguous native node: {ident}")
+    return matches[0]
+
+
+def active_header_ids(data):
+    result = []
+    for ident in HEADER_IDS:
+        current = raw_node(data, ident)
+        bounds = current.get("bounds")
+        if (current.get("enabled") is True and isinstance(bounds, list)
+                and len(bounds) == 4 and bounds[2] > 0 and bounds[3] > 0):
+            result.append(ident)
+    require("findings-search" in result, "发现项搜索输入不可用")
+    return result
+
+
+def read_state(data, pid, primary, header_ids=None):
     native = data["window_state"]
     require(data.get("pid") == pid and native.get("pid") == pid
             and native.get("frontmost_pid") == pid
@@ -40,16 +58,17 @@ def read_state(data, pid, primary):
             "发现项标题区失去前台窗口所有权")
     require(not any(n.get("id") == "finding-detail-sheet" for n in data["nodes"]),
             "发现项标题区出现意外详情抽屉")
+    header_ids = active_header_ids(data) if header_ids is None else header_ids
     controls = {}
-    for ident in HEADER_IDS + [primary]:
-        current = node(data, ident)
+    for ident in header_ids + [primary]:
+        current = raw_node(data, ident)
         controls[ident] = dict(bounds=rect(current["bounds"]), labels=current["labels"],
                                enabled=current["enabled"], role=current["role"])
     header = node(data, HEADER_VIEWPORT)
     return dict(pid=pid, native=native, window=rect(data["window_bounds"]),
                 header=rect(header["bounds"]),
                 list_viewport=rect(node(data, LIST_VIEWPORT)["bounds"]),
-                controls=controls, focused=data.get("focused_id"),
+                controls=controls, active_ids=header_ids, focused=data.get("focused_id"),
                 candidates=data.get("focus_observation", {}).get("candidates"))
 
 
@@ -70,7 +89,8 @@ def validate_step(step, expected, initial, pid, percent, primary):
             and window == initial["window"] and header == initial["header"]
             and list_viewport == initial["list_viewport"],
             "发现项标题区窗口或视口变化")
-    require(state["focused"] == ident and state["candidates"] == [ident],
+    require(set(state["controls"]) == set(initial["controls"])
+            and state["focused"] == ident and state["candidates"] == [ident],
             "发现项标题区焦点身份错误")
     control = state["controls"][ident]
     container = list_viewport if ident == primary else header
@@ -98,7 +118,7 @@ def findings_header_probe_passed(child):
                 and pid == child["overview_lower_reachability"]["pid"]
                 and primary.startswith("finding-detail-"),
                 "发现项标题区收据来源错误")
-        expected = sequence(primary)
+        expected = sequence(primary, probe.get("header_ids", HEADER_IDS))
         steps = probe["steps"]
         require(len(steps) == len(expected), "发现项标题区键盘序列不完整")
         initial = steps[0]["state"]
@@ -121,7 +141,11 @@ def run_findings_header_probe(command, pid, percent, primary, probe, save):
     last = {}
     initial = None
     try:
-        for expected in sequence(primary):
+        last = json.loads(command("reachability-list"))
+        discovered = read_state(last, pid, primary)
+        header_ids = discovered["active_ids"]
+        probe["header_ids"] = header_ids
+        for expected in sequence(primary, header_ids):
             key, ident = expected
             require(command("key", key) == "keyed", "未发送真实发现项标题区按键")
             deadline = time.monotonic() + 15
@@ -130,7 +154,7 @@ def run_findings_header_probe(command, pid, percent, primary, probe, save):
             while time.monotonic() < deadline:
                 try:
                     last = json.loads(command("reachability-list"))
-                    state = read_state(last, pid, primary)
+                    state = read_state(last, pid, primary, header_ids)
                     step = dict(key=key, id=ident, state=state)
                     validate_step(step, expected, initial or state, pid, percent, primary)
                     if state == prior:

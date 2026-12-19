@@ -283,6 +283,7 @@ impl PageReveal {
         // This layout wrapper adds neither a tab stop nor an AX control.
         div()
             .min_w(px(0.))
+            .flex_shrink_0()
             .child(content)
             .on_children_prepainted(move |bounds, _, _| {
                 let measured = if in_scroll && bounds.len() == 1 {
