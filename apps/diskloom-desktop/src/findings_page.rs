@@ -194,16 +194,19 @@ impl DiskloomApp {
         if let Some(input) = &self.findings_search {
             let focus = input.read(cx).focus_handle(cx);
             search = search.child(
-                self.findings_header_reveal.element_with_focus(
-                    "findings-search",
-                    &focus,
-                    div().flex_1().min_w(px(0.0)).child(
-                        Input::new(input)
-                            .id("findings-search")
-                            .accessibility_id("findings-search"),
-                    ),
-                    in_scroll,
-                ),
+                self.findings_header_reveal
+                    .element_with_focus(
+                        "findings-search",
+                        &focus,
+                        div().flex_1().min_w(px(0.0)).child(
+                            Input::new(input)
+                                .id("findings-search")
+                                .accessibility_id("findings-search"),
+                        ),
+                        in_scroll,
+                    )
+                    .flex_1()
+                    .min_w(px(0.0)),
             );
         }
         search = search
