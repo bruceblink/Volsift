@@ -1003,13 +1003,19 @@ impl DiskloomApp {
             if self.active_page == "findings" {
                 return page
                     .child(
-                        header
+                        v_flex()
+                            .id("findings-header")
+                            .role(Role::Group)
+                            .accessibility_id("findings-header")
+                            .aria_label("发现项筛选滚动区域")
                             .max_h(relative(0.40))
                             .min_h(px(0.0))
                             .flex_shrink_0()
                             .pr(px(8.0))
-                            .overflow_y_scrollbar()
-                            .id("scaled-findings-header"),
+                            .overflow_y_scroll()
+                            .track_scroll(&self.findings_header_reveal.scroll)
+                            .vertical_scrollbar(&self.findings_header_reveal.scroll)
+                            .child(header),
                     )
                     .child(body)
                     .into_any_element();
@@ -1103,6 +1109,34 @@ impl DiskloomApp {
                 })
                 .into_any_element()
         };
+        if self.active_page == "findings" {
+            return v_flex()
+                .flex_1()
+                .h_full()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .gap(px(10.0))
+                .px(px(28.0))
+                .py(px(16.0))
+                .bg(canvas())
+                .child(
+                    v_flex()
+                        .id("findings-header")
+                        .role(Role::Group)
+                        .accessibility_id("findings-header")
+                        .aria_label("发现项筛选标题区")
+                        .flex_shrink_0()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .gap(px(10.0))
+                        .child(TextRole::Page.element().child(title))
+                        .child(TextRole::Description.element().child(description))
+                        .children(controls),
+                )
+                .child(scroll)
+                .into_any_element();
+        }
         v_flex()
             .flex_1()
             .h_full()

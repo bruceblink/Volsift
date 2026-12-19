@@ -1016,6 +1016,51 @@ class HarnessTests(unittest.TestCase):
                     state["viewport"][3] -= 10
                 self.assertFalse(findings_rows_probe_passed(bad), flaw)
 
+    def test_findings_header_receipt_requires_real_bidirectional_focus(self):
+        from macos_findings_header import HEADER_IDS, findings_header_probe_passed, sequence
+
+        primary = "finding-detail-7"
+        expected = sequence(primary)
+        steps = []
+        labels = {ident: (["搜索输入"] if ident == "findings-search" else [ident])
+                  for ident in HEADER_IDS}
+        labels[primary] = ["查看详情：/fixture/project/target"]
+        for index, (key, ident) in enumerate(expected):
+            controls = {}
+            for offset, control in enumerate(HEADER_IDS + [primary]):
+                role = "AXTextField" if control == "findings-search" else "AXButton"
+                bounds = [120 + (offset % 4) * 150, 120 + (index % 2) * 20, 120, 40]
+                if control == primary:
+                    bounds = [120, 450, 180, 40]
+                controls[control] = dict(bounds=bounds, labels=labels[control],
+                                         enabled=True, role=role)
+            state = dict(pid=42, native=dict(pid=42, frontmost_pid=42,
+                            application_active=True, window_focused=True),
+                         window=[0, 0, 980, 640], header=[100, 100, 800, 500],
+                         list_viewport=[100, 100, 800, 500], controls=controls,
+                         focused=ident, candidates=[ident])
+            steps.append(dict(key=key, id=ident, state=state))
+        child = dict(requested_text_scale=200,
+                     overview_lower_reachability=dict(pid=42),
+                     findings_header_reachability=dict(status="passed", pid=42,
+                         text_scale_percent=200, primary=primary, steps=steps))
+        self.assertTrue(findings_header_probe_passed(child))
+        for flaw in ("key", "focus", "role", "missing", "owner"):
+            bad = copy.deepcopy(child)
+            probe = bad["findings_header_reachability"]
+            step = probe["steps"][2]
+            if flaw == "key":
+                step["key"] = "tab"
+            elif flaw == "focus":
+                step["state"]["focused"] = HEADER_IDS[0]
+            elif flaw == "role":
+                step["state"]["controls"][step["id"]]["role"] = "AXStaticText"
+            elif flaw == "missing":
+                probe["steps"].pop()
+            else:
+                step["state"]["native"]["frontmost_pid"] = 99
+            self.assertFalse(findings_header_probe_passed(bad), flaw)
+
     def test_manifest_detects_modified_file_and_created_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

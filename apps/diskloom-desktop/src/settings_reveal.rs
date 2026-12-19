@@ -171,6 +171,18 @@ impl PageReveal {
         button: Button,
         in_scroll: bool,
     ) -> Div {
+        self.element_with_focus(id, focus, button.track_focus(focus), in_scroll)
+    }
+
+    /// 将已有焦点句柄的输入控件纳入同一页的焦点揭示。
+    /// 输入控件自行管理 `track_focus`，这里只保存句柄并测量其真实边界。
+    pub(super) fn element_with_focus(
+        &self,
+        id: &str,
+        focus: &FocusHandle,
+        content: impl IntoElement,
+        in_scroll: bool,
+    ) -> Div {
         let measurement = {
             let mut targets = self.targets.borrow_mut();
             let target = targets.entry(id.to_owned()).or_insert_with(|| Target {
@@ -185,7 +197,7 @@ impl PageReveal {
             }
             Rc::clone(&target.measurement)
         };
-        self.measure(button.track_focus(focus), in_scroll, measurement)
+        self.measure(content, in_scroll, measurement)
     }
 
     /// Reveal the bounded inner viewport in the page, and the focused row

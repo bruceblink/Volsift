@@ -10,8 +10,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Role,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
+    AnyElement, App, Context, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Role, StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
 
 use super::{
@@ -189,40 +189,57 @@ impl DiskloomApp {
 
     /// 搜索行只负责提交当前输入或清空浏览条件。
     fn findings_search_controls(&self, cx: &mut Context<Self>) -> AnyElement {
+        let in_scroll = self.settings.text_scale.is_enlarged();
         let mut search = h_flex().w_full().min_w(px(0.0)).gap(px(8.0)).items_center();
         if let Some(input) = &self.findings_search {
+            let focus = input.read(cx).focus_handle(cx);
             search = search.child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(Input::new(input).id("findings-search")),
+                self.findings_header_reveal.element_with_focus(
+                    "findings-search",
+                    &focus,
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(Input::new(input).id("findings-search")),
+                    in_scroll,
+                ),
             );
         }
         search = search
             .child(
-                Button::new("apply-findings-search")
-                    .accessibility_id("apply-findings-search")
-                    .h(super::visual::control_height(40.0))
-                    .primary()
-                    .label("搜索")
-                    .semantic_click(
-                        true,
-                        cx.listener(|this, _, _, cx| this.submit_findings_search(cx)),
-                    ),
+                self.findings_header_reveal.button(
+                    "apply-findings-search",
+                    Button::new("apply-findings-search")
+                        .accessibility_id("apply-findings-search")
+                        .h(super::visual::control_height(40.0))
+                        .primary()
+                        .label("搜索")
+                        .semantic_click(
+                            true,
+                            cx.listener(|this, _, _, cx| this.submit_findings_search(cx)),
+                        ),
+                    in_scroll,
+                    cx,
+                ),
             )
             .child(
-                Button::new("reset-findings-filter")
-                    .accessibility_id("reset-findings-filter")
-                    .h(super::visual::control_height(40.0))
-                    .secondary()
-                    .label("重置")
-                    .semantic_click(
-                        true,
-                        cx.listener(|this, _, _, cx| {
-                            this.reset_findings_browser();
-                            cx.notify();
-                        }),
-                    ),
+                self.findings_header_reveal.button(
+                    "reset-findings-filter",
+                    Button::new("reset-findings-filter")
+                        .accessibility_id("reset-findings-filter")
+                        .h(super::visual::control_height(40.0))
+                        .secondary()
+                        .label("重置")
+                        .semantic_click(
+                            true,
+                            cx.listener(|this, _, _, cx| {
+                                this.reset_findings_browser();
+                                cx.notify();
+                            }),
+                        ),
+                    in_scroll,
+                    cx,
+                ),
             );
         search.into_any_element()
     }
@@ -231,40 +248,51 @@ impl DiskloomApp {
     fn findings_category_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let browser = &self.findings_browser;
         let filter = browser.filter();
+        let in_scroll = self.settings.text_scale.is_enlarged();
         let mut categories = h_flex().flex_wrap().gap(px(4.0)).child(
-            Button::new("category-all")
-                .accessibility_id("category-all")
-                .h(super::visual::control_height(40.0))
-                .secondary()
-                .selected(filter.category.is_none())
-                .label(format!("全部 {}", self.findings.len()))
-                .semantic_click(
-                    true,
-                    cx.listener(|this, _, _, cx| {
-                        this.findings_browser.set_category(None);
-                        cx.notify();
-                    }),
-                ),
-        );
-        for (index, category) in CATEGORIES.into_iter().enumerate() {
-            categories = categories.child(
-                Button::new(format!("category-{index}"))
-                    .accessibility_id(format!("category-{index}"))
+            self.findings_header_reveal.button(
+                "category-all",
+                Button::new("category-all")
+                    .accessibility_id("category-all")
                     .h(super::visual::control_height(40.0))
                     .secondary()
-                    .selected(filter.category == Some(category))
-                    .label(format!(
-                        "{} {}",
-                        category_label(category),
-                        browser.category_count(index)
-                    ))
+                    .selected(filter.category.is_none())
+                    .label(format!("全部 {}", self.findings.len()))
                     .semantic_click(
                         true,
-                        cx.listener(move |this, _, _, cx| {
-                            this.findings_browser.set_category(Some(category));
+                        cx.listener(|this, _, _, cx| {
+                            this.findings_browser.set_category(None);
                             cx.notify();
                         }),
                     ),
+                in_scroll,
+                cx,
+            ),
+        );
+        for (index, category) in CATEGORIES.into_iter().enumerate() {
+            categories = categories.child(
+                self.findings_header_reveal.button(
+                    &format!("category-{index}"),
+                    Button::new(format!("category-{index}"))
+                        .accessibility_id(format!("category-{index}"))
+                        .h(super::visual::control_height(40.0))
+                        .secondary()
+                        .selected(filter.category == Some(category))
+                        .label(format!(
+                            "{} {}",
+                            category_label(category),
+                            browser.category_count(index)
+                        ))
+                        .semantic_click(
+                            true,
+                            cx.listener(move |this, _, _, cx| {
+                                this.findings_browser.set_category(Some(category));
+                                cx.notify();
+                            }),
+                        ),
+                    in_scroll,
+                    cx,
+                ),
             );
         }
         categories.into_any_element()
@@ -274,50 +302,66 @@ impl DiskloomApp {
     fn findings_filter_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let browser = &self.findings_browser;
         let filter = browser.filter();
+        let in_scroll = self.settings.text_scale.is_enlarged();
         h_flex()
             .flex_wrap()
             .gap(px(4.0))
             .child(
-                Button::new("filter-confidence")
-                    .accessibility_id("filter-confidence")
-                    .h(super::visual::control_height(40.0))
-                    .secondary()
-                    .label(format!("可信度：{}", browser.confidence_label()))
-                    .semantic_click(
-                        true,
-                        cx.listener(|this, _, _, cx| {
-                            this.findings_browser.cycle_confidence();
-                            cx.notify();
-                        }),
-                    ),
+                self.findings_header_reveal.button(
+                    "filter-confidence",
+                    Button::new("filter-confidence")
+                        .accessibility_id("filter-confidence")
+                        .h(super::visual::control_height(40.0))
+                        .secondary()
+                        .label(format!("可信度：{}", browser.confidence_label()))
+                        .semantic_click(
+                            true,
+                            cx.listener(|this, _, _, cx| {
+                                this.findings_browser.cycle_confidence();
+                                cx.notify();
+                            }),
+                        ),
+                    in_scroll,
+                    cx,
+                ),
             )
             .child(
-                Button::new("filter-completeness")
-                    .accessibility_id("filter-completeness")
-                    .h(super::visual::control_height(40.0))
-                    .secondary()
-                    .label(format!("完整性：{}", filter.completeness.label()))
-                    .semantic_click(
-                        true,
-                        cx.listener(|this, _, _, cx| {
-                            this.findings_browser.cycle_completeness();
-                            cx.notify();
-                        }),
-                    ),
+                self.findings_header_reveal.button(
+                    "filter-completeness",
+                    Button::new("filter-completeness")
+                        .accessibility_id("filter-completeness")
+                        .h(super::visual::control_height(40.0))
+                        .secondary()
+                        .label(format!("完整性：{}", filter.completeness.label()))
+                        .semantic_click(
+                            true,
+                            cx.listener(|this, _, _, cx| {
+                                this.findings_browser.cycle_completeness();
+                                cx.notify();
+                            }),
+                        ),
+                    in_scroll,
+                    cx,
+                ),
             )
             .child(
-                Button::new("sort-findings")
-                    .accessibility_id("sort-findings")
-                    .h(super::visual::control_height(40.0))
-                    .secondary()
-                    .label(format!("排序：{}", filter.sort.label()))
-                    .semantic_click(
-                        true,
-                        cx.listener(|this, _, _, cx| {
-                            this.findings_browser.cycle_sort();
-                            cx.notify();
-                        }),
-                    ),
+                self.findings_header_reveal.button(
+                    "sort-findings",
+                    Button::new("sort-findings")
+                        .accessibility_id("sort-findings")
+                        .h(super::visual::control_height(40.0))
+                        .secondary()
+                        .label(format!("排序：{}", filter.sort.label()))
+                        .semantic_click(
+                            true,
+                            cx.listener(|this, _, _, cx| {
+                                this.findings_browser.cycle_sort();
+                                cx.notify();
+                            }),
+                        ),
+                    in_scroll,
+                    cx,
+                ),
             )
             .into_any_element()
     }
@@ -325,6 +369,7 @@ impl DiskloomApp {
     /// 分页行显示当前匹配数与页码，并限制前后翻页边界。
     fn findings_pagination_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let browser = &self.findings_browser;
+        let in_scroll = self.settings.text_scale.is_enlarged();
         h_flex()
             .flex_wrap()
             .gap(px(8.0))
@@ -344,34 +389,44 @@ impl DiskloomApp {
                     )),
             )
             .child(
-                Button::new("findings-prev")
-                    .accessibility_id("findings-prev")
-                    .h(super::visual::control_height(40.0))
-                    .ghost()
-                    .label("上一页")
-                    .disabled(browser.page_number() == 1)
-                    .semantic_click(
-                        browser.page_number() != 1,
-                        cx.listener(|this, _, _, cx| {
-                            this.findings_browser.move_page(-1);
-                            cx.notify();
-                        }),
-                    ),
+                self.findings_header_reveal.button(
+                    "findings-prev",
+                    Button::new("findings-prev")
+                        .accessibility_id("findings-prev")
+                        .h(super::visual::control_height(40.0))
+                        .ghost()
+                        .label("上一页")
+                        .disabled(browser.page_number() == 1)
+                        .semantic_click(
+                            browser.page_number() != 1,
+                            cx.listener(|this, _, _, cx| {
+                                this.findings_browser.move_page(-1);
+                                cx.notify();
+                            }),
+                        ),
+                    in_scroll,
+                    cx,
+                ),
             )
             .child(
-                Button::new("findings-next")
-                    .accessibility_id("findings-next")
-                    .h(super::visual::control_height(40.0))
-                    .ghost()
-                    .label("下一页")
-                    .disabled(browser.page_number() == browser.page_count())
-                    .semantic_click(
-                        browser.page_number() != browser.page_count(),
-                        cx.listener(|this, _, _, cx| {
-                            this.findings_browser.move_page(1);
-                            cx.notify();
-                        }),
-                    ),
+                self.findings_header_reveal.button(
+                    "findings-next",
+                    Button::new("findings-next")
+                        .accessibility_id("findings-next")
+                        .h(super::visual::control_height(40.0))
+                        .ghost()
+                        .label("下一页")
+                        .disabled(browser.page_number() == browser.page_count())
+                        .semantic_click(
+                            browser.page_number() != browser.page_count(),
+                            cx.listener(|this, _, _, cx| {
+                                this.findings_browser.move_page(1);
+                                cx.notify();
+                            }),
+                        ),
+                    in_scroll,
+                    cx,
+                ),
             )
             .into_any_element()
     }

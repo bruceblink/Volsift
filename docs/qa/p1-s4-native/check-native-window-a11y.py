@@ -28,6 +28,7 @@ from macos_aggregate_navigation import run_aggregate_navigation_probe, aggregate
 from macos_usage_detail import run_usage_detail_probe, usage_detail_probe_passed
 from macos_volume_keyboard import run_volume_keyboard_probe, volume_keyboard_passed
 from macos_findings_rows import run_findings_rows_probe, findings_rows_probe_passed
+from macos_findings_header import run_findings_header_probe, findings_header_probe_passed
 
 def require(condition, message):
     if not condition:
@@ -746,6 +747,9 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100, volu
                     row_actions = receipt["findings_rows_reachability"] = {}
                     run_findings_rows_probe(command, proc.pid, text_percent, primary, secondary,
                                             row_actions, save)
+                    header_actions = receipt["findings_header_reachability"] = {}
+                    run_findings_header_probe(command, proc.pid, text_percent, primary,
+                                              header_actions, save)
                 # Exercise native filter and preview actions on the actual
                 # scanned report, not merely inspect their labels.
                 invoke("filter-confidence")
@@ -908,7 +912,9 @@ def run_matrix(binary, helper, output):
                         and aggregate_navigation_probe_passed(child)
                         and usage_detail_probe_passed(child)
                         and overview_lower_probe_passed(child)
-                        and findings_rows_probe_passed(child))
+                        and findings_rows_probe_passed(child)
+                        and (child.get("findings_rows_reachability") is None
+                             or findings_header_probe_passed(child)))
         matrix["sizes"].append({
             "requested": [w, h], "receipt": f"{w}x{h}/receipt.json",
             "rendered_viewport": child.get("rendered_viewport"),
@@ -930,6 +936,7 @@ def run_matrix(binary, helper, output):
             "usage_detail_reachability": child.get("usage_detail_reachability", {}).get("status"),
             "overview_lower_reachability": child.get("overview_lower_reachability", {}).get("status"),
             "findings_rows_reachability": child.get("findings_rows_reachability", {}).get("status"),
+            "findings_header_reachability": child.get("findings_header_reachability", {}).get("status"),
             "scroll_focus_reachability_verified": child.get("scroll_focus_reachability_verified", False),
             "status": "passed" if passed else "failed",
             "error": failure or (None if passed else "Missing exact-size evidence"),
@@ -962,7 +969,9 @@ def run_matrix(binary, helper, output):
                       and aggregate_navigation_probe_passed(child)
                       and usage_detail_probe_passed(child)
                         and overview_lower_probe_passed(child)
-                        and findings_rows_probe_passed(child))
+                        and findings_rows_probe_passed(child)
+                        and (child.get("findings_rows_reachability") is None
+                             or findings_header_probe_passed(child)))
     matrix["text_scale_200"] = {
         "requested": list(WINDOW_SIZES[0]), "receipt": "text-scale-200/receipt.json",
         "rendered_viewport": child.get("rendered_viewport"),
@@ -983,6 +992,7 @@ def run_matrix(binary, helper, output):
             "usage_detail_reachability": child.get("usage_detail_reachability", {}).get("status"),
             "overview_lower_reachability": child.get("overview_lower_reachability", {}).get("status"),
             "findings_rows_reachability": child.get("findings_rows_reachability", {}).get("status"),
+            "findings_header_reachability": child.get("findings_header_reachability", {}).get("status"),
         "captures": len(child.get("captures", [])),
         "status": "passed" if passed else "failed",
         "error": failure or (None if passed else "Missing scaled native evidence"),

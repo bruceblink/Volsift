@@ -72,6 +72,12 @@ impl Render for DiskloomApp {
         }
         if self.active_page != "findings" {
             self.findings_reveal.leave();
+            self.findings_header_reveal.leave();
+            if self.findings_header_reveal.scroll.offset() != point(px(0.0), px(0.0)) {
+                self.findings_header_reveal
+                    .scroll
+                    .set_offset(point(px(0.0), px(0.0)));
+            }
         }
         self.detail_focus.begin_frame();
         let content = self.page_content(compact, cx);
@@ -83,6 +89,7 @@ impl Render for DiskloomApp {
             self.overview_reveal.bind("overview", window, cx);
         } else if self.active_page == "findings" {
             self.findings_reveal.bind("findings", window, cx);
+            self.findings_header_reveal.bind("findings", window, cx);
         }
         self.detail_focus.finish_frame();
         h_flex()

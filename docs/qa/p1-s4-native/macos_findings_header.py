@@ -1,0 +1,159 @@
+"""发现项筛选标题区的真实 Tab/Shift+Tab 可达性验收。"""
+import json
+import time
+
+from macos_reachability import contains, node, rect, require
+
+HEADER_IDS = [
+    "findings-search",
+    "apply-findings-search",
+    "reset-findings-filter",
+    "category-all",
+    "category-0",
+    "category-1",
+    "category-2",
+    "category-3",
+    "filter-confidence",
+    "filter-completeness",
+    "sort-findings",
+    "findings-next",
+]
+HEADER_BUTTONS = set(HEADER_IDS[1:])
+HEADER_VIEWPORT = "scaled-findings-header"
+LIST_VIEWPORT = "findings-list"
+
+
+def sequence(primary):
+    """从首个真实发现项动作往返到标题区，再返回原动作。"""
+    backward = [("shift-tab", ident) for ident in reversed(HEADER_IDS)]
+    forward = [("tab", ident) for ident in HEADER_IDS[1:]]
+    return backward + forward + [("tab", primary)]
+
+
+def read_state(data, pid, primary):
+    native = data["window_state"]
+    require(data.get("pid") == pid and native.get("pid") == pid
+            and native.get("frontmost_pid") == pid
+            and native.get("application_active") is True
+            and native.get("window_focused") is True
+            and data.get("coordinate_space") == "macOS AX screen points",
+            "发现项标题区失去前台窗口所有权")
+    require(not any(n.get("id") == "finding-detail-sheet" for n in data["nodes"]),
+            "发现项标题区出现意外详情抽屉")
+    controls = {}
+    for ident in HEADER_IDS + [primary]:
+        current = node(data, ident)
+        controls[ident] = dict(bounds=rect(current["bounds"]), labels=current["labels"],
+                               enabled=current["enabled"], role=current["role"])
+    header = node(data, HEADER_VIEWPORT)
+    return dict(pid=pid, native=native, window=rect(data["window_bounds"]),
+                header=rect(header["bounds"]),
+                list_viewport=rect(node(data, LIST_VIEWPORT)["bounds"]),
+                controls=controls, focused=data.get("focused_id"),
+                candidates=data.get("focus_observation", {}).get("candidates"))
+
+
+def validate_step(step, expected, initial, pid, percent, primary):
+    key, ident = expected
+    state = step["state"]
+    native = state["native"]
+    window, header, list_viewport = (rect(state["window"]), rect(state["header"]),
+                                     rect(state["list_viewport"]))
+    require(step["key"] == key and step["id"] == ident
+            and state["pid"] == pid and native.get("pid") == pid
+            and native.get("frontmost_pid") == pid
+            and native.get("application_active") is True
+            and native.get("window_focused") is True,
+            "发现项标题区输入或窗口身份错误")
+    require(percent in (100, 200) and abs(window[2] - 980) <= 2
+            and abs(window[3] - 640) <= 2
+            and window == initial["window"] and header == initial["header"]
+            and list_viewport == initial["list_viewport"],
+            "发现项标题区窗口或视口变化")
+    require(state["focused"] == ident and state["candidates"] == [ident],
+            "发现项标题区焦点身份错误")
+    control = state["controls"][ident]
+    container = list_viewport if ident == primary else header
+    require(control["enabled"] is True
+            and control["labels"] == initial["controls"][ident]["labels"]
+            and contains(container, control["bounds"]),
+            "发现项标题区焦点未完整显示")
+    if ident in HEADER_BUTTONS or ident == primary:
+        require(control["role"] == "AXButton", "发现项标题区按钮角色错误")
+    else:
+        require(control["role"] in ("AXTextField", "AXTextArea"),
+                "发现项搜索输入角色错误")
+    if ident == primary:
+        require(contains(list_viewport, control["bounds"]),
+                "返回发现项行后焦点未完整显示")
+
+
+def findings_header_probe_passed(child):
+    try:
+        probe = child["findings_header_reachability"]
+        pid, percent = probe["pid"], child["requested_text_scale"]
+        primary = probe["primary"]
+        require(probe["status"] == "passed" and type(pid) is int and pid > 0
+                and probe["text_scale_percent"] == percent
+                and pid == child["overview_lower_reachability"]["pid"]
+                and primary.startswith("finding-detail-"),
+                "发现项标题区收据来源错误")
+        expected = sequence(primary)
+        steps = probe["steps"]
+        require(len(steps) == len(expected), "发现项标题区键盘序列不完整")
+        initial = steps[0]["state"]
+        reveals = 0
+        previous = initial
+        for step, target in zip(steps, expected):
+            validate_step(step, target, initial, pid, percent, primary)
+            if previous["controls"][target[1]]["bounds"] != step["state"]["controls"][target[1]]["bounds"]:
+                reveals += 1
+            previous = step["state"]
+        require(percent != 200 or reveals > 0, "200% 标题区没有发生真实焦点揭示")
+        return True
+    except (RuntimeError, KeyError, TypeError, AttributeError, ValueError, IndexError):
+        return False
+
+
+def run_findings_header_probe(command, pid, percent, primary, probe, save):
+    probe.update(status="failed", pid=pid, text_scale_percent=percent,
+                 primary=primary, steps=[])
+    last = {}
+    initial = None
+    try:
+        for expected in sequence(primary):
+            key, ident = expected
+            require(command("key", key) == "keyed", "未发送真实发现项标题区按键")
+            deadline = time.monotonic() + 15
+            prior = None
+            error = "geometry not stable"
+            while time.monotonic() < deadline:
+                try:
+                    last = json.loads(command("reachability-list"))
+                    state = read_state(last, pid, primary)
+                    step = dict(key=key, id=ident, state=state)
+                    validate_step(step, expected, initial or state, pid, percent, primary)
+                    if state == prior:
+                        if initial is None:
+                            initial = state
+                        probe["steps"].append(step)
+                        save()
+                        break
+                    prior = state
+                except RuntimeError as exc:
+                    error = str(exc)
+                    prior = None
+                time.sleep(0.2)
+            else:
+                raise RuntimeError("发现项标题区焦点失败: " + ident + "; " + error)
+        probe["status"] = "passed"
+        require(findings_header_probe_passed(dict(
+            requested_text_scale=percent,
+            overview_lower_reachability=dict(pid=pid),
+            findings_header_reachability=probe,
+        )), "发现项标题区收据不完整")
+    except Exception as exc:
+        probe.update(status="failed", error=str(exc), last_snapshot=last)
+        raise
+    finally:
+        save()
