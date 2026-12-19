@@ -19,7 +19,7 @@ HEADER_IDS = [
     "findings-next",
 ]
 HEADER_BUTTONS = set(HEADER_IDS[1:])
-HEADER_VIEWPORT = "scaled-findings-header"
+HEADER_VIEWPORT = "findings-header"
 LIST_VIEWPORT = "findings-list"
 
 
