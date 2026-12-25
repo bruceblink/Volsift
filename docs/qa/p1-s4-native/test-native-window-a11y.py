@@ -1061,6 +1061,53 @@ class HarnessTests(unittest.TestCase):
                 step["state"]["native"]["frontmost_pid"] = 99
             self.assertFalse(findings_header_probe_passed(bad), flaw)
 
+    def test_findings_header_dynamic_receipt_cannot_omit_active_controls(self):
+        from macos_findings_header import HEADER_IDS, findings_header_probe_passed, sequence
+
+        primary = "finding-detail-7"
+        header_ids = HEADER_IDS[:-1]  # disabled pagination is legitimately absent
+        discovery = [dict(id=ident, enabled=ident in header_ids,
+                          bounds=[120, 120, 120, 40]) for ident in HEADER_IDS]
+
+        def receipt(ids, observed):
+            controls = {
+                ident: dict(bounds=[120, 120, 120, 40], labels=[ident],
+                            enabled=True, role=("AXTextField" if ident == "findings-search"
+                                                else "AXButton"))
+                for ident in ids + [primary]
+            }
+            steps = []
+            for key, ident in sequence(primary, ids):
+                state = dict(pid=42, native=dict(pid=42, frontmost_pid=42,
+                                application_active=True, window_focused=True),
+                             window=[0, 0, 980, 640], header=[100, 100, 800, 500],
+                             list_viewport=[100, 100, 800, 500],
+                             controls=copy.deepcopy(controls), active_ids=ids.copy(),
+                             focused=ident, candidates=[ident])
+                steps.append(dict(key=key, id=ident, state=state))
+            return dict(requested_text_scale=100,
+                        overview_lower_reachability=dict(pid=42),
+                        findings_header_reachability=dict(status="passed", pid=42,
+                            text_scale_percent=100, primary=primary, steps=steps,
+                            header_ids=ids, header_discovery=observed))
+
+        self.assertTrue(findings_header_probe_passed(receipt(header_ids, discovery)))
+        for ids in ([], header_ids[1:], header_ids[:-1], list(reversed(header_ids)),
+                    header_ids + [header_ids[-1]]):
+            self.assertFalse(findings_header_probe_passed(receipt(ids, discovery)), ids)
+        malformed = copy.deepcopy(discovery)
+        malformed.pop()
+        self.assertFalse(findings_header_probe_passed(receipt(header_ids, malformed)))
+        malformed = copy.deepcopy(discovery)
+        malformed[0]["enabled"] = None
+        self.assertFalse(findings_header_probe_passed(receipt(header_ids, malformed)))
+        missing = receipt(header_ids, discovery)
+        del missing["findings_header_reachability"]["header_discovery"]
+        self.assertFalse(findings_header_probe_passed(missing))
+        mismatched = receipt(header_ids, discovery)
+        mismatched["findings_header_reachability"]["steps"][0]["state"]["active_ids"] = []
+        self.assertFalse(findings_header_probe_passed(mismatched))
+
     def test_manifest_detects_modified_file_and_created_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
