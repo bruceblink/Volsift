@@ -36,16 +36,31 @@ def raw_node(data, ident):
     return matches[0]
 
 
-def active_header_ids(data):
+def header_discovery(data):
+    """保留每一个候选控件的原生启用和几何观察。"""
+    return [dict(id=ident, enabled=raw_node(data, ident).get("enabled"),
+                 bounds=raw_node(data, ident).get("bounds")) for ident in HEADER_IDS]
+
+
+def active_ids_from_discovery(discovery):
+    require(isinstance(discovery, list)
+            and [item.get("id") for item in discovery] == HEADER_IDS,
+            "发现项标题区候选身份或顺序不完整")
     result = []
-    for ident in HEADER_IDS:
-        current = raw_node(data, ident)
+    for current in discovery:
+        ident = current["id"]
         bounds = current.get("bounds")
-        if (current.get("enabled") is True and isinstance(bounds, list)
+        require(type(current.get("enabled")) is bool,
+                "发现项标题区启用状态缺失")
+        if (current["enabled"] is True and isinstance(bounds, list)
                 and len(bounds) == 4 and bounds[2] > 0 and bounds[3] > 0):
             result.append(ident)
     require("findings-search" in result, "发现项搜索输入不可用")
     return result
+
+
+def active_header_ids(data):
+    return active_ids_from_discovery(header_discovery(data))
 
 
 def read_state(data, pid, primary, header_ids=None):
@@ -118,13 +133,28 @@ def findings_header_probe_passed(child):
                 and pid == child["overview_lower_reachability"]["pid"]
                 and primary.startswith("finding-detail-"),
                 "发现项标题区收据来源错误")
-        expected = sequence(primary, probe.get("header_ids", HEADER_IDS))
+        # Historical full-coverage receipts predate dynamic discovery. A
+        # dynamic subset must be tied to all original candidate observations;
+        # the receipt cannot declare a shorter sequence to make itself pass.
+        if "header_ids" in probe:
+            header_ids = active_ids_from_discovery(probe["header_discovery"])
+            require(probe["header_ids"] == header_ids,
+                    "发现项标题区实际候选与收据不一致")
+        else:
+            require("header_discovery" not in probe, "发现项标题区收据缺少候选序列")
+            header_ids = HEADER_IDS
+        expected = sequence(primary, header_ids)
         steps = probe["steps"]
         require(len(steps) == len(expected), "发现项标题区键盘序列不完整")
         initial = steps[0]["state"]
+        require(set(initial["controls"]) == set(header_ids + [primary]),
+                "发现项标题区控制集合不完整")
         reveals = 0
         previous = initial
         for step, target in zip(steps, expected):
+            if "header_ids" in probe:
+                require(step["state"]["active_ids"] == header_ids,
+                        "发现项标题区实际键盘候选不一致")
             validate_step(step, target, initial, pid, percent, primary)
             if previous["controls"][target[1]]["bounds"] != step["state"]["controls"][target[1]]["bounds"]:
                 reveals += 1
@@ -144,6 +174,7 @@ def run_findings_header_probe(command, pid, percent, primary, probe, save):
         last = json.loads(command("reachability-list"))
         discovered = read_state(last, pid, primary)
         header_ids = discovered["active_ids"]
+        probe["header_discovery"] = header_discovery(last)
         probe["header_ids"] = header_ids
         for expected in sequence(primary, header_ids):
             key, ident = expected
