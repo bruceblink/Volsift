@@ -111,3 +111,78 @@ fn current_report_guard_rejects_replaced_roots_and_preserves_cleanup_review() {
     assert!(app.usage_context(next).is_none());
     assert!(app.usage_browser.token().is_none());
 }
+
+#[test]
+fn measured_artifact_navigation_keeps_summary_leaf_and_ordinary_file_distinct() {
+    use diskloom_core::ScanRequest;
+    use diskloom_scanner::{ArtifactScan, ScanControl, scan_artifacts_with_tree};
+    use std::fs;
+
+    // The native acceptance fixture follows the same real scanner contract.
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let project = root.join("project");
+    let secondary = project.join("z-secondary");
+    fs::create_dir_all(project.join("target")).unwrap();
+    fs::create_dir_all(secondary.join("target")).unwrap();
+    fs::write(project.join("Cargo.toml"), "[package]\nname='fixture'\n").unwrap();
+    fs::write(
+        secondary.join("Cargo.toml"),
+        "[package]\nname='secondary'\n",
+    )
+    .unwrap();
+    fs::write(project.join("target/artifact.bin"), vec![b'x'; 8192]).unwrap();
+    fs::write(secondary.join("target/artifact.bin"), vec![b'y'; 1024]).unwrap();
+    fs::write(secondary.join("navigation.bin"), vec![b'z'; 3072]).unwrap();
+    for index in 0..120 {
+        fs::write(root.join(format!("small-{index:03}")), b"x").unwrap();
+    }
+    let tree = scan_artifacts_with_tree(
+        &ScanRequest::new(vec![root]),
+        &ScanControl::new(),
+        TreeLimits::default(),
+        &ArtifactScan::All,
+        |_| {},
+    )
+    .unwrap()
+    .unwrap();
+
+    let mut browser = super::super::usage_browser::UsageBrowser::default();
+    browser.sync(1, &tree, 280.0);
+    let select_down = |browser: &mut super::super::usage_browser::UsageBrowser, name| {
+        assert!(browser.move_selection(&tree, true));
+        let selected = browser.selected().unwrap();
+        assert_eq!(target_name(&tree, selected), name);
+        selected
+    };
+
+    let project = select_down(&mut browser, "project");
+    assert!(browser.activate(&tree, project));
+    let target = select_down(&mut browser, "target");
+    assert!(browser.activate(&tree, target));
+    let summary = browser.focus().unwrap();
+    assert!(tree.node(summary).unwrap().is_artifact_summary());
+    assert_eq!(browser.row_count(), 0);
+    assert!(tree.children(summary).next().is_none());
+    assert!(!browser.move_selection(&tree, true));
+    assert_eq!(browser.selected(), None);
+    assert!(browser.back(&tree));
+
+    select_down(&mut browser, "target");
+    let secondary = select_down(&mut browser, "z-secondary");
+    assert_eq!(browser.selected_page_row(&tree), Some(1));
+    assert!(browser.activate(&tree, secondary));
+    assert!(
+        !tree
+            .node(browser.focus().unwrap())
+            .unwrap()
+            .is_artifact_summary()
+    );
+    let file = select_down(&mut browser, "navigation.bin");
+    assert_eq!(browser.selected_page_row(&tree), Some(0));
+    assert!(matches!(file, Target::Node(id) if tree.node(id).unwrap().kind() == UsageKind::File));
+    assert!(browser.back(&tree));
+    select_down(&mut browser, "target");
+    assert!(browser.back(&tree));
+    assert_eq!(browser.focus(), Some(tree.root_id()));
+}

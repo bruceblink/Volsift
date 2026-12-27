@@ -115,18 +115,24 @@ class DirectoryNavigationTests(unittest.TestCase):
         for key, path, selected in directory_navigation.SEQUENCE:
             # Native geometry model: arrows reveal list, directory switches
             # return to the header. The real helper must supply these bounds.
-            y = -150 if key == "down" else 115
+            summary = path == directory_navigation.SUMMARY_PATH
+            y = -150 if key == "down" and not summary else 115
             height = 45*percent/100
             def control(bounds, label, enabled=True):
                 return dict(bounds=bounds, labels=[label], enabled=enabled)
             s = dict(window=[0, 0, 980, 640], outer=[100, 100, 800, 500],
-                inner=[115, 310 if key == "down" else 680, 760, 266],
+                inner=[115, 310 if key == "down" and not summary else 680, 760, 266],
                 anchor=[115, y, 760, height+24],
                 back=control([115, y, 100, height], "返回上级", bool(path)),
                 selection=control([115, y+height, 300, 24],
                     "键盘未选择" if selected is None else f"键盘已选择：{selected}"),
-                row=control([115, 310 if key == "down" else 680, 750, 48*percent/100],
+                summary=summary, row_ids=[] if summary else ["usage-row-0-0"],
+                row=None if summary else control(
+                    [115, 310 if key == "down" else 680, 750, 48*percent/100],
                     directory_navigation.FIRST_ROWS[path]+" · 8 KiB · 100%"),
+                second=control([115, 310+48*percent/100, 750, 48*percent/100],
+                    directory_navigation.SECOND_ROW+" · 4 KiB") if path == ("project",)
+                    and key == "down" else None,
                 crumbs=[control([225+i*100, y, 95, height], label, i<len(path))
                     for i, label in enumerate([root]+[f"返回目录 {name}" for name in path])])
             steps.append(dict(key=key, path=list(path), selected=selected,
@@ -145,19 +151,19 @@ class DirectoryNavigationTests(unittest.TestCase):
         for percent in (100, 200):
             child = self.receipt(percent)
             steps = child["directory_navigation_reachability"]["steps"]
-            steps[4]["state"]["row"] = None  # Enter reveals header; list is below viewport.
+            steps[9]["state"]["row"] = None  # Normal Enter reveals header; list is below viewport.
             self.assertTrue(directory_navigation.directory_navigation_probe_passed(child))
-            steps[5]["state"]["row"] = None  # Down must reveal the actual file row.
+            steps[10]["state"]["row"] = None  # Down must reveal the actual ordinary file row.
             self.assertFalse(directory_navigation.directory_navigation_probe_passed(child))
 
     def test_missing_visible_row_or_wrong_breadcrumb_rejected(self):
         child = self.receipt(100)
         steps = child["directory_navigation_reachability"]["steps"]
-        steps[4]["state"]["row"] = None
-        steps[4]["state"]["inner"][1] = 550  # List intersects the outer viewport.
+        steps[9]["state"]["row"] = None
+        steps[9]["state"]["inner"][1] = 550  # List intersects the outer viewport.
         self.assertFalse(directory_navigation.directory_navigation_probe_passed(child))
-        steps[4]["state"]["inner"][1] = 680
-        steps[4]["state"]["crumbs"][2]["labels"] = ["返回目录 wrong"]
+        steps[9]["state"]["inner"][1] = 680
+        steps[9]["state"]["crumbs"][2]["labels"] = ["返回目录 wrong"]
         self.assertFalse(directory_navigation.directory_navigation_probe_passed(child))
 
     def test_reject_incomplete_or_false_navigation_evidence(self):
@@ -170,9 +176,15 @@ class DirectoryNavigationTests(unittest.TestCase):
             lambda p: p["steps"][6]["state"]["selection"].update(labels=["键盘已选择：target"]),
             lambda p: p["steps"][2]["state"]["anchor"].__setitem__(1, -100),
             lambda p: p["steps"][4].update(delta=0),
-            lambda p: p["steps"][5]["state"]["row"].update(labels=["other；文件；8 KiB"]),
+            lambda p: p["steps"][10]["state"]["row"].update(labels=["other；文件；8 KiB"]),
             lambda p: p["steps"][7]["state"]["inner"].__setitem__(1, 700),
-            lambda p: p["steps"][8]["state"]["back"].update(enabled=True),
+            lambda p: p["steps"][13]["state"]["back"].update(enabled=True),
+            lambda p: p["steps"][4]["state"].update(summary=False),
+            lambda p: p["steps"][5]["state"].update(row=copy.deepcopy(p["steps"][3]["state"]["row"])),
+            lambda p: p["steps"][5]["state"]["selection"].update(labels=["键盘已选择：artifact.bin"]),
+            lambda p: p["steps"][5]["state"]["row_ids"].append("usage-row-0-2"),
+            lambda p: p["steps"][5]["state"]["inner"].__setitem__(1, 660),
+            lambda p: p["steps"][8]["state"]["second"].update(labels=["wrong；目录 · 4 KiB"]),
         ):
             child = self.receipt(200)
             mutate(child["directory_navigation_reachability"])

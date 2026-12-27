@@ -13,13 +13,22 @@ SEQUENCE = [
     ("enter", ("project",), None),
     ("down", ("project",), "target"),
     ("enter", ("project", "target"), None),
-    ("down", ("project", "target"), "artifact.bin"),
+    # A measured artifact directory is an intentionally summarized leaf.
+    ("down", ("project", "target"), None),
+    ("escape", ("project",), None),
+    ("down", ("project",), "target"),
+    ("down", ("project",), "z-secondary"),
+    ("enter", ("project", "z-secondary"), None),
+    ("down", ("project", "z-secondary"), "navigation.bin"),
     ("escape", ("project",), None),
     ("down", ("project",), "target"),
     ("escape", (), None),
 ]
 FIRST_ROWS = {(): "project；目录", ("project",): "target；目录",
-              ("project", "target"): "artifact.bin；文件"}
+              ("project", "z-secondary"): "navigation.bin；文件"}
+SUMMARY_PATH = ("project", "target")
+SUMMARY_LABEL = "目录空间浏览；开发产物目录汇总，不保留内部明细；Escape 返回"
+SECOND_ROW = "z-secondary；目录"
 
 
 def controls(n):
@@ -42,13 +51,20 @@ def snapshot(data, pid, percent):
     require(1 <= len(crumbs) <= 3, "Unexpected breadcrumb depth")
     crumbs = [node(data, f"usage-crumb-{i}") for i in range(len(crumbs))]
     back = node(data, "usage-back")
+    row_ids = [n["id"] for n in data["nodes"]
+               if (n.get("id") or "").startswith("usage-row-")]
     rows = [n for n in data["nodes"] if n.get("id") == "usage-row-0-0"]
-    require(len(rows) <= 1, "Ambiguous first directory row")
-    require(all(n["role"] == "AXButton" for n in crumbs+[back]+rows)
-            and all(n["enabled"] is True for n in rows), "Wrong directory controls")
+    second = [n for n in data["nodes"] if n.get("id") == "usage-row-0-1"]
+    require(len(rows) <= 1 and len(second) <= 1, "Ambiguous directory row")
+    require(all(n["role"] == "AXButton" for n in crumbs+[back]+rows+second)
+            and all(n["enabled"] is True for n in rows+second), "Wrong directory controls")
     return validate(dict(window=rect(data["window_bounds"]), outer=rect(outer["bounds"]),
                          inner=rect(inner["bounds"]), anchor=rect(anchor["bounds"]),
-                         row=controls(rows[0]) if rows else None, back=controls(back),
+                         row=controls(rows[0]) if rows else None,
+                         second=controls(second[0]) if second else None,
+                         summary=SUMMARY_LABEL in browser["labels"],
+                         row_ids=row_ids,
+                         back=controls(back),
                          selection=controls(node(data, "usage-keyboard-selection")),
                          crumbs=[controls(n) for n in crumbs]), percent)
 
@@ -66,11 +82,18 @@ def validate(s, percent):
     # A header reveal can move the entire list below the outer viewport.
     # AX may omit a wholly clipped row; never accept its absence in view.
     row = s["row"]
-    if row is None:
+    require(type(s["summary"]) is bool, "Missing summary state")
+    if s["summary"]:
+        require(row is None and s["second"] is None and s["row_ids"] == [],
+                "Summary exposed indexed descendants")
+    elif row is None:
         require(inner[1] >= outer[1]+outer[3], "Missing first directory row in view")
     else:
         require(rect(row["bounds"])[3] >= 40*percent/100
                 and row["enabled"] is True, "Invalid first directory row")
+    if s["second"] is not None:
+        require(rect(s["second"]["bounds"])[3] >= 40*percent/100
+                and s["second"]["enabled"] is True, "Invalid second directory row")
     require(s["back"]["enabled"] is (len(s["crumbs"]) > 1)
             and all(c["enabled"] is (i < len(s["crumbs"])-1)
                     for i, c in enumerate(s["crumbs"])), "Wrong breadcrumb enabled states")
@@ -83,15 +106,24 @@ def matches(s, path, selected, root, key):
                    for name, c in zip(path, s["crumbs"][1:]))):
         return False
     row = s["row"]
-    if row is None:
-        if key not in ("enter", "escape"):
-            return False
-    elif not any(label.startswith(FIRST_ROWS[path]+" · ") for label in row["labels"]):
+    if s["summary"] != (path == SUMMARY_PATH):
         return False
+    if not s["summary"]:
+        if row is None:
+            if key not in ("enter", "escape"):
+                return False
+        elif not any(label.startswith(FIRST_ROWS[path]+" · ") for label in row["labels"]):
+            return False
     label = "键盘未选择" if selected is None else f"键盘已选择：{selected}"
     if label not in s["selection"]["labels"]:
         return False
+    if s["summary"]:
+        return contains(s["outer"], s["anchor"])
     if key == "down":
+        if selected == "z-secondary":
+            row = s["second"]
+            if row is None or not any(label.startswith(SECOND_ROW+" · ") for label in row["labels"]):
+                return False
         return (contains(s["outer"], s["inner"]) and contains(s["inner"], row["bounds"])
                 and s["anchor"][1] < s["outer"][1]-1)
     if key in ("enter", "escape"):
@@ -103,7 +135,12 @@ def movement(before, after, key):
     require(before["window"] == after["window"] and before["outer"] == after["outer"],
             "Page viewport changed")
     delta = after["anchor"][1]-before["anchor"][1]
-    if key in ("enter", "escape"):
+    if key == "down" and before["summary"]:
+        require(before == after, "Summary Down must not select or navigate an unindexed file")
+    elif key == "escape" and before["summary"]:
+        require(contains(before["outer"], before["anchor"])
+                and contains(after["outer"], after["anchor"]), "Summary return lost visible header")
+    elif key in ("enter", "escape"):
         require(before["anchor"][1] < before["outer"][1]-1 and delta > 1
                 and contains(after["outer"], after["anchor"]), "No real upward header reveal")
     return delta
