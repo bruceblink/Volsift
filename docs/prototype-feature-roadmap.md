@@ -33,8 +33,10 @@
 - 已识别产物只保留汇总节点。会话内保存已完成统计的大小和时间。旧值仅在同根、同扫描设置下显示，并标为“待核验”。换根、修改扫描设置、启动清理或恢复、失败或取消会清除旧值。读取受限的报告仍允许对已发现的产物重新按项统计，禁止据此清理。
 - `Cache` 等通用候选内存在已识别的开发产物时，仅报告内层产物，避免父候选重复计入。
 - macOS ARM64 和 Linux ARM64 非 root 容器分别使用真实的 10 万个文件验证。快查均枚举 2 项，目录树共 3 个节点。按项统计和完整扫描均得到 400000 字节。两端各有 4 项普通权限扫描器测试通过。Linux 同设备挂载使用模拟边界。Linux 容器使用 `rust:1.100-bookworm`。
-- Windows MSVC x86_64 对 core、scanner、CLI 的 `--all-targets` 交叉检查通过。Windows 原生运行和 Linux 界面尚未验收。macOS 桌面 `cargo +stable test --locked -p diskloom-desktop --lib --quiet` 通过 120 项。回归覆盖快查、单项和完整扫描的状态转换、历史失效及清理复核限制。桌面默认 `--all-targets` 和 `mas-sandbox --lib` 严格 Clippy 通过。
-- macOS 原生交互与真实权限边界仍须按候选验收。Windows、Linux 原生验证分别记录，Windows 真实目录树仍在 S02。未完成验收前保留 S01 为当前阶段。若发现阻塞问题，可停用快查入口并保留原只读扫描和清理安全检查。
+- Windows MSVC x86_64 对 core、scanner、CLI 的 `--all-targets` 交叉检查通过。Windows 原生运行和 Linux 界面尚未验收。Windows 真实目录树仍在 S02。
+- 候选 [717334b](https://github.com/bruceblink/Volsift/commit/717334b00a5835c5f0c52b0ab8563b0223180c7e) 在 macOS ARM64、Rust 1.100.1 上通过工作区格式检查、`--all-targets` 检查、构建、严格 Clippy 和 `cargo test --workspace --locked`。桌面默认测试通过 120 项，`ui-acceptance` 测试通过 122 项，`mas-sandbox --lib` 严格 Clippy 通过。
+- 临时 GPUI `TestAppContext` 无头测试在 980×640 下验证快速检查、两个单项统计按钮的滚动与点击、全范围统计及历史值“待核验”提示。实际字体 32 px 的 200% 文字测试验证了全范围统计。此测试不提供真实窗口验收证据。
+- 同一候选的 [macOS 清理安全工作流](https://github.com/bruceblink/Volsift/actions/runs/52081950781)已通过。[macOS 原生验收工作流](https://github.com/bruceblink/Volsift/actions/runs/52081947756)的原生构建、清理与恢复、系统回收站步骤通过，980×640、200% 文字下的原生焦点检查失败。已调整快速检查按钮的焦点顺序，等待新候选复验。S01 保持验收中。若发现阻塞问题，可停用快查入口并保留原只读扫描和清理安全检查。
 
 ## S02 首次扫描与内存索引
 

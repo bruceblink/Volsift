@@ -38,7 +38,7 @@ impl DiskloomApp {
             .gap(px(12.0))
             .px(px(if side_by_side { 32.0 } else { 24.0 }))
             .py(px(20.0));
-        let heading = self.overview_heading(cx);
+        let heading = self.overview_heading();
         let scan_action = self.scan_action(cx);
         let scan_action = if self.scanning {
             scan_action
@@ -55,17 +55,34 @@ impl DiskloomApp {
                     .flex_1()
                     .min_w(px(0.0))
                     .child(self.directory_picker(cx)),
-            )
-            .child(self.overview_reveal.button(
-                if self.scanning {
-                    "overview-cancel-scan"
-                } else {
-                    "overview-start-scan"
-                },
-                scan_action.min_w(px(168.0)),
-                self.settings.text_scale.is_enlarged(),
-                cx,
-            ));
+            );
+        let scale = self.settings.text_scale.factor();
+        #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+        let actions = actions.child(
+            self.overview_reveal
+                .button(
+                    "overview-quick-scan",
+                    self.quick_scan_button(cx)
+                        .w(px(96.0 + 48.0 * (scale - 1.0))),
+                    self.settings.text_scale.is_enlarged(),
+                    cx,
+                )
+                .flex_shrink_0(),
+        );
+        let actions = actions.child(
+            self.overview_reveal
+                .button(
+                    if self.scanning {
+                        "overview-cancel-scan"
+                    } else {
+                        "overview-start-scan"
+                    },
+                    scan_action.w(px(168.0 + 80.0 * (scale - 1.0))),
+                    self.settings.text_scale.is_enlarged(),
+                    cx,
+                )
+                .flex_shrink_0(),
+        );
 
         let volume_card = v_flex()
             .id("overview-volume-summary")
@@ -150,7 +167,7 @@ impl DiskloomApp {
             .into_any_element()
     }
 
-    fn overview_heading(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn overview_heading(&self) -> AnyElement {
         let heading = h_flex().w_full().min_w(px(0.0)).items_start().gap(px(16.0));
         let heading = if self.settings.text_scale.is_enlarged() {
             heading.flex_wrap()
@@ -176,15 +193,6 @@ impl DiskloomApp {
                         "快速检查跳过开发产物内部。要统计全部目录或准备清理，请开始只读扫描。",
                     )),
             );
-        #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-        let heading = heading.child(self.overview_reveal.button(
-            "overview-quick-scan",
-            self.quick_scan_button(cx),
-            self.settings.text_scale.is_enlarged(),
-            cx,
-        ));
-        #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
-        let _ = cx;
         heading
             .child(super::render::safety_badge(self))
             .into_any_element()
@@ -397,23 +405,25 @@ impl DiskloomApp {
         if let Some(path) = path_text {
             let label = path.copy_label();
             row = row.child(
-                self.overview_reveal.button(
-                    "overview-copy-root-path",
-                    Button::new("overview-copy-root-path")
-                        .accessibility_id("overview-copy-root-path")
-                        .ghost()
-                        .h(super::visual::control_height(40.0))
-                        .w(super::visual::control_height(40.0))
-                        .justify_center()
-                        .icon(IconName::Copy)
-                        .accessibility_label(label)
-                        .tooltip(label)
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(path.text.clone()))
-                        }),
-                    in_scroll,
-                    cx,
-                ),
+                self.overview_reveal
+                    .button(
+                        "overview-copy-root-path",
+                        Button::new("overview-copy-root-path")
+                            .accessibility_id("overview-copy-root-path")
+                            .ghost()
+                            .h(super::visual::control_height(40.0))
+                            .w(super::visual::control_height(40.0))
+                            .justify_center()
+                            .icon(IconName::Copy)
+                            .accessibility_label(label)
+                            .tooltip(label)
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(path.text.clone()))
+                            }),
+                        in_scroll,
+                        cx,
+                    )
+                    .flex_shrink_0(),
             );
         }
         row.into_any_element()

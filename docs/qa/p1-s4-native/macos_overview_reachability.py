@@ -10,7 +10,8 @@ VIEWPORT = "overview-scroll-viewport"
 START = "usage-back"
 HEADING = "overview-heading"
 BOTTOM = "overview-scan-report"
-CONTROLS = ("overview-choose-directory", "overview-copy-root-path", "overview-start-scan")
+CONTROLS = ("overview-choose-directory", "overview-copy-root-path",
+            "overview-quick-scan", "overview-start-scan")
 MAX_STEPS = 24
 
 
