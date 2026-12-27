@@ -34,6 +34,6 @@ cargo test --workspace --locked
 
 ## 历史资料
 
-固定提交 [df788c5](https://github.com/bruceblink/Volsift/tree/df788c5d638b045097a00e433542dc8daac23c35) 保留旧版路线和已移除的展示资料。可回查[旧路线](https://github.com/bruceblink/Volsift/blob/df788c5d638b045097a00e433542dc8daac23c35/docs/prototype-feature-roadmap.md)、[旧截图与说明](https://github.com/bruceblink/Volsift/tree/df788c5d638b045097a00e433542dc8daac23c35/docs/screenshots)、[早期方向图](https://github.com/bruceblink/Volsift/blob/df788c5d638b045097a00e433542dc8daac23c35/docs/design/diskloom-ui-direction-01.png)、[旧概览对照](https://github.com/bruceblink/Volsift/blob/df788c5d638b045097a00e433542dc8daac23c35/docs/qa/2026-12-05-overview-visual-alignment.md)和[旧清理执行记录](https://github.com/bruceblink/Volsift/blob/df788c5d638b045097a00e433542dc8daac23c35/docs/qa/2026-12-05-cleanup-execution.md)。
+旧版路线和展示资料保留在固定提交 [df788c5](https://github.com/bruceblink/Volsift/tree/df788c5d638b045097a00e433542dc8daac23c35)。历史观察记录中的截图和原型相对路径可在该提交的 [docs/qa](https://github.com/bruceblink/Volsift/tree/df788c5d638b045097a00e433542dc8daac23c35/docs/qa) 下回查。历史观察记录保留当时的证据。
 
-早期验收文件中的 prototype 字段及图片路径记录当时的观察结果，保留原文件不改。当前视觉参考为[概览样式图](docs/design/diskloom-ui-overview-2026-12-05.png)。历史截图和旧流程不能作为当前功能通过的证据。
+当前视觉参考为[概览样式图](docs/design/diskloom-ui-overview-2026-12-05.png)。历史截图和旧流程不能作为当前功能通过的证据。
