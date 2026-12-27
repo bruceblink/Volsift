@@ -37,7 +37,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             cx.set_window_appearance(Some(gpui_kit::WindowAppearance::Dark));
             configure_theme(cx);
-            let bounds = Bounds::centered(None, size(px(1320.0), px(850.0)), cx);
+            let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
             // Only the explicit real-scan acceptance build may request a
             // matrix size beyond the host's default centered-window clamp.
             // The actual native resize result, not this request, is tested.
