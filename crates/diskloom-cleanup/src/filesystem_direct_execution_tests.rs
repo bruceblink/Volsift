@@ -5,6 +5,10 @@ use crate::access::{
 };
 use std::{cell::Cell, rc::Rc};
 
+#[cfg(target_os = "macos")]
+#[path = "filesystem_cargo_temp_execution_tests.rs"]
+mod cargo_tests;
+
 struct Lease {
     evidence: ScopeEvidence,
     active: Rc<Cell<usize>>,

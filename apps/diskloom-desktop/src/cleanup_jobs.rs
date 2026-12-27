@@ -18,7 +18,7 @@ use super::{
 impl DiskloomApp {
     pub(super) fn direct_action_available(&self) -> bool {
         #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
-        if self.background_blocks_work() {
+        if self.background_blocks_work() || self.cargo_temp.discovering() {
             return false;
         }
         !cfg!(feature = "ui-acceptance")

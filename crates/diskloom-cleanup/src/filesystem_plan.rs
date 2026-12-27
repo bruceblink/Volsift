@@ -14,12 +14,13 @@ use diskloom_core::{
     cleanup::{CleanupDestination, CleanupPlan},
 };
 use diskloom_rules::classify_directory;
-use rustix::fs::{self, AtFlags, Dir, FileType, Stat};
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    ffi::OsStr,
-    os::unix::ffi::OsStrExt,
-    path::{Path, PathBuf},
+use rustix::fs::FileType;
+use std::{ffi::OsStr, path::Path};
+
+#[path = "filesystem_plan_inventory.rs"]
+mod inventory_data;
+use inventory_data::{
+    Budget, EntryObservation, Identities, Inventory, Walker, inventory, object_key, observe_entry,
 };
 
 const MAX_PINNED_DIRS: usize = 512;
@@ -102,6 +103,15 @@ pub enum PlanPreflightError {
     /// Rule metadata or an actual regular project marker no longer matches.
     #[error("cleanup rule or project marker changed")]
     RuleChanged,
+    /// Cargo may hard-link outputs across cache directories. Quarantine
+    /// restoration cannot safely establish the other names of those files.
+    #[cfg(target_os = "macos")]
+    #[error("临时 Cargo 缓存包含硬链接，请单独使用系统废纸篓")]
+    LinkedCargoCache,
+    /// The Cargo root or its idle state could not be verified.
+    #[cfg(target_os = "macos")]
+    #[error("临时 Cargo 缓存正在使用、近期变化或无法核验，请稍后重新扫描")]
+    CargoCacheUnavailable,
     /// Observed logical bytes or entry count differ from the frozen finding.
     #[error("candidate statistics changed; rescan and review required")]
     StatisticsChanged,
@@ -121,135 +131,18 @@ fn cancelled(token: &CancellationToken) -> Result<(), PlanPreflightError> {
     }
 }
 
-struct Budget {
-    limits: PlanLimits,
-    pinned: usize,
-    entries: usize,
-    bytes: usize,
-}
-
-impl Budget {
-    fn new(limits: PlanLimits) -> Self {
-        Self {
-            limits,
-            pinned: 0,
-            entries: 0,
-            bytes: 0,
-        }
-    }
-
-    fn charge(value: &mut usize, amount: usize, max: usize) -> Result<(), PlanPreflightError> {
-        *value = value
-            .checked_add(amount)
-            .filter(|&next| next <= max)
-            .ok_or(PlanPreflightError::Budget)?;
-        Ok(())
-    }
-
-    fn pin(&mut self, count: usize) -> Result<(), PlanPreflightError> {
-        Self::charge(&mut self.pinned, count, self.limits.pinned_dirs)
-    }
-
-    fn path(&mut self, path: &Path) -> Result<(), PlanPreflightError> {
-        Self::charge(
-            &mut self.bytes,
-            path.as_os_str().as_bytes().len(),
-            self.limits.path_bytes,
-        )
-    }
-
-    fn entry(&mut self, path: &Path, depth: usize) -> Result<(), PlanPreflightError> {
-        if depth > self.limits.depth {
-            return Err(PlanPreflightError::Budget);
-        }
-        Self::charge(&mut self.entries, 1, self.limits.entries)?;
-        self.path(path)
-    }
-}
-
-type ObjectKey = (u64, u64);
-
-fn object_key(identity: &Identity) -> ObjectKey {
-    (identity.device, identity.inode)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct EntryObservation {
-    key: ObjectKey,
-    kind: FileType,
-    size: u64,
-    mode: u32,
-    links: u64,
-    modified: (i64, i64),
-    changed: (i64, i64),
-}
-
-impl EntryObservation {
-    #[allow(
-        clippy::unnecessary_cast,
-        reason = "stat field widths differ on macOS and Linux"
-    )]
-    fn from_stat(stat: &Stat) -> Result<Self, PlanPreflightError> {
-        if stat.st_ino == 0 || stat.st_nlink == 0 {
-            return Err(PlanPreflightError::ObservationChanged);
-        }
-        Ok(Self {
-            key: (stat.st_dev as u64, stat.st_ino as u64),
-            kind: FileType::from_raw_mode(stat.st_mode),
-            size: u64::try_from(stat.st_size)
-                .map_err(|_| PlanPreflightError::ObservationChanged)?,
-            mode: stat.st_mode as u32,
-            links: stat.st_nlink as u64,
-            modified: (stat.st_mtime as i64, stat.st_mtime_nsec as i64),
-            changed: (stat.st_ctime as i64, stat.st_ctime_nsec as i64),
-        })
-    }
-}
-
-fn observe_entry(
-    parent: &PinnedDir,
-    name: &OsStr,
-    root: &Identity,
-) -> Result<Option<EntryObservation>, PlanPreflightError> {
-    let stat = match fs::statat(&parent.file, name, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(stat) => stat,
-        Err(rustix::io::Errno::NOENT) => return Ok(None),
-        Err(error) => return Err(FilesystemError::Inspect(error).into()),
-    };
-    let observed = EntryObservation::from_stat(&stat)?;
-    if observed.key.0 != root.device {
-        return Err(FilesystemError::MountBoundary.into());
-    }
-    #[cfg(target_os = "linux")]
-    {
-        // A statx mount ID also detects a same-device bind-mounted regular
-        // file; a device comparison alone cannot do that.
-        use rustix::fs::StatxFlags;
-        let required = StatxFlags::MNT_ID | StatxFlags::INO | StatxFlags::TYPE;
-        let x = fs::statx(&parent.file, name, AtFlags::SYMLINK_NOFOLLOW, required)
-            .map_err(|_| FilesystemError::MountIdentityUnavailable)?;
-        if x.stx_mask & required.bits() != required.bits() || x.stx_mnt_id == 0 {
-            return Err(FilesystemError::MountIdentityUnavailable.into());
-        }
-        if x.stx_mnt_id != root.mount {
-            return Err(FilesystemError::MountBoundary.into());
-        }
-        if x.stx_ino != observed.key.1
-            || fs::makedev(x.stx_dev_major, x.stx_dev_minor) != observed.key.0
-            || FileType::from_raw_mode(u32::from(x.stx_mode)) != observed.kind
-        {
-            return Err(PlanPreflightError::ObservationChanged);
-        }
-    }
-    Ok(Some(observed))
-}
-
 fn rule_evidence(
     parent: &PinnedDir,
     finding: &Finding,
     root: &Identity,
     cancellation: &CancellationToken,
 ) -> Result<Vec<(&'static str, EntryObservation)>, PlanPreflightError> {
+    #[cfg(target_os = "macos")]
+    if finding.rule_id == "rust.temp_cache" {
+        let evidence = cargo_temp::evidence(parent, &finding.path, root, cancellation)?;
+        cargo_temp::check_finding(finding)?;
+        return Ok(evidence);
+    }
     let mut evidence = Vec::new();
     let mut names = Vec::new();
     for marker in PROJECT_MARKERS {
@@ -272,166 +165,6 @@ fn rule_evidence(
         return Err(PlanPreflightError::RuleChanged);
     }
     Ok(evidence)
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct Inventory {
-    entries: BTreeMap<PathBuf, EntryObservation>,
-    logical_bytes: u64,
-}
-
-#[derive(Default)]
-struct Identities {
-    directories: HashSet<ObjectKey>,
-    // Owner is the original selected finding index. Within a candidate,
-    // hard links are counted once; between candidates, reject the alias.
-    files: HashMap<ObjectKey, usize>,
-}
-
-impl Identities {
-    fn protect_roots(source: &AbsoluteChain, quarantine: &AbsoluteChain) -> Self {
-        Self {
-            directories: source
-                .dirs
-                .iter()
-                .chain(&quarantine.dirs)
-                .map(|dir| object_key(&dir.identity))
-                .collect(),
-            files: HashMap::new(),
-        }
-    }
-
-    fn directory(&mut self, key: ObjectKey) -> Result<(), PlanPreflightError> {
-        if !self.directories.insert(key) {
-            return Err(PlanPreflightError::OverlappingIdentity);
-        }
-        Ok(())
-    }
-
-    fn file(&mut self, key: ObjectKey, owner: usize) -> Result<bool, PlanPreflightError> {
-        match self.files.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(owner);
-                Ok(true)
-            }
-            std::collections::hash_map::Entry::Occupied(entry) if *entry.get() == owner => {
-                Ok(false)
-            }
-            _ => Err(PlanPreflightError::OverlappingIdentity),
-        }
-    }
-}
-
-struct Walker<'a> {
-    budget: &'a mut Budget,
-    identities: &'a mut Identities,
-    root: &'a Identity,
-    owner: usize,
-    cancellation: &'a CancellationToken,
-    inventory: Inventory,
-}
-
-impl Walker<'_> {
-    fn walk(
-        &mut self,
-        dir: &PinnedDir,
-        path: &mut PathBuf,
-        depth: usize,
-    ) -> Result<(), PlanPreflightError> {
-        cancelled(self.cancellation)?;
-        if !dir.identity.same_mount(self.root) {
-            return Err(FilesystemError::MountBoundary.into());
-        }
-        self.identities.directory(object_key(&dir.identity))?;
-        let before = CandidateStamp::read(&dir.file)?;
-        let mut stream = Dir::read_from(&dir.file).map_err(FilesystemError::Inspect)?;
-        while let Some(entry) = stream.read() {
-            cancelled(self.cancellation)?;
-            let entry = entry.map_err(FilesystemError::Inspect)?;
-            let name = entry.file_name().to_bytes();
-            if name == b"." || name == b".." {
-                continue;
-            }
-            // A directory stream supplies one native basename; never
-            // interpret it as an absolute path or a path containing separators.
-            if name.is_empty() || name.contains(&b'/') {
-                return Err(FilesystemError::InvalidPath.into());
-            }
-            let name = OsStr::from_bytes(name);
-            path.push(name);
-            let child_depth = depth + 1;
-            self.budget.entry(path, child_depth)?;
-            let observed = observe_entry(dir, name, self.root)?
-                .ok_or(PlanPreflightError::ObservationChanged)?;
-            match observed.kind {
-                FileType::Directory => {
-                    let child = dir.open_child(name)?;
-                    if object_key(&child.identity) != observed.key
-                        || EntryObservation::from_stat(
-                            &fs::fstat(&child.file).map_err(FilesystemError::Inspect)?,
-                        )? != observed
-                    {
-                        return Err(PlanPreflightError::ObservationChanged);
-                    }
-                    self.walk(&child, path, child_depth)?;
-                }
-                FileType::RegularFile => {
-                    if self.identities.file(observed.key, self.owner)? {
-                        self.inventory.logical_bytes = self
-                            .inventory
-                            .logical_bytes
-                            .checked_add(observed.size)
-                            .ok_or(PlanPreflightError::Budget)?;
-                    }
-                }
-                // The first plan-wide increment deliberately rejects all
-                // links/special entries rather than inferring safe move semantics.
-                _ => return Err(PlanPreflightError::UnsupportedObject),
-            }
-            if self
-                .inventory
-                .entries
-                .insert(path.clone(), observed)
-                .is_some()
-            {
-                return Err(PlanPreflightError::ObservationChanged);
-            }
-            path.pop();
-        }
-        if CandidateStamp::read(&dir.file)? != before {
-            return Err(PlanPreflightError::ObservationChanged);
-        }
-        cancelled(self.cancellation)
-    }
-}
-
-fn inventory(
-    candidate: &PinnedDir,
-    finding: &Finding,
-    source_index: usize,
-    root: &Identity,
-    budget: &mut Budget,
-    identities: &mut Identities,
-    cancellation: &CancellationToken,
-) -> Result<Inventory, PlanPreflightError> {
-    let mut walker = Walker {
-        budget,
-        identities,
-        root,
-        owner: source_index,
-        cancellation,
-        inventory: Inventory {
-            entries: BTreeMap::new(),
-            logical_bytes: 0,
-        },
-    };
-    walker.walk(candidate, &mut PathBuf::new(), 0)?;
-    if walker.inventory.logical_bytes != finding.bytes
-        || walker.inventory.entries.len() as u64 != finding.item_count
-    {
-        return Err(PlanPreflightError::StatisticsChanged);
-    }
-    Ok(walker.inventory)
 }
 
 struct Candidate {
@@ -550,6 +283,11 @@ impl PreparedCleanupPlan {
                 &mut identities,
                 cancellation,
             )?;
+            #[cfg(target_os = "macos")]
+            if destination == CleanupDestination::Quarantine && finding.rule_id == "rust.temp_cache"
+            {
+                cargo_temp::check_quarantine(&inventory)?;
+            }
             if CandidateStamp::read(&leaf.file)? != stamp {
                 return Err(PlanPreflightError::ObservationChanged);
             }
@@ -653,6 +391,10 @@ impl PreparedCleanupPlan {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[path = "filesystem_cargo_temp.rs"]
+mod cargo_temp;
+
 #[path = "filesystem_journal.rs"]
 mod journal;
 pub use journal::{
@@ -674,3 +416,7 @@ pub use journal::{SystemTrashBackend, SystemTrashContext, SystemTrashError, Syst
 #[cfg(test)]
 #[path = "filesystem_plan_tests.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "filesystem_cargo_temp_tests.rs"]
+mod cargo_temp_tests;

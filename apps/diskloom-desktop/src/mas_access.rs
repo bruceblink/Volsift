@@ -507,7 +507,7 @@ impl DiskloomApp {
         self.reset_report();
         let token = self.usage_snapshot.token();
         self.scanning = true;
-        self.begin_scan_task(limits.max_depth, limits.max_entries);
+        self.begin_scan_task(limits.max_depth, limits.max_entries, limits.include_hidden);
         self.start_scan_clock(cx);
         self.status = "正在恢复并验证目录授权".to_owned();
         self.mas.notice = "正在验证安全书签；等待访问租约。".to_owned();

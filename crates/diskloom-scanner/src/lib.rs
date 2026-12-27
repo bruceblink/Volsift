@@ -1,6 +1,7 @@
 //! Volsift 的受控只读扫描器。
 //!
-//! 扫描只读取文件元数据。它默认不跟随符号链接，不读取文件内容，不修改文件，
+//! 普通扫描只读取文件元数据，不跟随符号链接。macOS 临时 Cargo 专用扫描
+//! 还读取有界的 Cargo 标记头，并检查其他进程的文件占用。所有扫描均只读，
 //! 并通过目录深度与目录项上限控制资源使用。
 
 use std::{
@@ -29,6 +30,10 @@ mod usage_capture;
 pub use artifact_scan::ArtifactScan;
 use usage_capture::Capture;
 
+/// Explicit scanning of temporary Cargo build caches on macOS.
+#[cfg(target_os = "macos")]
+pub mod cargo_temp;
+
 const PROGRESS_INTERVAL: u64 = 128;
 
 /// 扫描失败的入口错误。
@@ -40,6 +45,10 @@ pub enum ScanError {
     /// 根目录不是目录。
     #[error("扫描根目录不是目录：{0}")]
     RootNotDirectory(PathBuf),
+    /// 临时 Cargo 根缺少必要证据，或请求包含多个根。
+    #[cfg(target_os = "macos")]
+    #[error("请选择一个有效的临时 Cargo 根")]
+    InvalidCargoTempRoot,
 }
 
 /// 可取消的扫描控制器。

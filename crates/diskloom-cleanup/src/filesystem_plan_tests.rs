@@ -4,6 +4,7 @@ use diskloom_scanner::{ScanControl, scan};
 use std::{
     fs as stdfs,
     os::unix::fs::{PermissionsExt, symlink},
+    path::PathBuf,
 };
 
 struct Fixture {

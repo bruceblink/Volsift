@@ -17,6 +17,12 @@ mod artifact_ui;
 mod background_scan;
 #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
 mod background_settings;
+#[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+mod cargo_temp;
+#[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+mod cargo_temp_tasks;
+#[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+mod cargo_temp_ui;
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),
     not(feature = "mas-sandbox")
@@ -116,6 +122,8 @@ fn confidence_label(confidence: Confidence) -> &'static str {
 /// Volsift 的桌面状态和界面。
 pub struct DiskloomApp {
     #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+    cargo_temp: cargo_temp::CargoTempState,
+    #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
     background_scan: background_scan::BackgroundScan,
     acceptance_fixture: bool,
     acceptance_real_scan: bool,
@@ -183,6 +191,8 @@ impl DiskloomApp {
     pub fn new() -> Self {
         let findings_reveal = settings_reveal::PageReveal::default();
         let app = Self {
+            #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+            cargo_temp: cargo_temp::CargoTempState::default(),
             #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
             background_scan: background_scan::BackgroundScan::default(),
             acceptance_fixture: false,
@@ -283,7 +293,7 @@ impl DiskloomApp {
             && !self.cleanup_execution.running
             && !self.settings.busy;
         #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
-        let idle = idle && !self.background_blocks_work();
+        let idle = idle && !self.background_blocks_work() && !self.cargo_temp.discovering();
         #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
         {
             idle && self.mas.can_choose()
@@ -309,12 +319,27 @@ impl DiskloomApp {
     /// 新的扫描范围必须同时使旧报告和清理预览失效。
     #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     fn select_root(&mut self, path: PathBuf) {
-        if self.scanning || self.cleanup_execution.running || self.root_path.as_ref() == Some(&path)
-        {
+        if self.scanning || self.cleanup_execution.running {
             return;
         }
         #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
-        self.invalidate_background_scan();
+        if self.cargo_temp.discovering() {
+            return;
+        }
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        let changing_mode = self.cargo_temp.has_selection();
+        #[cfg(not(all(target_os = "macos", not(feature = "mas-sandbox"))))]
+        let changing_mode = false;
+        if self.root_path.as_ref() == Some(&path) && !changing_mode {
+            return;
+        }
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        {
+            if let Some(destination) = self.cargo_temp.clear_selected() {
+                self.set_cleanup_destination(destination);
+            }
+            self.invalidate_background_scan();
+        }
         self.selected_volume = volume_for_path(&self.volumes, &path);
         self.invalidate_artifact_history();
         self.root_path = Some(path);

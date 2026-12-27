@@ -669,6 +669,11 @@ mod execution {
         use diskloom_scanner::{ScanControl, scan};
         use std::{fs, os::unix::fs::MetadataExt};
 
+        #[cfg(target_os = "macos")]
+        mod cargo_tests {
+            include!("filesystem_cargo_temp_trash_tests.rs");
+        }
+
         struct Fixture {
             _temp: tempfile::TempDir,
             home: PathBuf,
@@ -966,6 +971,7 @@ mod execution {
             println!(
                 "native_system_trash_verified: operation={id} inode={inode} source_absent=true content_match=true"
             );
+            cargo_tests::native();
         }
     }
 }
