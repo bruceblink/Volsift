@@ -90,7 +90,10 @@ impl DiskloomApp {
             .min_h(px(0.0))
             .gap(px(12.0));
         #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
-        {
+        let cargo_placement =
+            super::cargo_temp::CargoTempPlacement::for_report(self.usage_snapshot().is_some());
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        if cargo_placement == super::cargo_temp::CargoTempPlacement::BeforeReport {
             scroll = scroll.child(self.cargo_temp_controls(cx));
             if self.cargo_temp.open {
                 scroll = scroll.child(self.cargo_temp_panel(cx));
@@ -108,8 +111,15 @@ impl DiskloomApp {
         };
         scroll = scroll
             .child(self.finding_list(&overview.top_indices, side_by_side, cx))
-            .child(candidate_legend(&overview))
-            .child(self.scan_report());
+            .child(candidate_legend(&overview));
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        if cargo_placement == super::cargo_temp::CargoTempPlacement::AfterReport {
+            scroll = scroll.child(self.cargo_temp_controls(cx));
+            if self.cargo_temp.open {
+                scroll = scroll.child(self.cargo_temp_panel(cx));
+            }
+        }
+        scroll = scroll.child(self.scan_report());
         if self.settings.text_scale.is_enlarged() {
             let content = v_flex()
                 .w_full()
