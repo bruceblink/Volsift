@@ -141,6 +141,25 @@ class DirectoryNavigationTests(unittest.TestCase):
         for percent in (100, 200):
             self.assertTrue(directory_navigation.directory_navigation_probe_passed(self.receipt(percent)))
 
+    def test_clipped_header_transition_requires_next_real_row(self):
+        for percent in (100, 200):
+            child = self.receipt(percent)
+            steps = child["directory_navigation_reachability"]["steps"]
+            steps[4]["state"]["row"] = None  # Enter reveals header; list is below viewport.
+            self.assertTrue(directory_navigation.directory_navigation_probe_passed(child))
+            steps[5]["state"]["row"] = None  # Down must reveal the actual file row.
+            self.assertFalse(directory_navigation.directory_navigation_probe_passed(child))
+
+    def test_missing_visible_row_or_wrong_breadcrumb_rejected(self):
+        child = self.receipt(100)
+        steps = child["directory_navigation_reachability"]["steps"]
+        steps[4]["state"]["row"] = None
+        steps[4]["state"]["inner"][1] = 550  # List intersects the outer viewport.
+        self.assertFalse(directory_navigation.directory_navigation_probe_passed(child))
+        steps[4]["state"]["inner"][1] = 680
+        steps[4]["state"]["crumbs"][2]["labels"] = ["返回目录 wrong"]
+        self.assertFalse(directory_navigation.directory_navigation_probe_passed(child))
+
     def test_reject_incomplete_or_false_navigation_evidence(self):
         for mutate in (
             lambda p: p["steps"].pop(),
