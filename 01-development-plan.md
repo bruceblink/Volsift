@@ -1,72 +1,39 @@
-# Volsift 开发计划
+# Volsift 开发入口
 
-## 术语和命名规则
+功能顺序、当前状态和逐项验收只在[三平台统一开发路线](docs/prototype-feature-roadmap.md)维护。当前阶段及其完成条件以该文件为准。
 
-- **扫描器（scanner）**：读取用户选择目录的文件元数据，负责遍历、资源上限、取消和警告；不删除文件。
-- **规则层（rules）**：根据目录名和项目标记识别候选目录；不读取文件内容，不访问 GUI。
-- **桌面适配层（desktop adapter）**：连接 GPUI Kit 原生窗口和扫描服务；不直接操作文件系统。
-- **清理执行器（cleanup executor）**：未来负责二次确认、回收站和审计；当前版本不提供此组件。
+- [界面设计](DESIGN.md)说明窗口、视觉和交互。
+- [架构与安全](02-architecture-and-security.md)说明组件职责、扫描范围和清理边界。
+- [Release 发布规范](docs/release-policy.md)说明发行条件。[部署手册](docs/deployment.md)说明 macOS 构建与部署。
 
-## 阶段 0：已完成的初始化
+## 当前基线
 
-- 建立 `/Users/bruceblink/Project/diskloom` 独立 Cargo workspace。
-- 使用 GPUI Kit `~1.1.0`（锁定 1.1.0），使用默认官方 GPUI 0.3.0 后端和组件库；构建工具链为 Rust 1.100.0；升级后必须通过现有 macOS 原生交互和清理契约门禁。
-- 建立核心、规则、扫描器、CLI 和桌面启动壳的职责边界。
-- 完成规则单元测试、合成目录扫描测试和 CLI JSON 输出。
+工作区版本为 0.1.1，属于开发版本。GPUI Kit 锁定 1.1.0，使用 GPUI 0.3.0 后端和组件库。Rust 最低版本以工作区的 rust-version 为准，目前为 1.100。实际编译前检查本机工具链。
 
-验收条件：工作区元数据可解析，格式化、编译、Clippy 和测试通过；扫描测试确认文件未被修改。
+macOS、Windows、Linux 均为正式产品目标。现有 macOS ARM64 是日常 CI 平台，Windows 和 Linux 的平台测试按现有工作流手动选择。三端原生功能、安全与窗口验收分别记录，不把交叉编译或跳过的检查记为通过。已知共享正确性、可达性和清理安全问题须在对应阶段解决。
 
-## 阶段 1：只读扫描 MVP
+现有扫描使用普通用户权限，只读元数据，不跟随链接。macOS 和 Linux 已接入同卷隔离与恢复，macOS 另有单项同卷系统回收站。Windows 已有卷容量和候选预览，尚无真实目录树和写入能力。后台与菜单能力在 macOS 已有部分本机证据，剩余范围见统一路线。历史沙箱配置仅保留只读兼容能力。
 
-1. 已增加用户选择目录和卷选择的 GPUI Kit 交互。
-2. 已让扫描器通过 GPUI 后台执行器和有界事件通道运行，避免阻塞界面。
-3. 增加 macOS 用户缓存、Xcode DerivedData 和常见开发工具目录的规则说明。
-4. 增加 Windows `%LOCALAPPDATA%`、临时目录和 Linux `$XDG_CACHE_HOME` 的显式目录发现。
-5. 为 Unicode 路径、权限错误、长路径、符号链接和取消操作增加验收场景。
+## 开发与验证
 
-验收条件：扫描过程可取消；只展示可解释结果；不读取文件内容；不执行写入、删除或提权。
+开始前检查分支、工作树和远端，阅读统一路线的当前阶段。先为明确行为和缺陷建立回归测试，再实现本阶段范围。运行工具链检查和基础验证。
 
-## 阶段 1A：macOS 沙箱目录授权（历史兼容配置，非主线）
+~~~bash
+rustup run stable rustc -Vv
+cargo -V
+cargo fmt --all -- --check
+cargo check --workspace --all-targets --locked
+cargo build --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+~~~
 
-- 授权核心、私有目录记录、世代与独占扫描租约；原生 AppKit/Foundation 书签桥及 GPUI 授权列表。
-- macOS 沙箱编译配置（现有特性名 mas-sandbox）与默认扫描入口隔离；选择、手动恢复、刷新、取消、重新授权、移除及持久化失败关闭。
-- 最小只读 Entitlement 模板及可选测试包构建入口。设计契约：[macOS 文件访问授权架构与实现](docs/macos-file-access.md)。
-- 在原生 macOS 上独立验证实际沙箱授权、未授权外部目录拒绝、重启、过期、移动、离线卷、撤销、窗口关闭及实际 Entitlement。交叉编译和假后端不能替代这一运行验收，但该验收不阻塞平台无关功能的正常开发。
+按改动补充原生窗口、键盘、权限拒绝、路径边界和清理恢复测试。真实写入测试只使用独立临时目录。记录候选提交、系统和架构、执行命令、结果及未运行项。macOS 日常 CI 不代表 Windows 和 Linux 已验收。具体检查与发行要求仍以仓库工作流及发布规范为准。
 
-## 后续开发原则（2026-12-03）
+安全清理必须独立复核、重新选择所需目录、实时核验并明确确认。禁止覆盖、提权、永久删除或自动清空回收站。失败和结果不确定时停止，保留收据。正式发行须满足精确主线候选、必验 macOS CI、资产完整性及真实 Mac 下载和 Finder 启动回执等要求，不提前创建 Tag。
 
-2026-12-12 项目所有者确认 macOS 为唯一日常必验平台。macOS 相关工程、实际原生交互和清理安全契约仍是必需门槛。Linux 和 Windows 兼容性测试改为具备条件和时间时手动执行，不阻塞 macOS 主线；保留已有测试、代码、历史证据与失败记录，不将延期视为通过。跨平台发现的共享正确性或安全缺陷仍须在合并前解决。以 AGENTS.md 和现行原型路线图的最新调度规则为准。
+## 历史资料
 
+固定提交 [df788c5](https://github.com/bruceblink/Volsift/tree/df788c5d638b045097a00e433542dc8daac23c35) 保留旧版路线和已移除的展示资料。可回查[旧路线](https://github.com/bruceblink/Volsift/blob/df788c5d638b045097a00e433542dc8daac23c35/docs/prototype-feature-roadmap.md)、[旧截图与说明](https://github.com/bruceblink/Volsift/tree/df788c5d638b045097a00e433542dc8daac23c35/docs/screenshots)、[早期方向图](https://github.com/bruceblink/Volsift/blob/df788c5d638b045097a00e433542dc8daac23c35/docs/design/diskloom-ui-direction-01.png)、[旧概览对照](https://github.com/bruceblink/Volsift/blob/df788c5d638b045097a00e433542dc8daac23c35/docs/qa/2026-12-05-overview-visual-alignment.md)和[旧清理执行记录](https://github.com/bruceblink/Volsift/blob/df788c5d638b045097a00e433542dc8daac23c35/docs/qa/2026-12-05-cleanup-execution.md)。
 
-**功能开发顺序与逐页验收清单：** [原型功能开发路线](docs/prototype-feature-roadmap.md)。以该路线的 P1–P7 为当前产品功能主线；下文的安全清理阶段是其中的 P4 技术子阶段，不另立竞争性路线。
-
-2026-12-09 项目所有者确认：Volsift 采用 macOS 独立分发，不上架 Mac App Store。保留现有只读沙箱授权代码及历史验收，不继续推进专用沙箱写授权进程或 XPC。日常 CI 验证默认桌面构建；Developer ID 签名、Hardened Runtime、公证和 DMG 在正式发行阶段验收。
-
-1. 保留只读扫描、清理计划与独立复核。
-2. P4-B1 已有工程契约截至 PR #46 验收；额外物理耐久、外部防回滚和历史回收延期，不再阻塞 P4-B3。
-3. P4-B2 实现普通 OS 权限下的受控清理执行器：双目录选择、明确确认、实时身份和规则检查、原子禁止覆盖移动、持久收据、不确定结果停止、重新确认恢复。
-4. P4-B3 接入 GPUI Kit 并以临时目录完成实际清理/取消/恢复/重新扫描验收。系统回收站单独增量；不提权或回退永久删除。
-
-## 阶段 2：安全清理设计
-
-P4-A 已实现报告内清单一致性评估、冻结计划、规划目标、独立复核与取消、变更失效和有界分页。该复核只记录会话状态，不提供写权限。工程验证与原生 UI 结果按本轮验收记录分别保存；整个 P4 尚未完成。
-
-清理前必须建立独立的清单预览和二次确认。执行时优先使用系统回收站或隔离区，记录原路径、目标位置、规则 ID、用户确认时间和结果。执行后重新扫描，比较估算空间与实际释放空间，并把失败项保留为审计记录。
-
-验收条件：清理器默认关闭；二次确认不能被扫描结果自动触发；任意路径边界、权限和失败行为都有可见结果。
-
-## 延后范围
-
-- Windows 注册表、驱动和系统服务。
-- `/System`、系统级 `/Library`、`%WINDIR%`、`/usr`、`/var` 等系统目录的自动处理。
-- 任何提权清理和自动定时清理。
-- 真实外部服务、云同步和远程上传。
-
-## 回滚边界
-
-当前阶段只创建本地代码和文档。未来清理功能必须保持独立提交；若规则误报，可回滚规则包而不影响 GUI 和扫描器接口。
-
-
-## 2026-12-03 阶段 1 验收进展
-
-Linux 原生窗口的扫描、目录改选、详情、清理预览、长路径和警告场景已按 [验收记录](docs/qa/2026-12-03-ui-acceptance.md) 验证。两套严格 Clippy 已通过（退出码均为 0）。后续仍需验证 macOS/Windows 原生窗口、设计图差异、辅助功能、结果集性能和 macOS 沙箱持久授权。保持只读边界。
+早期验收文件中的 prototype 字段及图片路径记录当时的观察结果，保留原文件不改。当前视觉参考为[概览样式图](docs/design/diskloom-ui-overview-2026-12-05.png)。历史截图和旧流程不能作为当前功能通过的证据。
