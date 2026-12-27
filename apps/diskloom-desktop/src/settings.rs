@@ -15,6 +15,10 @@ const MAX_BYTES: usize = 512 * 1024;
 const MAX_PATH_UNITS: usize = 32_768;
 const VERSION: u32 = 1;
 
+fn is_disabled(value: &bool) -> bool {
+    !*value
+}
+
 pub(super) fn hidden_label(include_hidden: bool) -> &'static str {
     if include_hidden {
         "包含隐藏目录"
@@ -174,6 +178,8 @@ pub(super) struct Preferences {
     // Omit the default so saving unscaled preferences retains the old shape.
     #[serde(default, skip_serializing_if = "TextScale::is_default")]
     pub(super) text_scale_percent: TextScale,
+    #[serde(default, skip_serializing_if = "is_disabled")]
+    pub(super) background_scan_enabled: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -184,6 +190,7 @@ impl Default for Preferences {
             include_hidden: true,
             default_scope: None,
             text_scale_percent: TextScale::default(),
+            background_scan_enabled: false,
         }
     }
 }
@@ -194,6 +201,11 @@ impl Preferences {
             || !(10_000..=1_000_000).contains(&self.max_entries)
         {
             return Err(invalid("unsupported settings version or limits"));
+        }
+        if self.background_scan_enabled && self.default_scope.is_none() {
+            return Err(invalid(
+                "background scanning requires a saved default scope",
+            ));
         }
         if let Some(scope) = &self.default_scope {
             scope.validate()?;
@@ -207,6 +219,7 @@ impl Preferences {
         include_hidden: bool,
         default_scope: Option<SavedScope>,
         text_scale_percent: TextScale,
+        background_scan_enabled: bool,
     ) -> Self {
         Self {
             version: VERSION,
@@ -215,6 +228,7 @@ impl Preferences {
             include_hidden,
             default_scope,
             text_scale_percent,
+            background_scan_enabled,
         }
     }
 
@@ -435,6 +449,8 @@ pub(super) struct SettingsState {
     pub(super) saved: Option<Loaded>,
     pub(super) default_scope: Option<SavedScope>,
     pub(super) text_scale: TextScale,
+    #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+    pub(super) background_enabled: bool,
     pub(super) notice: String,
 }
 impl Default for SettingsState {
@@ -446,6 +462,8 @@ impl Default for SettingsState {
             saved: None,
             default_scope: None,
             text_scale: TextScale::default(),
+            #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+            background_enabled: false,
             notice: "尚未读取本地设置".into(),
         }
     }

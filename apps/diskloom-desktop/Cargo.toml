@@ -11,7 +11,7 @@ default-run = "volsift-desktop"
 
 [features]
 # 仅用于原生窗口验收；正常构建不加载任何合成报告。
-ui-acceptance = []
+ui-acceptance = ["volsift-macos-native/ui-acceptance"]
 # Mac App Store candidate: explicit native bookmark authorization only.
 mas-sandbox = ["dep:diskloom-access", "dep:diskloom-access-macos"]
 
@@ -40,6 +40,7 @@ rustix = { version = "=1.1.6", features = ["process"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 diskloom-access = { path = "../../crates/diskloom-access", optional = true }
 diskloom-access-macos = { path = "../../crates/diskloom-access-macos", optional = true }
+volsift-macos-native = { path = "../../crates/volsift-macos-native" }
 
 [lints]
 workspace = true

@@ -28,7 +28,7 @@ fn activity_detail_line(id: &'static str, text: String) -> impl IntoElement {
         .whitespace_normal()
         .child(selectable_text(format!("{id}-text"), text))
 }
-fn settings_section(title: &'static str) -> gpui_kit::Div {
+pub(super) fn settings_section(title: &'static str) -> gpui_kit::Div {
     v_flex()
         .w_full()
         .min_w(px(0.0))
@@ -50,7 +50,7 @@ fn settings_section(title: &'static str) -> gpui_kit::Div {
 
 /// Preserve the existing native accessibility label and value contract while
 /// giving the visible field name and its current value separate text roles.
-fn settings_value_line(
+pub(super) fn settings_value_line(
     id: &'static str,
     title: &'static str,
     value: String,
@@ -655,6 +655,12 @@ impl DiskloomApp {
             .child(TextRole::Description.element().child("文字大小即时应用；扫描参数用于下一次手动扫描。显式保存后重启保留。重新读取会放弃未保存的设置。默认范围不自动启动扫描。"));
         #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
         let body = body.child(self.authorization_panel(cx));
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        let body = if super::macos_background::enabled() {
+            body.child(self.background_settings(cx))
+        } else {
+            body
+        };
         self.panel(
             "设置",
             "调整文字大小与下一次扫描参数并显式保存。任务运行、目录选择或保存期间不能修改。",

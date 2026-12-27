@@ -278,6 +278,8 @@ impl DiskloomApp {
         if !self.can_start_scan() {
             return None;
         }
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        self.invalidate_background_scan();
         let mut request = ScanRequest::new(vec![self.root_path.clone()?]);
         request.max_depth = self.scan_depth;
         request.max_entries = self.scan_entry_limit;

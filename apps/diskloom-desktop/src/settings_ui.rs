@@ -17,12 +17,17 @@ impl DiskloomApp {
     }
 
     pub(super) fn settings_draft(&self) -> Preferences {
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        let background_enabled = self.settings.background_enabled;
+        #[cfg(not(all(target_os = "macos", not(feature = "mas-sandbox"))))]
+        let background_enabled = false;
         Preferences::draft(
             self.scan_depth,
             self.scan_entry_limit,
             self.include_hidden,
             self.settings.default_scope.clone(),
             self.settings.text_scale,
+            background_enabled,
         )
     }
 
@@ -79,6 +84,8 @@ impl DiskloomApp {
                             this.apply_loaded_preferences(&loaded, cx);
                             this.settings.store = Some(store);
                             this.settings.saved = Some(loaded);
+                            #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+                            this.background_preferences_changed();
                             this.settings.notice = "已读取本地设置；不会自动扫描".into();
                             #[cfg(not(feature = "mas-sandbox"))]
                             if this.root_path.is_none() {
@@ -103,6 +110,11 @@ impl DiskloomApp {
                         Err(error) => {
                             this.settings.saved = None;
                             this.settings.store = None;
+                            #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+                            {
+                                this.invalidate_background_scan();
+                                this.background_preferences_changed();
+                            }
                             this.settings.notice = format!(
                                 "读取设置失败：{error}；仅使用会话参数，修复后显式重新读取"
                             );
@@ -126,6 +138,11 @@ impl DiskloomApp {
         self.include_hidden = loaded.preferences.include_hidden;
         self.settings.default_scope = loaded.preferences.default_scope.clone();
         self.settings.text_scale = loaded.preferences.text_scale_percent;
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        {
+            self.settings.background_enabled = loaded.preferences.background_scan_enabled;
+            self.invalidate_background_scan();
+        }
         apply_text_scale(self.settings.text_scale, cx);
     }
 
@@ -171,6 +188,10 @@ impl DiskloomApp {
     pub(super) fn clear_default_scope(&mut self) {
         if self.settings_editable() && self.settings.saved.is_some() {
             self.settings.default_scope = None;
+            #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+            {
+                self.settings.background_enabled = false;
+            }
             self.settings.notice = "已清除待保存默认范围；不会改变当前报告".into();
         }
     }
@@ -196,8 +217,29 @@ impl DiskloomApp {
                     this.settings.busy = false;
                     match result {
                         Ok(saved) => {
+                            #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+                            let enable_notifications = saved.preferences.background_scan_enabled
+                                && !this.settings.saved.as_ref().is_some_and(|previous| {
+                                    previous.preferences.background_scan_enabled
+                                });
                             this.apply_loaded_preferences(&saved, cx);
                             this.settings.saved = Some(saved);
+                            #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+                            this.background_preferences_changed();
+                            #[cfg(all(
+                                target_os = "macos",
+                                not(feature = "mas-sandbox"),
+                                not(feature = "ui-acceptance")
+                            ))]
+                            if enable_notifications {
+                                super::macos_background::request_notification_permission();
+                            }
+                            #[cfg(all(
+                                target_os = "macos",
+                                not(feature = "mas-sandbox"),
+                                feature = "ui-acceptance"
+                            ))]
+                            let _ = enable_notifications;
                             this.settings.notice =
                                 "设置已保存并回读验证；下次扫描使用当前参数".into();
                         }
@@ -205,6 +247,11 @@ impl DiskloomApp {
                             // The save might have reached atomic replacement.
                             // Never retry against the previous baseline.
                             this.settings.saved = None;
+                            #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+                            {
+                                this.invalidate_background_scan();
+                                this.background_preferences_changed();
+                            }
                             this.settings.notice =
                                 format!("保存未获确认：{error}；请重新读取，不自动重试");
                         }

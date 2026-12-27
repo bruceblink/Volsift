@@ -5,6 +5,7 @@ members = [
     "crates/diskloom-cleanup",
     "crates/diskloom-access",
     "crates/diskloom-access-macos",
+    "crates/volsift-macos-native",
     "crates/diskloom-rules",
     "crates/diskloom-scanner",
     "crates/diskloom-cli",

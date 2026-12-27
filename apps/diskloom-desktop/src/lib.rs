@@ -8,6 +8,10 @@ compile_error!("mas-sandbox cannot be combined with synthetic UI acceptance fixt
 #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]
 mod acceptance;
 mod activity;
+#[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+mod background_scan;
+#[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+mod background_settings;
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),
     not(feature = "mas-sandbox")
@@ -22,6 +26,8 @@ mod detail_focus;
 mod finding_list;
 mod findings_browser;
 mod findings_page;
+#[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+pub mod macos_background;
 #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
 mod mas_access;
 mod overview;
@@ -139,6 +145,8 @@ fn confidence_label(confidence: Confidence) -> &'static str {
 
 /// Volsift 的桌面状态和界面。
 pub struct DiskloomApp {
+    #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+    background_scan: background_scan::BackgroundScan,
     acceptance_fixture: bool,
     acceptance_real_scan: bool,
     acceptance_volume_fixture: bool,
@@ -204,6 +212,8 @@ impl DiskloomApp {
     pub fn new() -> Self {
         let findings_reveal = settings_reveal::PageReveal::default();
         let app = Self {
+            #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+            background_scan: background_scan::BackgroundScan::default(),
             acceptance_fixture: false,
             acceptance_real_scan: false,
             acceptance_volume_fixture: false,
@@ -300,6 +310,8 @@ impl DiskloomApp {
             && !self.choosing_directory
             && !self.cleanup_execution.running
             && !self.settings.busy;
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        let idle = idle && !self.background_blocks_work();
         #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
         {
             idle && self.mas.can_choose()
@@ -329,6 +341,8 @@ impl DiskloomApp {
         {
             return;
         }
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        self.invalidate_background_scan();
         self.selected_volume = volume_for_path(&self.volumes, &path);
         self.root_path = Some(path);
         self.reset_report();
@@ -646,6 +660,12 @@ impl DiskloomApp {
     }
 
     fn update_cleanup_selection(&mut self, index: usize) {
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        if self.background_busy() {
+            self.invalidate_background_scan();
+            self.status = "已请求停止后台扫描，任务退出后可选择清理候选".into();
+            return;
+        }
         if self.cleanup_execution.running || index >= self.findings.len() {
             return;
         }

@@ -351,6 +351,14 @@ pub(super) fn safety_badge(app: &DiskloomApp) -> Div {
 }
 
 fn status_bar(app: &DiskloomApp) -> AnyElement {
+    #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+    let task_status = if app.background_busy() {
+        app.background_status()
+    } else {
+        app.status.as_str()
+    };
+    #[cfg(not(all(target_os = "macos", not(feature = "mas-sandbox"))))]
+    let task_status = app.status.as_str();
     let color = if app.scan_failed || app.cancel_requested {
         warning()
     } else if app.scanning {
@@ -378,7 +386,7 @@ fn status_bar(app: &DiskloomApp) -> AnyElement {
                     .max_h(px(64.0))
                     .whitespace_normal()
                     .text_color(color)
-                    .child(app.status.clone())
+                    .child(task_status.to_owned())
                     .overflow_y_scrollbar()
                     .id("scaled-task-status"),
             )
@@ -414,7 +422,7 @@ fn status_bar(app: &DiskloomApp) -> AnyElement {
                 .min_w(px(0.0))
                 .whitespace_normal()
                 .text_color(color)
-                .child(app.status.clone()),
+                .child(task_status.to_owned()),
         )
         .children((app.entries > 0 || app.warnings > 0).then(|| {
             div().flex_shrink_0().text_color(muted()).child(format!(
