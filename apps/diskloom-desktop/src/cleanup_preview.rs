@@ -28,6 +28,66 @@ impl DiskloomApp {
         if self.cleanup_execution.direct.confirmation.is_some() {
             return self.direct_confirmation_page(cx);
         }
+        if self.summary_report() {
+            let body =
+                v_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap(px(12.0))
+                    .child(
+                        TextRole::Section
+                            .element()
+                            .text_color(warning())
+                            .child("目录汇总仅供浏览"),
+                    )
+                    .child(div().whitespace_normal().text_color(muted()).child(
+                        "清理前须重新完整扫描，选择项目后再独立复核。重新扫描会清除旧选择。",
+                    ));
+            #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+            let body = if self.scanning {
+                body.child(
+                    self.cleanup_preview_button(
+                        "cleanup-cancel-scan",
+                        Button::new("cleanup-cancel-scan")
+                            .accessibility_id("cleanup-cancel-scan")
+                            .secondary()
+                            .label(self.scan_cancel_label())
+                            .disabled(!self.can_request_cancel())
+                            .semantic_click(
+                                self.can_request_cancel(),
+                                cx.listener(|this, _, _, cx| this.cancel_scan(cx)),
+                            ),
+                        true,
+                        cx,
+                    ),
+                )
+            } else {
+                body
+            };
+            #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+            let body = body.children(self.artifact_scope_button(cx).map(|button| {
+                self.cleanup_preview_button("artifact-measure-scope", button, true, cx)
+            }));
+            #[cfg(all(
+                any(target_os = "linux", target_os = "macos"),
+                not(feature = "mas-sandbox")
+            ))]
+            let body = body.child(self.direct_history_panel(cx));
+            let mut controls = v_flex()
+                .flex_shrink_0()
+                .gap(px(8.0))
+                .children(self.cleanup_execution_status());
+            if self.cleanup_execution.running {
+                let button = self.cancel_cleanup_execution_button(cx);
+                controls = controls.child(self.cleanup_preview_button(
+                    "cancel-cleanup-execution",
+                    button,
+                    false,
+                    cx,
+                ));
+            }
+            return self.cleanup_preview_panel(body, controls);
+        }
         if self.cleanup_review.plan.is_some() && !self.cleanup_review.confirmed {
             return self.cleanup_review_page(cx);
         }
@@ -111,8 +171,13 @@ impl DiskloomApp {
                     .child("本会话的清单版本已用尽，请重启应用后重新扫描。"),
             );
         }
-        if let Some(execution_status) = self.cleanup_execution.status_label() {
-            summary = summary.child(
+        summary.children(self.cleanup_execution_status())
+    }
+
+    fn cleanup_execution_status(&self) -> Option<AnyElement> {
+        self.cleanup_execution
+            .status_label()
+            .map(|execution_status| {
                 div()
                     .id("cleanup-execution-status")
                     .role(Role::Label)
@@ -121,10 +186,9 @@ impl DiskloomApp {
                     .aria_value(execution_status.clone())
                     .text_color(warning())
                     .whitespace_normal()
-                    .child(execution_status),
-            );
-        }
-        summary
+                    .child(execution_status)
+                    .into_any_element()
+            })
     }
 
     fn cleanup_preview_filters(
@@ -314,17 +378,7 @@ impl DiskloomApp {
         cx: &mut Context<Self>,
     ) -> Div {
         let execution_control = if self.cleanup_execution.running {
-            Button::new("cancel-cleanup-execution")
-                .accessibility_id("cancel-cleanup-execution")
-                .ghost()
-                .label("取消清理")
-                .semantic_click(
-                    self.cleanup_execution.running,
-                    cx.listener(|this, _, _, cx| {
-                        this.cancel_cleanup_execution();
-                        cx.notify();
-                    }),
-                )
+            self.cancel_cleanup_execution_button(cx)
         } else if self.cleanup_execution.rescan_required {
             Button::new("rescan-after-cleanup")
                 .accessibility_id("rescan-after-cleanup")
@@ -422,5 +476,23 @@ impl DiskloomApp {
                     .child(execution_control),
             )
             .child(self.cleanup_pagination(cx))
+    }
+
+    fn cancel_cleanup_execution_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("cancel-cleanup-execution")
+            .accessibility_id("cancel-cleanup-execution")
+            .ghost()
+            .label(if self.summary_report() {
+                "取消当前收据或恢复任务"
+            } else {
+                "取消清理"
+            })
+            .semantic_click(
+                self.cleanup_execution.running,
+                cx.listener(|this, _, _, cx| {
+                    this.cancel_cleanup_execution();
+                    cx.notify();
+                }),
+            )
     }
 }

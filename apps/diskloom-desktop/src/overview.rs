@@ -35,16 +35,21 @@ fn category_color(index: usize) -> Rgba {
 pub(super) struct CategorySummary {
     pub(super) bytes: u128,
     pub(super) count: usize,
+    pub(super) pending_count: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Ranked {
     index: usize,
     bytes: u64,
+    pending: bool,
 }
 
 fn ranking(a: &Ranked, b: &Ranked) -> Ordering {
-    b.bytes.cmp(&a.bytes).then(a.index.cmp(&b.index))
+    a.pending
+        .cmp(&b.pending)
+        .then(b.bytes.cmp(&a.bytes))
+        .then(a.index.cmp(&b.index))
 }
 
 fn insert_ranked(items: &mut Vec<Ranked>, entry: Ranked, limit: usize) {
@@ -65,6 +70,7 @@ pub(super) struct OverviewSummary {
     pub(super) bytes: u128,
     pub(super) count: usize,
     pub(super) partial_count: usize,
+    pub(super) pending_count: usize,
     pub(super) top_indices: Vec<usize>,
 }
 
@@ -74,17 +80,26 @@ impl OverviewSummary {
             std::array::from_fn(|_| CategorySummary::default());
         let mut top = Vec::with_capacity(TOP_LIMIT + 1);
         let mut partial_count = 0;
+        let mut pending_count = 0;
         let mut bytes = 0_u128;
         for (index, finding) in findings.iter().enumerate() {
             let category = &mut categories[category_index(finding.category)];
-            let logical = u128::from(finding.bytes);
+            let pending = finding.artifact_pending();
+            let logical = if pending {
+                0
+            } else {
+                u128::from(finding.bytes)
+            };
             bytes += logical;
             category.bytes += logical;
             category.count += 1;
+            category.pending_count += usize::from(pending);
+            pending_count += usize::from(pending);
             partial_count += usize::from(!finding.completeness.is_complete());
             let ranked = Ranked {
                 index,
                 bytes: finding.bytes,
+                pending,
             };
             insert_ranked(&mut top, ranked, TOP_LIMIT);
         }
@@ -93,6 +108,7 @@ impl OverviewSummary {
             bytes,
             count: findings.len(),
             partial_count,
+            pending_count,
             top_indices: top.into_iter().map(|item| item.index).collect(),
         }
     }
@@ -114,12 +130,30 @@ pub(super) fn candidate_legend(summary: &OverviewSummary) -> AnyElement {
         .min_w(px(0.0))
         .gap(px(8.0))
         .child(div().text_lg().child("已识别候选"))
-        .child(div().whitespace_normal().child(format!(
-            "{} 项 · 逻辑长度合计 {} · 部分统计 {} 项",
-            summary.count,
-            format_logical_bytes(summary.bytes),
-            summary.partial_count
-        )));
+        .child(
+            div()
+                .whitespace_normal()
+                .child(if summary.pending_count == 0 {
+                    format!(
+                        "{} 项 · 逻辑长度合计 {} · 部分统计 {} 项",
+                        summary.count,
+                        format_logical_bytes(summary.bytes),
+                        summary.partial_count
+                    )
+                } else {
+                    format!(
+                        "{} 项 · 已统计 {} · 待统计 {} 项 · 部分统计 {} 项",
+                        summary.count,
+                        if summary.count == summary.pending_count {
+                            "未知".to_owned()
+                        } else {
+                            format_logical_bytes(summary.bytes)
+                        },
+                        summary.pending_count,
+                        summary.partial_count - summary.pending_count
+                    )
+                }),
+        );
     legend = legend.child(
         div()
             .text_color(muted())
@@ -156,11 +190,24 @@ pub(super) fn candidate_legend(summary: &OverviewSummary) -> AnyElement {
                         .text_color(muted())
                         .child(category_label(CATEGORIES[index])),
                 )
-                .child(div().child(format!(
-                    "{} 项 · {}",
-                    category.count,
-                    format_logical_bytes(category.bytes)
-                ))),
+                .child(div().child(if category.pending_count == 0 {
+                    format!(
+                        "{} 项 · {}",
+                        category.count,
+                        format_logical_bytes(category.bytes)
+                    )
+                } else {
+                    format!(
+                        "{} 项 · {} 项待统计 · 已统计 {}",
+                        category.count,
+                        category.pending_count,
+                        if category.count == category.pending_count {
+                            "未知".to_owned()
+                        } else {
+                            format_logical_bytes(category.bytes)
+                        }
+                    )
+                })),
         );
     }
     legend.into_any_element()
@@ -250,5 +297,15 @@ mod tests {
             format_logical_bytes(result.bytes),
             format!("{} B", result.bytes)
         );
+    }
+
+    #[test]
+    fn pending_artifacts_do_not_count_as_measured_zero() {
+        let mut pending = finding(0, 0, CATEGORIES[0]);
+        pending.completeness.mark(IncompleteReason::ArtifactPending);
+        let result = OverviewSummary::from_findings(&[pending, finding(1, 0, CATEGORIES[0])]);
+        assert_eq!(result.pending_count, 1);
+        assert_eq!(result.categories[0].pending_count, 1);
+        assert_eq!(result.top_indices, [1, 0]);
     }
 }

@@ -90,6 +90,8 @@ impl Capture {
             IncompleteReason::IoError => TreeReason::IoError,
             IncompleteReason::Cancelled => TreeReason::Cancelled,
             IncompleteReason::HiddenDirectoryExcluded => TreeReason::HiddenDirectoryExcluded,
+            IncompleteReason::ArtifactPending => TreeReason::ArtifactPending,
+            IncompleteReason::MountBoundary => TreeReason::MountBoundary,
             // Path-based metric does not require file identity deduplication.
             IncompleteReason::IdentityUnavailable => return,
         };
@@ -105,6 +107,21 @@ impl Capture {
     pub(super) fn associate(&mut self, id: Option<UsageNodeId>, index: u64) {
         if let (Some(id), Ok(index)) = (id, usize::try_from(index)) {
             self.builder.associate(id, index);
+        }
+    }
+
+    pub(super) fn artifact_summary(
+        &mut self,
+        id: Option<UsageNodeId>,
+        bytes: u128,
+        completeness: &ScanCompleteness,
+    ) {
+        let Some(id) = id else { return };
+        self.builder.artifact_summary(id, bytes);
+        if let ScanCompleteness::Partial { reasons } = completeness {
+            for reason in reasons {
+                self.mark(Some(id), *reason);
+            }
         }
     }
 

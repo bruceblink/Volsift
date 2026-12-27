@@ -260,11 +260,11 @@ impl FindingsBrowser {
         rows.get(next).copied()
     }
 
-    /// The applied-query banner, when present, is one direct child before
-    /// the cards in the findings scroll container.
-    pub(super) fn scroll_item_index(&self, index: usize) -> Option<usize> {
+    /// The scope panel and applied-query banner each precede the cards as
+    /// direct children of the findings scroll container when present.
+    pub(super) fn scroll_item_index(&self, index: usize, scope_panel: bool) -> Option<usize> {
         let position = self.page_indices().iter().position(|&row| row == index)?;
-        Some(position + usize::from(!self.filter.query.is_empty()))
+        Some(position + usize::from(!self.filter.query.is_empty()) + usize::from(scope_panel))
     }
 
     pub(super) fn move_page(&mut self, delta: isize) {
@@ -408,19 +408,27 @@ mod tests {
             .collect();
         let mut browser = FindingsBrowser::default();
         browser.refresh(&report);
-        assert_eq!(browser.scroll_item_index(22), Some(0));
-        assert_eq!(browser.scroll_item_index(3), Some(19));
-        assert_eq!(browser.scroll_item_index(2), None);
+        assert_eq!(browser.scroll_item_index(22, false), Some(0));
+        assert_eq!(browser.scroll_item_index(3, false), Some(19));
+        assert_eq!(browser.scroll_item_index(2, false), None);
         browser.move_page(1);
-        assert_eq!(browser.scroll_item_index(2), Some(0));
+        assert_eq!(browser.scroll_item_index(2, false), Some(0));
         browser.set_query("fixture");
         browser.refresh(&report);
-        assert_eq!(browser.scroll_item_index(22), Some(1));
-        assert_eq!(browser.scroll_item_index(3), Some(20));
-        assert_eq!(browser.scroll_item_index(2), None);
+        assert_eq!(browser.scroll_item_index(22, false), Some(1));
+        assert_eq!(browser.scroll_item_index(3, false), Some(20));
+        assert_eq!(browser.scroll_item_index(2, false), None);
+        assert_eq!(browser.scroll_item_index(22, true), Some(2));
+        assert_eq!(browser.scroll_item_index(3, true), Some(21));
+        assert_eq!(browser.scroll_item_index(2, true), None);
+        browser.set_query("");
+        browser.refresh(&report);
+        assert_eq!(browser.scroll_item_index(22, true), Some(1));
+        assert_eq!(browser.scroll_item_index(3, true), Some(20));
         browser.set_query("missing");
         browser.refresh(&report);
-        assert_eq!(browser.scroll_item_index(22), None);
+        assert_eq!(browser.scroll_item_index(22, false), None);
+        assert_eq!(browser.scroll_item_index(22, true), None);
     }
 
     #[test]

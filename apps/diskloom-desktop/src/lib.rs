@@ -8,6 +8,11 @@ compile_error!("mas-sandbox cannot be combined with synthetic UI acceptance fixt
 #[cfg(all(feature = "ui-acceptance", not(feature = "mas-sandbox")))]
 mod acceptance;
 mod activity;
+mod activity_state;
+mod artifact_state;
+#[cfg(all(test, not(all(feature = "mas-sandbox", target_os = "macos"))))]
+mod artifact_state_tests;
+mod artifact_ui;
 #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
 mod background_scan;
 #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
@@ -18,6 +23,11 @@ mod background_settings;
 ))]
 mod cleanup_direct;
 mod cleanup_execution;
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    not(feature = "mas-sandbox")
+))]
+mod cleanup_jobs;
 mod cleanup_page;
 mod cleanup_preview;
 mod cleanup_preview_layout;
@@ -35,7 +45,10 @@ mod overview_page;
 mod pages;
 mod path_text;
 mod render;
+mod scan_controls;
+mod scan_labels;
 mod scan_state;
+mod scan_task;
 mod semantic_button;
 mod settings;
 mod settings_reveal;
@@ -59,10 +72,9 @@ use diskloom_core::{Confidence, Finding, FindingCategory, IncompleteReason, Scan
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
 use diskloom_scanner::ScanControl;
 use findings_browser::FindingsBrowser;
-#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use gpui_kit::PathPromptOptions;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
+use scan_labels::{completeness_label, completion_status};
 use scan_state::{FrozenLimits, ScanPhase, ScanTerminal};
 use timing::{ScanTiming, wall_label};
 use usage_browser::UsageBrowser;
@@ -83,48 +95,6 @@ use volume::{
 };
 #[cfg(all(test, not(all(feature = "mas-sandbox", target_os = "macos"))))]
 use {diskloom_core::ScanEvent, diskloom_scanner::scan, std::time::Duration};
-
-// 将扫描器的完整性结果转换为用户可理解的状态文字。
-fn completion_status(prefix: &str, findings: u64, completeness: &ScanCompleteness) -> String {
-    if completeness.is_complete() {
-        return format!("{prefix} {findings} 个候选目录");
-    }
-    let reasons = match completeness {
-        ScanCompleteness::Complete => "未知原因".to_owned(),
-        ScanCompleteness::Partial { reasons } => reasons
-            .iter()
-            .map(incomplete_reason_label)
-            .collect::<Vec<_>>()
-            .join("、"),
-    };
-    format!("{prefix} {findings} 个候选目录，部分路径跳过：{reasons}")
-}
-
-fn incomplete_reason_label(reason: &IncompleteReason) -> &'static str {
-    match reason {
-        IncompleteReason::EntryLimit => "目录项达到上限",
-        IncompleteReason::DepthLimit => "目录深度达到上限",
-        IncompleteReason::IoError => "路径读取失败",
-        IncompleteReason::IdentityUnavailable => "文件身份不可用",
-        IncompleteReason::Cancelled => "用户取消",
-        IncompleteReason::HiddenDirectoryExcluded => "按设置跳过隐藏目录",
-    }
-}
-
-/// 统计完整性在所有结果视图中采用相同的文字含义。
-fn completeness_label(completeness: &ScanCompleteness) -> String {
-    match completeness {
-        ScanCompleteness::Complete => "范围内统计完整".to_owned(),
-        ScanCompleteness::Partial { reasons } => format!(
-            "部分统计：{}",
-            reasons
-                .iter()
-                .map(incomplete_reason_label)
-                .collect::<Vec<_>>()
-                .join("、")
-        ),
-    }
-}
 
 fn category_label(category: FindingCategory) -> &'static str {
     match category {
@@ -163,6 +133,7 @@ pub struct DiskloomApp {
     scan_completeness: Option<ScanCompleteness>,
     scan_timing: Option<ScanTiming>,
     usage_snapshot: SnapshotSlot,
+    artifacts: artifact_state::ArtifactSession,
     usage_browser: UsageBrowser,
     usage_focus_handle: Option<gpui_kit::FocusHandle>,
     usage_list_scroll: gpui_kit::ScrollHandle,
@@ -230,6 +201,7 @@ impl DiskloomApp {
             scan_completeness: None,
             scan_timing: None,
             usage_snapshot: SnapshotSlot::default(),
+            artifacts: artifact_state::ArtifactSession::default(),
             usage_browser: UsageBrowser::default(),
             usage_focus_handle: None,
             usage_list_scroll: gpui_kit::ScrollHandle::new(),
@@ -344,6 +316,7 @@ impl DiskloomApp {
         #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
         self.invalidate_background_scan();
         self.selected_volume = volume_for_path(&self.volumes, &path);
+        self.invalidate_artifact_history();
         self.root_path = Some(path);
         self.reset_report();
         self.status = "已选择目录，可以开始只读扫描".to_owned();
@@ -356,6 +329,7 @@ impl DiskloomApp {
     }
 
     fn reset_report(&mut self) {
+        self.artifacts.reset_report();
         self.usage_snapshot.invalidate();
         self.usage_browser.clear();
         self.invalidate_cleanup_review();
@@ -539,120 +513,6 @@ impl DiskloomApp {
         }
     }
 
-    /// 打开平台目录选择器，并把用户选择的目录设为下一次扫描范围。
-    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    fn choose_directory(&mut self, cx: &mut Context<Self>) {
-        if !self.can_choose_directory() {
-            return;
-        }
-        self.invalidate_cleanup_review();
-        self.choosing_directory = true;
-        let window = cx.active_window();
-        cx.notify();
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("选择扫描目录".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let result = receiver.await;
-            if this
-                .update(cx, |this, cx| {
-                    this.choosing_directory = false;
-                    match result {
-                        Ok(Ok(Some(paths))) => {
-                            if let Some(path) = paths.into_iter().next() {
-                                // 路径保留原始字节，目录有效性由后台扫描器检查。
-                                this.select_root(path);
-                            }
-                        }
-                        Ok(Err(error)) => this.status = format!("目录选择失败：{error}"),
-                        Err(_) => this.status = "目录选择器已关闭，请重新选择目录".to_owned(),
-                        Ok(Ok(None)) => {}
-                    }
-                    cx.notify();
-                })
-                .is_ok()
-                && let Some(window) = window
-            {
-                scan_state::publish_scan_finished_frame(window, cx);
-            }
-        })
-        .detach();
-    }
-
-    /// 卷选择仅查看容量，不改变用户通过目录选择器确定的扫描范围。
-    fn can_cycle_volume(&self) -> bool {
-        self.can_choose_directory() && !self.volume_loading && !self.volumes.is_empty()
-    }
-
-    fn cycle_volume(&mut self, cx: &mut Context<Self>) {
-        if !self.can_cycle_volume() {
-            return;
-        }
-        let next = self
-            .selected_volume
-            .map_or(0, |index| (index + 1) % self.volumes.len());
-        self.selected_volume = Some(next);
-        cx.notify();
-    }
-
-    /// 调整扫描深度，下一次扫描使用新的有界参数。
-    fn adjust_scan_depth(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if !self.settings_editable() {
-            return;
-        }
-        let next = (self.scan_depth as isize + delta).clamp(1, 64) as usize;
-        self.scan_depth = next;
-        cx.notify();
-    }
-
-    /// 调整目录项预算，避免扫描任务使用无界资源。
-    fn adjust_entry_limit(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if !self.settings_editable() {
-            return;
-        }
-        let next = (self.scan_entry_limit as isize + delta).clamp(10_000, 1_000_000) as usize;
-        self.scan_entry_limit = next;
-        cx.notify();
-    }
-
-    /// Start a distinct clear confirmation for the current in-memory history.
-    fn request_clear_activity(&mut self) {
-        if !self.activity.is_empty() {
-            self.clear_activity_confirm = Some(Uuid::new_v4());
-        }
-    }
-
-    fn confirm_clear_activity(&mut self, token: Uuid) {
-        if self.active_page == "activity" && self.clear_activity_confirm == Some(token) {
-            self.clear_activity_history();
-        }
-    }
-
-    fn clear_activity_history(&mut self) {
-        self.activity.clear();
-        self.activity_detail = None;
-        self.clear_activity_confirm = None;
-    }
-
-    fn set_activity_filter(&mut self, filter: ActivityFilter) {
-        self.activity_filter = filter;
-        self.activity_detail = None;
-        self.clear_activity_confirm = None;
-    }
-
-    fn show_activity_detail(&mut self, id: Uuid) {
-        if self
-            .activity
-            .iter()
-            .any(|entry| entry.id == id && self.activity_filter.matches(entry))
-        {
-            self.activity_detail = Some(id);
-        }
-    }
-
     /// 切换清理预览中的发现项选择状态。
     fn toggle_cleanup_item(&mut self, index: usize, cx: &mut Context<Self>) {
         self.update_cleanup_selection(index);
@@ -660,6 +520,9 @@ impl DiskloomApp {
     }
 
     fn update_cleanup_selection(&mut self, index: usize) {
+        if self.summary_report() {
+            return;
+        }
         #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
         if self.background_busy() {
             self.invalidate_background_scan();
@@ -675,59 +538,6 @@ impl DiskloomApp {
         } else {
             self.cleanup_selected.push(index);
         }
-    }
-
-    /// Store only bounded local metadata. A new event invalidates any earlier
-    /// clear confirmation; a stale detail ID cannot select an unrelated event.
-    fn record_activity(
-        &mut self,
-        kind: ActivityKind,
-        message: String,
-        task: Option<Uuid>,
-        operation: Option<Uuid>,
-    ) {
-        self.clear_activity_confirm = None;
-        self.activity
-            .push(ActivityEntry::new(kind, message, task, operation));
-        if self.activity.len() > ACTIVITY_LIMIT {
-            let evicted = self.activity.remove(0);
-            if self.activity_detail == Some(evicted.id) {
-                self.activity_detail = None;
-            }
-        }
-    }
-
-    fn record_scan_activity(&mut self, kind: ActivityKind, message: String) {
-        self.record_activity(kind, message, self.scan_activity_id, None);
-    }
-
-    fn record_scan_exit(&mut self) {
-        let Some(task) = self.scan_activity_id.take() else {
-            return;
-        };
-        let kind = match self.scan_terminal {
-            Some(ScanTerminal::Completed)
-                if self
-                    .scan_completeness
-                    .as_ref()
-                    .is_some_and(ScanCompleteness::is_complete) =>
-            {
-                ActivityKind::ScanCompleted
-            }
-            Some(ScanTerminal::Completed) => ActivityKind::ScanPartial,
-            Some(ScanTerminal::Cancelled) => ActivityKind::ScanCancelled,
-            None => return,
-        };
-        let detail = format!(
-            "{} · 已检查 {} 项 · 候选 {} 项 · 警告 {} 条 · 根目录：{}\n{}",
-            self.status,
-            self.entries,
-            self.findings.len(),
-            self.warnings,
-            self.root_label(),
-            self.scan_timing_labels().join("\n")
-        );
-        self.record_activity(kind, detail, Some(task), None);
     }
 }
 

@@ -79,6 +79,8 @@ pub enum TreeReason {
     MountBoundary = 128,
     /// Hidden descendant directories were deliberately excluded.
     HiddenDirectoryExcluded = 256,
+    /// A recognized artifact directory has not yet been measured.
+    ArtifactPending = 512,
 }
 
 /// Compact set of completeness reasons; no per-node heap allocation.
@@ -108,6 +110,7 @@ impl TreeCompleteness {
             TreeReason::IndexLimit,
             TreeReason::MountBoundary,
             TreeReason::HiddenDirectoryExcluded,
+            TreeReason::ArtifactPending,
         ]
         .into_iter()
         .filter(move |reason| self.contains(*reason))
@@ -125,6 +128,7 @@ pub struct UsageNode {
     measured_bytes: u128,
     completeness: TreeCompleteness,
     finding_index: Option<usize>,
+    artifact_summary: bool,
 }
 
 impl UsageNode {
@@ -163,6 +167,11 @@ impl UsageNode {
     /// Original finding event index; not an authorization or cleanup target.
     pub fn finding_index(&self) -> Option<usize> {
         self.finding_index
+    }
+
+    /// True for a directory represented only by its artifact summary.
+    pub fn is_artifact_summary(&self) -> bool {
+        self.artifact_summary
     }
 }
 
@@ -279,6 +288,7 @@ impl UsageBuilder {
             measured_bytes: 0,
             completeness: TreeCompleteness(TreeReason::Unvisited as u16),
             finding_index: None,
+            artifact_summary: false,
         });
         Some(Self {
             root: root.into(),
@@ -349,6 +359,7 @@ impl UsageBuilder {
             },
             completeness: TreeCompleteness(reason),
             finding_index: None,
+            artifact_summary: false,
         });
         self.nodes[parent.0].first_child = Some(id);
         self.accounted += cost;
@@ -358,6 +369,15 @@ impl UsageBuilder {
     /// Associate a real finding index with its retained directory node.
     pub fn associate(&mut self, id: UsageNodeId, finding_index: usize) {
         self.nodes[id.0].finding_index = Some(finding_index);
+    }
+
+    /// Replace an unvisited directory with its streamed artifact summary.
+    /// The scanner must not retain descendants of this node.
+    pub fn artifact_summary(&mut self, id: UsageNodeId, bytes: u128) {
+        let node = &mut self.nodes[id.0];
+        node.artifact_summary = true;
+        node.measured_bytes = bytes;
+        node.completeness.0 &= !(TreeReason::Unvisited as u16);
     }
 
     /// Freeze child sums and propagate all completeness flags to ancestors.

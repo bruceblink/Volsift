@@ -12,17 +12,19 @@ use super::{DiskloomApp, canvas};
 impl DiskloomApp {
     /// 复核和独立执行确认使用各自原有的滚动区域。
     pub(super) fn cleanup_preview_active(&self) -> bool {
-        if self.active_page != "cleanup" || self.cleanup_review.plan.is_some() {
-            return false;
-        }
+        let active = self.active_page == "cleanup" && self.cleanup_review.plan.is_none();
         #[cfg(all(
             any(target_os = "linux", target_os = "macos"),
             not(feature = "mas-sandbox")
         ))]
-        if self.cleanup_execution.direct.confirmation.is_some() {
-            return false;
+        {
+            active && self.cleanup_execution.direct.confirmation.is_none()
         }
-        true
+        #[cfg(not(all(
+            any(target_os = "linux", target_os = "macos"),
+            not(feature = "mas-sandbox")
+        )))]
+        active
     }
 
     /// 清单版本、页码或筛选变化时，清除上一视图的滚动位置。
@@ -53,10 +55,15 @@ impl DiskloomApp {
                 "cleanup-prev",
                 "cleanup-next",
                 "load-direct-history",
+                "cleanup-cancel-scan",
+                "cancel-cleanup-execution",
             ]
             .into_iter()
             .map(str::to_owned)
             .collect();
+            if self.summary_report() {
+                ids.push("artifact-measure-scope".to_owned());
+            }
             for index in self.cleanup_page_indices() {
                 ids.push(format!("cleanup-item-{index}"));
                 ids.push(format!("cleanup-copy-{index}"));
@@ -99,9 +106,11 @@ impl DiskloomApp {
                 .flex_shrink_0()
                 .gap(px(10.0))
                 .child(TextRole::Page.element().flex_shrink_0().child("清理预览"))
-                .child(TextRole::Description.element().flex_shrink_0().child(
-                    "选择候选目录并复核后，执行按钮会再次检查实时身份。成功移动的条目会保存收据，并要求重新扫描。",
-                ))
+                .child(TextRole::Description.element().flex_shrink_0().child(if self.summary_report() {
+                    "目录汇总仅供浏览。历史收据与恢复仍可独立查看。"
+                } else {
+                    "选择候选目录并复核后，执行按钮会再次检查实时身份。成功移动的条目会保存收据，并要求重新扫描。"
+                }))
                 .child(controls),
         );
         let enlarged = self.settings.text_scale.is_enlarged();

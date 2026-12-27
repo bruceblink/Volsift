@@ -52,7 +52,7 @@ impl DiskloomApp {
     pub(super) fn cleanup_report_state(&self) -> CleanupReportState {
         if self.scanning || self.choosing_directory || self.cleanup_execution.running {
             CleanupReportState::Busy
-        } else if self.cleanup_execution.rescan_required {
+        } else if self.summary_report() || self.cleanup_execution.rescan_required {
             CleanupReportState::Unavailable
         } else if self.scan_failed {
             CleanupReportState::Failed

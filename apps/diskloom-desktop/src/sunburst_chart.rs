@@ -28,6 +28,7 @@ pub(super) fn completeness_reason(reason: TreeReason) -> &'static str {
         TreeReason::IndexLimit => "树索引达到上限",
         TreeReason::MountBoundary => "文件系统设备边界",
         TreeReason::HiddenDirectoryExcluded => "按设置跳过隐藏目录",
+        TreeReason::ArtifactPending => "开发产物目录待统计",
     }
 }
 
@@ -175,12 +176,78 @@ pub(super) fn usage_chart(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> A
     let node = tree.node(focus).expect("focused directory");
     let partial = !node.completeness().is_complete();
     let bytes = node.measured_bytes();
-    let size = if partial && bytes == 0 {
+    let size = if node.is_artifact_summary()
+        && node.completeness().contains(TreeReason::ArtifactPending)
+    {
+        "待统计".to_owned()
+    } else if partial && bytes == 0 {
         "未知".to_owned()
     } else {
         format_logical_bytes(bytes)
     };
     let name = node_name(tree, focus);
+    let chart = chart_surface(
+        app,
+        token,
+        geometry,
+        ChartLabel {
+            name,
+            size,
+            partial,
+        },
+        cx,
+    );
+    v_flex()
+        .w_full()
+        .min_w(px(0.0))
+        .items_center()
+        .gap(px(5.0))
+        .child(
+            v_flex()
+                .items_center()
+                .gap(px(2.0))
+                .child(TextRole::Section.element().child("目录空间"))
+                .child(
+                    TextRole::Description
+                        .element()
+                        .child("文件逻辑长度（按路径）"),
+                ),
+        )
+        .child(chart)
+        .child(
+            div()
+                .text_xs()
+                .text_color(muted())
+                .whitespace_normal()
+                .child("白色外边：候选 · 琥珀内边：部分统计 · 半透明：其他小项"),
+        )
+        .children((bytes == 0).then(|| {
+            div()
+                .text_xs()
+                .text_color(muted())
+                .whitespace_normal()
+                .child(if partial {
+                    "尚无已统计的非零逻辑长度，不代表目录为空。"
+                } else {
+                    "没有非零逻辑长度；零值不生成扇区。"
+                })
+        }))
+        .into_any_element()
+}
+
+struct ChartLabel {
+    name: String,
+    size: String,
+    partial: bool,
+}
+
+fn chart_surface(
+    app: &DiskloomApp,
+    token: super::usage_browser::ViewToken,
+    geometry: Rc<SunburstLayout>,
+    label: ChartLabel,
+    cx: &mut Context<DiskloomApp>,
+) -> AnyElement {
     let active = app
         .usage_browser
         .active()
@@ -209,105 +276,80 @@ pub(super) fn usage_chart(app: &DiskloomApp, cx: &mut Context<DiskloomApp>) -> A
         },
     )
     .size_full();
-    v_flex()
-        .w_full()
-        .min_w(px(0.0))
-        .items_center()
-        .gap(px(5.0))
+
+    div()
+        .id("usage-sunburst")
+        .relative()
+        .size(px(extent))
+        .flex_shrink_0()
+        .on_mouse_move(
+            cx.listener(move |this, event: &gpui_kit::MouseMoveEvent, _, cx| {
+                let Some(center) = *hover_frame.borrow() else {
+                    return;
+                };
+                this.usage_chart_hover(
+                    token,
+                    f64::from(f32::from(event.position.x - center.x)),
+                    f64::from(f32::from(event.position.y - center.y)),
+                    cx,
+                );
+            }),
+        )
+        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            if !*hovered {
+                this.usage_leave(token, HoverSource::Chart, None, cx);
+            }
+        }))
+        .on_click(
+            cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                let Some(center) = *click_frame.borrow() else {
+                    return;
+                };
+                let position = event.position();
+                this.usage_chart_click(
+                    token,
+                    f64::from(f32::from(position.x - center.x)),
+                    f64::from(f32::from(position.y - center.y)),
+                    window,
+                    cx,
+                );
+            }),
+        )
+        .child(drawing)
         .child(
             v_flex()
+                .absolute()
+                .top(px(0.0))
+                .left(px(0.0))
+                .size_full()
                 .items_center()
-                .gap(px(2.0))
-                .child(TextRole::Section.element().child("目录空间"))
+                .justify_center()
+                .gap(px(3.0))
                 .child(
-                    TextRole::Description
-                        .element()
-                        .child("文件逻辑长度（按路径）"),
+                    div()
+                        .max_w(px(100.0))
+                        .truncate()
+                        .text_xs()
+                        .child(label.name),
+                )
+                .child(
+                    div()
+                        .max_w(px(110.0))
+                        .truncate()
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(label.size),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(if label.partial { warning() } else { muted() })
+                        .child(if label.partial {
+                            "部分统计"
+                        } else {
+                            "完整"
+                        }),
                 ),
         )
-        .child(
-            div()
-                .id("usage-sunburst")
-                .relative()
-                .size(px(extent))
-                .flex_shrink_0()
-                .on_mouse_move(
-                    cx.listener(move |this, event: &gpui_kit::MouseMoveEvent, _, cx| {
-                        let Some(center) = *hover_frame.borrow() else {
-                            return;
-                        };
-                        this.usage_chart_hover(
-                            token,
-                            f64::from(f32::from(event.position.x - center.x)),
-                            f64::from(f32::from(event.position.y - center.y)),
-                            cx,
-                        );
-                    }),
-                )
-                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                    if !*hovered {
-                        this.usage_leave(token, HoverSource::Chart, None, cx);
-                    }
-                }))
-                .on_click(
-                    cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
-                        let Some(center) = *click_frame.borrow() else {
-                            return;
-                        };
-                        let position = event.position();
-                        this.usage_chart_click(
-                            token,
-                            f64::from(f32::from(position.x - center.x)),
-                            f64::from(f32::from(position.y - center.y)),
-                            window,
-                            cx,
-                        );
-                    }),
-                )
-                .child(drawing)
-                .child(
-                    v_flex()
-                        .absolute()
-                        .top(px(0.0))
-                        .left(px(0.0))
-                        .size_full()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(3.0))
-                        .child(div().max_w(px(100.0)).truncate().text_xs().child(name))
-                        .child(
-                            div()
-                                .max_w(px(110.0))
-                                .truncate()
-                                .text_sm()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .child(size),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(if partial { warning() } else { muted() })
-                                .child(if partial { "部分统计" } else { "完整" }),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(muted())
-                .whitespace_normal()
-                .child("白色外边：候选 · 琥珀内边：部分统计 · 半透明：其他小项"),
-        )
-        .children((bytes == 0).then(|| {
-            div()
-                .text_xs()
-                .text_color(muted())
-                .whitespace_normal()
-                .child(if partial {
-                    "尚无已统计的非零逻辑长度，不代表目录为空。"
-                } else {
-                    "没有非零逻辑长度；零值不生成扇区。"
-                })
-        }))
         .into_any_element()
 }

@@ -124,12 +124,22 @@ pub(super) fn finding_card_with_actions(
                 .text_color(muted())
                 .child("此路径使用无损十六进制编码，需解码后使用。")
         }))
-        .child(TextRole::Value.element().child(format!(
-            "逻辑长度 {} · {} 字节 · {} 项",
-            format_bytes(finding.bytes),
-            finding.bytes,
-            finding.item_count
-        )))
+        .child(
+            TextRole::Value
+                .element()
+                .child(if finding.artifact_pending() {
+                    "目录大小：待统计".to_owned()
+                } else if !finding.completeness.is_complete() && finding.bytes == 0 {
+                    "逻辑长度未知 · 部分统计".to_owned()
+                } else {
+                    format!(
+                        "逻辑长度 {} · {} 字节 · {} 项",
+                        format_bytes(finding.bytes),
+                        finding.bytes,
+                        finding.item_count
+                    )
+                }),
+        )
         .child(
             div()
                 .whitespace_normal()
@@ -219,41 +229,7 @@ impl DiskloomApp {
                     .child(self.empty_findings_message()),
             );
         } else {
-            let rows = v_flex()
-                .w_full()
-                .min_w(px(0.0))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(border())
-                .bg(surface_raised())
-                .overflow_hidden()
-                .children(
-                    top_indices
-                        .iter()
-                        .filter_map(|&index| {
-                            self.findings.get(index).map(|finding| (index, finding))
-                        })
-                        .enumerate()
-                        .map(|(row, (index, finding))| {
-                            let target = self.detail_target(DetailOrigin::Overview, index, cx);
-                            let focus = target.focus.clone();
-                            self.overview_reveal
-                                .button_with_focus(
-                                    &format!("overview-finding-{index}"),
-                                    &focus,
-                                    overview_finding_row(
-                                        target,
-                                        finding,
-                                        row + 1 < top_indices.len(),
-                                        side_by_side,
-                                        cx,
-                                    ),
-                                    true,
-                                )
-                                .w_full()
-                        }),
-                );
-            section = section.child(rows);
+            section = section.child(self.overview_finding_rows(top_indices, side_by_side, cx));
             if self.findings.len() > top_indices.len() {
                 section = section.child(
                     div()
@@ -270,12 +246,53 @@ impl DiskloomApp {
         }
         section.into_any_element()
     }
+    fn overview_finding_rows(
+        &self,
+        top_indices: &[usize],
+        side_by_side: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        v_flex()
+            .w_full()
+            .min_w(px(0.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(border())
+            .bg(surface_raised())
+            .overflow_hidden()
+            .children(
+                top_indices
+                    .iter()
+                    .filter_map(|&index| self.findings.get(index).map(|finding| (index, finding)))
+                    .enumerate()
+                    .map(|(row, (index, finding))| {
+                        let target = self.detail_target(DetailOrigin::Overview, index, cx);
+                        let focus = target.focus.clone();
+                        self.overview_reveal
+                            .button_with_focus(
+                                &format!("overview-finding-{index}"),
+                                &focus,
+                                overview_finding_row(
+                                    target,
+                                    finding,
+                                    self.artifact_source(index),
+                                    row + 1 < top_indices.len(),
+                                    side_by_side,
+                                    cx,
+                                ),
+                                true,
+                            )
+                            .w_full()
+                    }),
+            )
+    }
 }
 
 /// 使用按钮作为整行交互区，支持鼠标、键盘和有明确名称的辅助技术入口。
 fn overview_finding_row(
     target: DetailTarget,
     finding: &Finding,
+    source: Option<String>,
     show_separator: bool,
     side_by_side: bool,
     cx: &mut Context<DiskloomApp>,
@@ -296,15 +313,17 @@ fn overview_finding_row(
         .unwrap_or_else(|| path.text.clone());
     let (path_label, path_note) = overview_path_summary(&path.text, path.encoded);
     let detail_name = format!(
-        "打开 {name} 详情。路径：{path_label}。{} · 规则 {}。容量 {}，可信度 {}。{}。{}",
+        "打开 {name} 详情。路径：{path_label}。{} · 规则 {}。容量 {}，可信度 {}。{}。{}。{}",
         category_label(finding.category),
         finding.rule_id,
-        format_bytes(finding.bytes),
+        DiskloomApp::finding_size_label(finding),
         confidence_label(finding.confidence),
         completeness_label(&finding.completeness),
-        finding.reason
+        finding.reason,
+        source.as_deref().unwrap_or("")
     );
-    let content = overview_finding_content(finding, side_by_side, name, path_label, path_note);
+    let content =
+        overview_finding_content(finding, side_by_side, name, path_label, path_note, source);
     let row = Button::new(format!("overview-finding-{index}"))
         .accessibility_id(format!("overview-finding-{index}"))
         .ghost()
@@ -384,6 +403,7 @@ fn overview_finding_content(
     name: String,
     path_label: String,
     path_note: Option<&'static str>,
+    source: Option<String>,
 ) -> Div {
     let identity = overview_finding_identity(name, path_label, path_note);
     let confidence_color = match finding.confidence {
@@ -404,6 +424,7 @@ fn overview_finding_content(
             finding.rule_id,
             finding.reason
         )))
+        .children(source.map(|line| div().whitespace_normal().child(line)))
         .children((!finding.completeness.is_complete()).then(|| {
             div()
                 .text_color(warning())
@@ -413,7 +434,7 @@ fn overview_finding_content(
         .min_w(px(90.0))
         .whitespace_normal()
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-        .child(format_bytes(finding.bytes));
+        .child(DiskloomApp::finding_size_label(finding));
     let confidence = div()
         .min_w(px(68.0))
         .px(px(8.0))

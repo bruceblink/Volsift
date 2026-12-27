@@ -1,11 +1,11 @@
 //! macOS 的定时只读扫描。结果独立保存，用户选择查看后才进入现有报告流程。
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use diskloom_core::{
     Finding, ScanCompleteness, ScanEvent, ScanRequest,
     usage::{DiskUsageTree, TreeLimits},
 };
-use diskloom_scanner::{ScanControl, scan_with_tree};
+use diskloom_scanner::{ArtifactScan, ScanControl, scan_artifacts_with_tree};
 use gpui_kit::{AppContext as _, Context, Window};
 use uuid::Uuid;
 
@@ -30,6 +30,7 @@ pub(super) struct BackgroundReport {
     count: usize,
     timing: ScanTiming,
     limits: FrozenLimits,
+    completed_at: SystemTime,
 }
 
 pub(super) struct BackgroundScan {
@@ -441,6 +442,10 @@ impl DiskloomApp {
             &report.completeness,
         );
         self.scan_completeness = Some(report.completeness);
+        if let Some(root) = self.root_path.as_deref() {
+            self.artifacts.begin(ArtifactScan::All, root, report.limits);
+            self.complete_artifact_report_at(report.completed_at);
+        }
         if let (Some(report_version), Some(tree)) = (self.usage_snapshot.token(), report.tree) {
             self.usage_snapshot.commit(
                 UsageSnapshot {
@@ -498,10 +503,11 @@ fn scan_saved_scope(
     let mut warnings = Vec::new();
     let mut warning_count = 0_u64;
     let mut terminal = None;
-    let tree = scan_with_tree(
+    let tree = scan_artifacts_with_tree(
         &request,
         control,
         TreeLimits::default(),
+        &ArtifactScan::All,
         |event| match event {
             ScanEvent::Finding(finding) => findings.push(finding),
             ScanEvent::Completed {
@@ -536,6 +542,7 @@ fn scan_saved_scope(
         count,
         timing,
         limits,
+        completed_at: SystemTime::now(),
     })
 }
 

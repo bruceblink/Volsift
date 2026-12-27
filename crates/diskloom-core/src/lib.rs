@@ -95,6 +95,10 @@ pub enum IncompleteReason {
     Cancelled,
     /// Hidden descendant directories were deliberately excluded.
     HiddenDirectoryExcluded,
+    /// A recognized artifact directory has not yet been measured.
+    ArtifactPending,
+    /// An entry belongs to a different filesystem or a nested mount.
+    MountBoundary,
 }
 
 /// 统计完整性，不代表实际可释放空间。
@@ -154,6 +158,14 @@ pub struct Finding {
     pub safety_class: SafetyClass,
     /// 处理方式。
     pub cleanup_disposition: CleanupDisposition,
+}
+
+impl Finding {
+    /// Whether this finding explicitly awaits artifact measurement.
+    pub fn artifact_pending(&self) -> bool {
+        matches!(&self.completeness, ScanCompleteness::Partial { reasons }
+            if reasons.contains(&IncompleteReason::ArtifactPending))
+    }
 }
 
 /// 扫描过程中的可审计事件。

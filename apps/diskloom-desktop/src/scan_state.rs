@@ -4,15 +4,10 @@ use std::time::Duration;
 
 use diskloom_core::{IncompleteReason, ScanEvent};
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use diskloom_core::{
-    ScanRequest,
-    usage::{DiskUsageTree, TreeLimits},
-};
+use diskloom_core::{ScanRequest, usage::DiskUsageTree};
 #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use diskloom_scanner::{ScanControl, scan_with_tree};
-#[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-use gpui_kit::AppContext as _;
-use gpui_kit::{AnyWindowHandle, AsyncApp, Context, Window};
+use diskloom_scanner::{ArtifactScan, ScanControl};
+use gpui_kit::{AnyWindowHandle, AsyncApp, Context};
 
 use super::{DiskloomApp, completion_status, path_text, timing::ScanTiming, volume_for_path};
 
@@ -39,6 +34,7 @@ pub(super) enum ScanPhase {
     Cancelling,
     Draining,
     Completed,
+    Summary,
     Partial,
     Cancelled,
     Failed,
@@ -55,6 +51,7 @@ impl ScanPhase {
             Self::Cancelling => "正在取消",
             Self::Draining => "正在等待任务退出",
             Self::Completed => "扫描完成",
+            Self::Summary => "目录汇总完成",
             Self::Partial => "部分完成",
             Self::Cancelled => "扫描已取消",
             Self::Failed => "扫描失败",
@@ -71,6 +68,7 @@ impl ScanPhase {
             Self::Cancelling => "已请求停止。阻塞的系统 I/O 可能仍需返回，已收到的结果继续保留。",
             Self::Draining => "已收到扫描器结束事件。等待后台任务退出及访问租约释放。",
             Self::Completed => "任务已退出，报告在约定范围内完整。不代表可安全删除。",
+            Self::Summary => "目录汇总仅供浏览。清理前须重新完整扫描并选择项目。",
             Self::Partial => "任务已退出，但存在统计限制或读取问题。请检查完整性和警告。",
             Self::Cancelled => "任务已退出，保留本次已收到的结果；只有手动操作才会重新扫描。",
             Self::Failed => {
@@ -137,7 +135,16 @@ impl DiskloomApp {
         } else if self.scan_terminal == Some(ScanTerminal::Cancelled) {
             ScanPhase::Cancelled
         } else if let Some(completeness) = &self.scan_completeness {
-            if completeness.is_complete() {
+            if self.summary_report()
+                && match completeness {
+                    diskloom_core::ScanCompleteness::Complete => true,
+                    diskloom_core::ScanCompleteness::Partial { reasons } => reasons
+                        .iter()
+                        .all(|reason| *reason == IncompleteReason::ArtifactPending),
+                }
+            {
+                ScanPhase::Summary
+            } else if completeness.is_complete() {
                 ScanPhase::Completed
             } else {
                 ScanPhase::Partial
@@ -204,6 +211,7 @@ impl DiskloomApp {
     }
 
     pub(super) fn fail_scan(&mut self, message: String) {
+        self.invalidate_artifact_history();
         self.usage_snapshot.invalidate();
         self.invalidate_cleanup_review();
         // A worker error supersedes any earlier terminal event. Keep received
@@ -275,7 +283,24 @@ impl DiskloomApp {
     /// 在启动后台任务前一次性冻结扫描范围和限制。
     #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     pub(super) fn prepare_scan(&mut self) -> Option<(ScanRequest, ScanControl)> {
+        self.prepare_artifact_scan(ArtifactScan::All)
+    }
+
+    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+    pub(super) fn prepare_artifact_scan(
+        &mut self,
+        purpose: ArtifactScan,
+    ) -> Option<(ScanRequest, ScanControl)> {
         if !self.can_start_scan() {
+            return None;
+        }
+        if let ArtifactScan::One(path) = &purpose
+            && (!self.artifact_measurement_allowed()
+                || !self
+                    .findings
+                    .iter()
+                    .any(|finding| finding.path == *path && finding.artifact_pending()))
+        {
             return None;
         }
         #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
@@ -284,7 +309,19 @@ impl DiskloomApp {
         request.max_depth = self.scan_depth;
         request.max_entries = self.scan_entry_limit;
         request.include_hidden = self.include_hidden;
+        if self.cleanup_execution.operation_id.is_some() || self.cleanup_execution.rescan_required {
+            self.invalidate_artifact_history();
+        }
         self.reset_report();
+        self.artifacts.begin(
+            purpose,
+            &request.roots[0],
+            super::FrozenLimits {
+                max_depth: request.max_depth,
+                max_entries: request.max_entries,
+                include_hidden: request.include_hidden,
+            },
+        );
         self.status = "正在准备扫描".to_owned();
         self.scanning = true;
         self.begin_scan_task(request.max_depth, request.max_entries);
@@ -312,7 +349,10 @@ impl DiskloomApp {
             Ok(()) if self.scan_terminal.is_none() => {
                 self.fail_scan("扫描失败：后台任务没有返回终止事件".to_owned())
             }
-            Ok(()) => self.record_scan_exit(),
+            Ok(()) => {
+                self.complete_artifact_report();
+                self.record_scan_exit();
+            }
         }
     }
 
@@ -342,95 +382,6 @@ impl DiskloomApp {
             }
             Err(error) => self.finish_scan(Err(error)),
         }
-    }
-
-    #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
-    pub(super) fn start_scan(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some((request, control)) = self.prepare_scan() else {
-            return;
-        };
-        self.start_scan_clock(cx);
-        let token = self.usage_snapshot.token();
-        let window = window.window_handle();
-        let worker_control = control.clone();
-        let ui_control = control.clone();
-        let (sender, receiver) = async_channel::bounded(64);
-        let worker = cx.background_spawn(async move {
-            // A Rust unwind must not leave the desktop permanently busy.
-            // This does not catch process aborts or forcibly interrupt I/O.
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                scan_with_tree(&request, &worker_control, TreeLimits::default(), |event| {
-                    if sender.send_blocking(event).is_err() {
-                        worker_control.cancel();
-                    }
-                })
-                .map_err(|error| match error {
-                    diskloom_scanner::ScanError::RootNotDirectory(path) => format!(
-                        "扫描根目录不是目录：{}",
-                        path_text::PathText::new(&path).text
-                    ),
-                    diskloom_scanner::ScanError::EmptyRoots => error.to_string(),
-                })
-            }))
-            .unwrap_or_else(|_| Err("扫描后台任务异常退出".to_owned()));
-            #[cfg(feature = "ui-acceptance")]
-            if super::semantic_button::trace_enabled() {
-                eprintln!("P1_S4_SCAN_COMPLETION stage=worker_returned");
-            }
-            close_scan_events(sender, result)
-        });
-        cx.spawn(async move |this, cx| {
-            while let Ok(event) = receiver.recv().await {
-                let mut events = vec![event];
-                while events.len() < 64 {
-                    match receiver.try_recv() {
-                        Ok(event) => events.push(event),
-                        Err(_) => break,
-                    }
-                }
-                if this
-                    .update(cx, |this, cx| {
-                        if this.usage_snapshot.token() == token {
-                            for event in events {
-                                this.apply_event(event);
-                            }
-                        }
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    ui_control.cancel();
-                    receiver.close();
-                    break;
-                }
-                // recv() 在通道非空时不会让出。每批显式让出，确保绘制和取消输入可运行。
-                cx.background_executor()
-                    .timer(Duration::from_millis(1))
-                    .await;
-            }
-            #[cfg(feature = "ui-acceptance")]
-            if super::semantic_button::trace_enabled() {
-                eprintln!("P1_S4_SCAN_COMPLETION stage=events_drained");
-            }
-            let result = worker.await;
-            let finalized = this
-                .update(cx, |this, cx| {
-                    let was_scanning = this.scanning;
-                    this.finish_scan_with_tree(token, result);
-                    cx.notify();
-                    was_scanning && !this.scanning
-                })
-                .unwrap_or(false);
-            if finalized {
-                #[cfg(feature = "ui-acceptance")]
-                if super::semantic_button::trace_enabled() {
-                    eprintln!("P1_S4_SCAN_COMPLETION stage=state_finalized");
-                }
-                publish_scan_finished_frame(window, cx);
-            }
-        })
-        .detach();
-        cx.notify();
     }
 
     /// 请求当前扫描停止，并保留扫描器已经发送的结果。
@@ -468,6 +419,10 @@ impl DiskloomApp {
         self.invalidate_cleanup_review();
         match event {
             ScanEvent::Started { root } => {
+                #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+                if let Some(limits) = self.frozen_limits {
+                    self.artifacts.resolve_root(&root, limits);
+                }
                 self.selected_volume = volume_for_path(&self.volumes, &root);
                 self.root_path = Some(root);
                 self.scan_started = true;

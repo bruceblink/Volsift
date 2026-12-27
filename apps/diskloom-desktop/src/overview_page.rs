@@ -38,7 +38,13 @@ impl DiskloomApp {
             .gap(px(12.0))
             .px(px(if side_by_side { 32.0 } else { 24.0 }))
             .py(px(20.0));
-        let heading = self.overview_heading();
+        let heading = self.overview_heading(cx);
+        let scan_action = self.scan_action(cx);
+        let scan_action = if self.scanning {
+            scan_action
+        } else {
+            scan_action.secondary()
+        };
         let actions = h_flex()
             .w_full()
             .flex_shrink_0()
@@ -56,7 +62,7 @@ impl DiskloomApp {
                 } else {
                     "overview-start-scan"
                 },
-                self.scan_action(cx).min_w(px(168.0)),
+                scan_action.min_w(px(168.0)),
                 self.settings.text_scale.is_enlarged(),
                 cx,
             ));
@@ -85,6 +91,7 @@ impl DiskloomApp {
             .gap(px(12.0));
         // The directory chart and list share a row in wide windows; volume
         // capacity is a separate metric. Scan controls are outside the scroll.
+        scroll = scroll.children(self.artifact_scope_panel(cx));
         scroll = if self.usage_snapshot().is_some() {
             scroll.child(browser).child(volume_card)
         } else {
@@ -96,33 +103,6 @@ impl DiskloomApp {
             .child(self.finding_list(&overview.top_indices, side_by_side, cx))
             .child(candidate_legend(&overview))
             .child(self.scan_report());
-        // The AX identifier belongs to the bounded viewport, not the
-        // potentially overflowing content returned by Scrollable.
-        let viewport = |content: AnyElement| {
-            v_flex()
-                .id("overview-scroll-viewport")
-                .role(Role::Group)
-                .accessibility_id("overview-scroll-viewport")
-                .aria_label("概览滚动区域")
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .min_w(px(0.0))
-                .pr(px(8.0))
-                .pb(px(16.0))
-                .overflow_y_scroll()
-                .track_scroll(&self.overview_reveal.scroll)
-                // Leave a measured gutter away from nested chart/list inputs.
-                .child(
-                    v_flex()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .flex_shrink_0()
-                        .pl(px(12.0))
-                        .child(content),
-                )
-                .vertical_scrollbar(&self.overview_reveal.scroll)
-        };
         if self.settings.text_scale.is_enlarged() {
             let content = v_flex()
                 .w_full()
@@ -133,24 +113,52 @@ impl DiskloomApp {
                 .child(actions)
                 .child(scroll)
                 .into_any_element();
-            page.child(viewport(content)).into_any_element()
+            page.child(self.overview_viewport(content))
+                .into_any_element()
         } else {
             page.child(heading)
                 .child(actions)
-                .child(viewport(scroll.into_any_element()))
+                .child(self.overview_viewport(scroll.into_any_element()))
                 .into_any_element()
         }
     }
 
-    fn overview_heading(&self) -> AnyElement {
+    /// 可访问性标识绑定滚动区域，内容保留独立的测量边界。
+    fn overview_viewport(&self, content: AnyElement) -> AnyElement {
+        v_flex()
+            .id("overview-scroll-viewport")
+            .role(Role::Group)
+            .accessibility_id("overview-scroll-viewport")
+            .aria_label("概览滚动区域")
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .min_w(px(0.0))
+            .pr(px(8.0))
+            .pb(px(16.0))
+            .overflow_y_scroll()
+            .track_scroll(&self.overview_reveal.scroll)
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex_shrink_0()
+                    .pl(px(12.0))
+                    .child(content),
+            )
+            .vertical_scrollbar(&self.overview_reveal.scroll)
+            .into_any_element()
+    }
+
+    fn overview_heading(&self, cx: &mut Context<Self>) -> AnyElement {
         let heading = h_flex().w_full().min_w(px(0.0)).items_start().gap(px(16.0));
         let heading = if self.settings.text_scale.is_enlarged() {
             heading.flex_wrap()
         } else {
             heading
         };
-        heading
-            .child(
+        let heading =
+            heading.child(
                 v_flex()
                     .flex_1()
                     .min_w(px(0.0))
@@ -164,12 +172,20 @@ impl DiskloomApp {
                             .aria_label("磁盘概览")
                             .child("磁盘概览"),
                     )
-                    .child(
-                        TextRole::Description
-                            .element()
-                            .child("了解磁盘空间使用情况，开始一次只读扫描发现可清理的内容。"),
-                    ),
-            )
+                    .child(TextRole::Description.element().child(
+                        "快速检查跳过开发产物内部。要统计全部目录或准备清理，请开始只读扫描。",
+                    )),
+            );
+        #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
+        let heading = heading.child(self.overview_reveal.button(
+            "overview-quick-scan",
+            self.quick_scan_button(cx),
+            self.settings.text_scale.is_enlarged(),
+            cx,
+        ));
+        #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
+        let _ = cx;
+        heading
             .child(super::render::safety_badge(self))
             .into_any_element()
     }

@@ -133,6 +133,12 @@ impl DiskloomApp {
     }
 
     fn apply_loaded_preferences(&mut self, loaded: &Loaded, cx: &mut Context<Self>) {
+        if self.scan_depth != loaded.preferences.max_depth
+            || self.scan_entry_limit != loaded.preferences.max_entries
+            || self.include_hidden != loaded.preferences.include_hidden
+        {
+            self.invalidate_artifact_history();
+        }
         self.scan_depth = loaded.preferences.max_depth;
         self.scan_entry_limit = loaded.preferences.max_entries;
         self.include_hidden = loaded.preferences.include_hidden;
@@ -159,6 +165,9 @@ impl DiskloomApp {
 
     pub(super) fn set_hidden_policy(&mut self, include: bool) {
         if self.settings_editable() {
+            if self.include_hidden != include {
+                self.invalidate_artifact_history();
+            }
             self.include_hidden = include;
         }
     }

@@ -7,17 +7,24 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
-use gpui_kit::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, div, px,
-};
+use gpui_kit::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    not(feature = "mas-sandbox")
+))]
+use gpui_kit::{InteractiveElement, Role, StatefulInteractiveElement};
 
 use super::finding_list::{copy_path_button, finding_card, selectable_text};
 use super::overview::format_logical_bytes;
 use super::pages::SIZE_LIMITATION;
 use super::path_text::PathText;
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    not(feature = "mas-sandbox")
+))]
+use super::surface_raised;
 use super::visual::TextRole;
-use super::{DiskloomApp, border, muted, surface, surface_raised, warning};
+use super::{DiskloomApp, border, muted, surface, warning};
 
 pub(super) fn destination_label(destination: CleanupDestination) -> &'static str {
     match destination {
@@ -279,8 +286,6 @@ impl DiskloomApp {
     }
 
     pub(super) fn direct_history_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        use super::cleanup_direct::{disposition, item_status, journal_status, trash_status};
-        use diskloom_cleanup::filesystem::{RecoveryCoordination, RecoveryDisposition};
         let state = &self.cleanup_execution.direct;
         let available = self.direct_action_available();
         let mut history = v_flex().w_full().min_w(px(0.0)).gap(px(8.0))
@@ -337,6 +342,19 @@ impl DiskloomApp {
                     ),
             );
         }
+        history = self.append_direct_receipts(history, cx);
+        history = self.append_recovery_review(history, cx);
+        history.into_any_element()
+    }
+
+    fn append_direct_receipts(
+        &self,
+        mut history: gpui_kit::Div,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        use super::cleanup_direct::{item_status, journal_status, trash_status};
+        let state = &self.cleanup_execution.direct;
+        let available = self.direct_action_available();
         if let Some(receipt) = &state.trash_receipt {
             let mut lines = v_flex()
                 .gap(px(4.0))
@@ -409,6 +427,18 @@ impl DiskloomApp {
                     ),
             );
         }
+        history
+    }
+
+    fn append_recovery_review(
+        &self,
+        mut history: gpui_kit::Div,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        use super::cleanup_direct::disposition;
+        use diskloom_cleanup::filesystem::{RecoveryCoordination, RecoveryDisposition};
+        let state = &self.cleanup_execution.direct;
+        let available = self.direct_action_available();
         if let Some(review) = &state.review {
             let next: Vec<usize> = if review.restore_history().is_some() {
                 review.continuation_indices().collect()
@@ -471,6 +501,6 @@ impl DiskloomApp {
                 );
             }
         }
-        history.into_any_element()
+        history
     }
 }
