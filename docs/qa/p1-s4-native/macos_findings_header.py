@@ -52,11 +52,49 @@ def active_ids_from_discovery(discovery):
         bounds = current.get("bounds")
         require(type(current.get("enabled")) is bool,
                 "发现项标题区启用状态缺失")
-        if (current["enabled"] is True and isinstance(bounds, list)
-                and len(bounds) == 4 and bounds[2] > 0 and bounds[3] > 0):
+        if current["enabled"]:
+            rect(bounds)
             result.append(ident)
     require("findings-search" in result, "发现项搜索输入不可用")
     return result
+
+
+def validate_reveal(before, after, ident, percent):
+    """仅统计标题区裁切控件随同一内容锚点移动后的完整显示。"""
+    anchor = "findings-search"
+    old_anchor = rect(before["controls"][anchor]["bounds"])
+    new_anchor = rect(after["controls"][anchor]["bounds"])
+    delta = new_anchor[1] - old_anchor[1]
+    if percent == 100:
+        require(abs(delta) <= 1, "100% 标题区发生无用滚动")
+    if ident not in HEADER_IDS:
+        return False
+    old = rect(before["controls"][ident]["bounds"])
+    new = rect(after["controls"][ident]["bounds"])
+    target_delta = new[1] - old[1]
+    if percent == 100:
+        require(abs(target_delta) <= 1,
+                "100% 标题区发生无用滚动")
+        return False
+    if contains(before["header"], old):
+        return False
+    top = before["header"][1]
+    bottom = top + before["header"][3]
+    direction = 1 if old[1] < top else -1 if old[1] + old[3] > bottom else 0
+    require(direction and delta * direction > 1 and abs(delta - target_delta) <= 1
+            and abs(new[0] - old[0]) <= 1 and abs(new[2] - old[2]) <= 1
+            and abs(new[3] - old[3]) <= 1 and contains(after["header"], new),
+            "标题区裁切控件未随内容向可见方向移动")
+    return True
+
+
+def discovery_state(initial, discovery):
+    """使用首次原生发现的坐标作为第一次按键前的标题区基准。"""
+    controls = dict(initial["controls"])
+    for item in discovery:
+        if item["id"] in controls:
+            controls[item["id"]] = dict(controls[item["id"]], bounds=item["bounds"])
+    return dict(initial, controls=controls)
 
 
 def active_header_ids(data):
@@ -73,7 +111,9 @@ def read_state(data, pid, primary, header_ids=None):
             "发现项标题区失去前台窗口所有权")
     require(not any(n.get("id") == "finding-detail-sheet" for n in data["nodes"]),
             "发现项标题区出现意外详情抽屉")
-    header_ids = active_header_ids(data) if header_ids is None else header_ids
+    discovered = active_header_ids(data)
+    require(header_ids is None or header_ids == discovered, "发现项标题区启用状态变化")
+    header_ids = discovered
     controls = {}
     for ident in header_ids + [primary]:
         current = raw_node(data, ident)
@@ -150,13 +190,19 @@ def findings_header_probe_passed(child):
         require(set(initial["controls"]) == set(header_ids + [primary]),
                 "发现项标题区控制集合不完整")
         reveals = 0
-        previous = initial
+        previous = discovery_state(initial, probe["header_discovery"]) if "header_ids" in probe else initial
         for step, target in zip(steps, expected):
             if "header_ids" in probe:
                 require(step["state"]["active_ids"] == header_ids,
                         "发现项标题区实际键盘候选不一致")
+                for ident in header_ids:
+                    require(step["state"]["controls"][ident]["enabled"] is True,
+                            "发现项标题区控件已禁用")
             validate_step(step, target, initial, pid, percent, primary)
-            if previous["controls"][target[1]]["bounds"] != step["state"]["controls"][target[1]]["bounds"]:
+            if "header_ids" in probe:
+                reveals += validate_reveal(previous, step["state"], target[1], percent)
+            elif previous["controls"][target[1]]["bounds"] != step["state"]["controls"][target[1]]["bounds"]:
+                # 旧版全覆盖收据缺少候选发现记录，保留原判定。
                 reveals += 1
             previous = step["state"]
         require(percent != 200 or reveals > 0, "200% 标题区没有发生真实焦点揭示")
@@ -176,6 +222,7 @@ def run_findings_header_probe(command, pid, percent, primary, probe, save):
         header_ids = discovered["active_ids"]
         probe["header_discovery"] = header_discovery(last)
         probe["header_ids"] = header_ids
+        previous = discovered
         for expected in sequence(primary, header_ids):
             key, ident = expected
             require(command("key", key) == "keyed", "未发送真实发现项标题区按键")
@@ -189,9 +236,11 @@ def run_findings_header_probe(command, pid, percent, primary, probe, save):
                     step = dict(key=key, id=ident, state=state)
                     validate_step(step, expected, initial or state, pid, percent, primary)
                     if state == prior:
+                        validate_reveal(previous, state, ident, percent)
                         if initial is None:
                             initial = state
                         probe["steps"].append(step)
+                        previous = state
                         save()
                         break
                     prior = state
