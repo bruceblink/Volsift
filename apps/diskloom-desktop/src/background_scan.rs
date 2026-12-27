@@ -284,6 +284,7 @@ impl DiskloomApp {
             || self.background_scan.quitting
             || self.background_busy()
             || self.scanning
+            || self.cargo_temp.discovering()
             || self.choosing_directory
             || self.settings.busy
             || self.cleanup_execution.running
@@ -397,6 +398,7 @@ impl DiskloomApp {
 
     fn show_background_results(&mut self) {
         if self.scanning
+            || self.cargo_temp.discovering()
             || self.background_busy()
             || self.choosing_directory
             || self.settings.busy
@@ -426,6 +428,9 @@ impl DiskloomApp {
             return;
         }
         let report = self.background_scan.report.take().unwrap();
+        if let Some(destination) = self.cargo_temp.clear_selected() {
+            self.set_cleanup_destination(destination);
+        }
         self.reset_report();
         self.scan_timing = Some(report.timing);
         self.frozen_limits = Some(report.limits);

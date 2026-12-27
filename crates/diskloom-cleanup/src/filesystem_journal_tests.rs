@@ -10,6 +10,10 @@ use std::{
     os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
 };
 
+#[cfg(target_os = "macos")]
+#[path = "filesystem_cargo_temp_journal_fixture.rs"]
+mod cargo_fixture;
+
 pub(super) struct Fixture {
     _temp: tempfile::TempDir,
     source: PathBuf,

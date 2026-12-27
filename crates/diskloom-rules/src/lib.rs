@@ -1,11 +1,15 @@
 //! Volsift 的纯规则层。
 //!
-//! 规则只接收路径名和同级目录标记，不读取文件内容，也不执行删除。这样可以把误报
-//! 控制条件写清楚，并在没有 GUI 或平台服务时独立测试。
+//! 普通规则只接收路径名和同级目录标记。macOS 临时 Cargo 专用规则还核验
+//! 有界标记头和进程占用。规则不执行删除。
 
 use std::path::Path;
 
 use diskloom_core::{Confidence, FindingCategory};
+
+/// macOS temporary Cargo cache evidence and checks.
+#[cfg(target_os = "macos")]
+pub mod cargo_temp;
 
 /// 规则匹配后的说明。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

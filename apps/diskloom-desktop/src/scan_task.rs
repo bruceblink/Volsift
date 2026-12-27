@@ -54,6 +54,8 @@ impl DiskloomApp {
         let Some((request, control)) = prepared else {
             return;
         };
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        let cargo_temp = self.cargo_temp.matches(&request.roots[0]);
         self.start_scan_clock(cx);
         let token = self.usage_snapshot.token();
         let window = window.window_handle();
@@ -62,22 +64,39 @@ impl DiskloomApp {
         let (sender, receiver) = async_channel::bounded(64);
         let worker = cx.background_spawn(async move {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                scan_artifacts_with_tree(
+                let emit = |event| {
+                    if sender.send_blocking(event).is_err() {
+                        worker_control.cancel();
+                    }
+                };
+                #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+                let result = if cargo_temp {
+                    diskloom_scanner::cargo_temp::scan(&request, &worker_control, emit)
+                        .map(|()| None)
+                } else {
+                    scan_artifacts_with_tree(
+                        &request,
+                        &worker_control,
+                        TreeLimits::default(),
+                        &mode,
+                        emit,
+                    )
+                };
+                #[cfg(not(all(target_os = "macos", not(feature = "mas-sandbox"))))]
+                let result = scan_artifacts_with_tree(
                     &request,
                     &worker_control,
                     TreeLimits::default(),
                     &mode,
-                    |event| {
-                        if sender.send_blocking(event).is_err() {
-                            worker_control.cancel();
-                        }
-                    },
-                )
-                .map_err(|error| match error {
+                    emit,
+                );
+                result.map_err(|error| match error {
                     diskloom_scanner::ScanError::RootNotDirectory(path) => {
                         format!("扫描根目录不是目录：{}", PathText::new(&path).text)
                     }
                     diskloom_scanner::ScanError::EmptyRoots => error.to_string(),
+                    #[cfg(target_os = "macos")]
+                    diskloom_scanner::ScanError::InvalidCargoTempRoot => error.to_string(),
                 })
             }))
             .unwrap_or_else(|_| Err("扫描后台任务异常退出".to_owned()));

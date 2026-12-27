@@ -4,6 +4,10 @@ use crate::filesystem::{
     RestoreRequest, RestoreState,
 };
 
+#[cfg(target_os = "macos")]
+#[path = "filesystem_cargo_temp_restore_tests.rs"]
+mod cargo_tests;
+
 impl RestoreAccessBackend for Backend {
     fn confirm_restore(
         &mut self,

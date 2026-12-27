@@ -89,6 +89,13 @@ impl DiskloomApp {
             .min_w(px(0.0))
             .min_h(px(0.0))
             .gap(px(12.0));
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        {
+            scroll = scroll.child(self.cargo_temp_controls(cx));
+            if self.cargo_temp.open {
+                scroll = scroll.child(self.cargo_temp_panel(cx));
+            }
+        }
         // The directory chart and list share a row in wide windows; volume
         // capacity is a separate metric. Scan controls are outside the scroll.
         scroll = scroll.children(self.artifact_scope_panel(cx));

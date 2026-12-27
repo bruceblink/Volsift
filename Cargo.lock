@@ -1394,6 +1394,8 @@ name = "diskloom-rules"
 version = "0.1.1"
 dependencies = [
  "diskloom-core",
+ "rustix",
+ "tempfile",
 ]
 
 [[package]]
@@ -1403,6 +1405,7 @@ dependencies = [
  "diskloom-core",
  "diskloom-rules",
  "rolldown-file-id",
+ "rustix",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",

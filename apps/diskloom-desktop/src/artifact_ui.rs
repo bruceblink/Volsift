@@ -65,14 +65,21 @@ impl DiskloomApp {
 
     #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     pub(super) fn quick_scan_button(&self, cx: &mut Context<Self>) -> Button {
+        let enabled = self.can_start_scan();
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        let enabled = enabled
+            && !self
+                .root_path
+                .as_deref()
+                .is_some_and(|root| self.cargo_temp.matches(root));
         Button::new("overview-quick-scan")
             .accessibility_id("overview-quick-scan")
             .primary()
             .h(control_height(44.0))
             .label("快速检查")
-            .disabled(!self.can_start_scan())
+            .disabled(!enabled)
             .semantic_click(
-                self.can_start_scan(),
+                enabled,
                 cx.listener(|this, _, window, cx| {
                     this.start_quick_scan(window, cx);
                 }),

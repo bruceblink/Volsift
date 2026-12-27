@@ -180,11 +180,16 @@ impl DiskloomApp {
         }
     }
 
-    pub(super) fn begin_scan_task(&mut self, max_depth: usize, max_entries: usize) {
+    pub(super) fn begin_scan_task(
+        &mut self,
+        max_depth: usize,
+        max_entries: usize,
+        include_hidden: bool,
+    ) {
         self.frozen_limits = Some(FrozenLimits {
             max_depth,
             max_entries,
-            include_hidden: self.include_hidden,
+            include_hidden,
         });
         self.scan_timing = Some(ScanTiming::start());
         self.scan_activity_id = Some(uuid::Uuid::new_v4());
@@ -294,6 +299,15 @@ impl DiskloomApp {
         if !self.can_start_scan() {
             return None;
         }
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        if purpose != ArtifactScan::All
+            && self
+                .root_path
+                .as_deref()
+                .is_some_and(|root| self.cargo_temp.matches(root))
+        {
+            return None;
+        }
         if let ArtifactScan::One(path) = &purpose
             && (!self.artifact_measurement_allowed()
                 || !self
@@ -312,6 +326,11 @@ impl DiskloomApp {
         if self.cleanup_execution.operation_id.is_some() || self.cleanup_execution.rescan_required {
             self.invalidate_artifact_history();
         }
+        #[cfg(all(target_os = "macos", not(feature = "mas-sandbox")))]
+        if self.cargo_temp.matches(&request.roots[0]) {
+            // Cache inventories must include hidden entries, including .fingerprint.
+            request.include_hidden = true;
+        }
         self.reset_report();
         self.artifacts.begin(
             purpose,
@@ -324,7 +343,11 @@ impl DiskloomApp {
         );
         self.status = "正在准备扫描".to_owned();
         self.scanning = true;
-        self.begin_scan_task(request.max_depth, request.max_entries);
+        self.begin_scan_task(
+            request.max_depth,
+            request.max_entries,
+            request.include_hidden,
+        );
         let control = ScanControl::new();
         self.scan_control = Some(control.clone());
         self.record_scan_activity(
