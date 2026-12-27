@@ -6,6 +6,20 @@ use super::CargoTempState;
 use crate::DiskloomApp;
 
 #[test]
+fn cargo_controls_follow_the_report_when_a_directory_tree_is_available() {
+    use super::CargoTempPlacement;
+
+    assert_eq!(
+        CargoTempPlacement::for_report(false),
+        CargoTempPlacement::BeforeReport
+    );
+    assert_eq!(
+        CargoTempPlacement::for_report(true),
+        CargoTempPlacement::AfterReport
+    );
+}
+
+#[test]
 fn regular_selection_clears_cargo_mode_even_for_the_same_path() {
     let root = PathBuf::from("/private/tmp/keylo-example/target");
     let mut app = DiskloomApp::new();

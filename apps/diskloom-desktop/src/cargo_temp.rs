@@ -10,6 +10,23 @@ use diskloom_scanner::ScanControl;
 
 const PAGE_SIZE: usize = 10;
 
+/// Keep the directory browser adjacent to the main scan controls when present.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CargoTempPlacement {
+    BeforeReport,
+    AfterReport,
+}
+
+impl CargoTempPlacement {
+    pub(super) fn for_report(has_tree: bool) -> Self {
+        if has_tree {
+            Self::AfterReport
+        } else {
+            Self::BeforeReport
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct CargoTempState {
     selected: Option<(PathBuf, CleanupDestination)>,
