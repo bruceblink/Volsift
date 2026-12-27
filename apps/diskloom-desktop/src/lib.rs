@@ -15,6 +15,8 @@ mod activity;
 mod cleanup_direct;
 mod cleanup_execution;
 mod cleanup_page;
+mod cleanup_preview;
+mod cleanup_preview_layout;
 mod cleanup_review;
 mod detail_focus;
 mod finding_list;
@@ -176,6 +178,8 @@ pub struct DiskloomApp {
     findings_scroll: gpui_kit::ScrollHandle,
     findings_reveal: settings_reveal::PageReveal,
     findings_header_reveal: settings_reveal::PageReveal,
+    cleanup_preview_reveal: settings_reveal::PageReveal,
+    cleanup_preview_key: Option<(Option<u64>, usize, bool)>,
     findings_scroll_revision: u64,
     findings_search: Option<Entity<InputState>>,
     findings_search_subscription: Option<Subscription>,
@@ -239,6 +243,8 @@ impl DiskloomApp {
             findings_scroll: findings_reveal.scroll.clone(),
             findings_reveal,
             findings_header_reveal: settings_reveal::PageReveal::default(),
+            cleanup_preview_reveal: settings_reveal::PageReveal::default(),
+            cleanup_preview_key: None,
             findings_scroll_revision: 0,
             findings_search: None,
             findings_search_subscription: None,

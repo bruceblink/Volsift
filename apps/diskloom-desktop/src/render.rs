@@ -37,6 +37,7 @@ impl Render for DiskloomApp {
         self.ensure_settings(cx);
         self.ensure_volumes(cx);
         self.ensure_findings_browser(window, cx);
+        self.sync_cleanup_preview_reveal();
         #[cfg(all(feature = "mas-sandbox", target_os = "macos"))]
         if self.settings.initialized && !self.settings.busy {
             self.ensure_authorization(cx);
@@ -90,6 +91,8 @@ impl Render for DiskloomApp {
         } else if self.active_page == "findings" {
             self.findings_reveal.bind("findings", window, cx);
             self.findings_header_reveal.bind("findings", window, cx);
+        } else if self.cleanup_preview_active() {
+            self.cleanup_preview_reveal.bind("cleanup", window, cx);
         }
         self.detail_focus.finish_frame();
         h_flex()
