@@ -33,4 +33,4 @@ diskloom-core = { path = "crates/diskloom-core" }
 diskloom-cleanup = { path = "crates/diskloom-cleanup" }
 diskloom-rules = { path = "crates/diskloom-rules" }
 diskloom-scanner = { path = "crates/diskloom-scanner" }
-gpui-kit = "~1.0.0"
+gpui-kit = "~1.1.0"
