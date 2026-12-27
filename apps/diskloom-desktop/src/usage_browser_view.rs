@@ -403,12 +403,22 @@ impl DiskloomApp {
             || "键盘未选择".to_owned(),
             |target| format!("键盘已选择：{}", target_name(tree, target)),
         );
+        let summary = self
+            .usage_browser
+            .focus()
+            .and_then(|id| tree.node(id))
+            .is_some_and(|node| node.is_artifact_summary());
+        let browser_label = if summary {
+            "目录空间浏览；开发产物目录汇总，不保留内部明细；Escape 返回"
+        } else {
+            "目录空间浏览；上下键选择，Enter 进入，Escape 返回"
+        };
         let header = self.usage_header(tree, token, keyboard_selection.clone(), cx);
         v_flex()
             .id(token.element_scope())
             .role(Role::Group)
             .accessibility_id("usage-keyboard-browser")
-            .aria_label("目录空间浏览；上下键选择，Enter 进入，Escape 返回")
+            .aria_label(browser_label)
             .aria_value(keyboard_selection.clone())
             .track_focus(handle)
             .key_context("VolsiftUsageBrowser")

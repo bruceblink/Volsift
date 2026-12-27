@@ -264,6 +264,8 @@ def run_test(binary, helper, output, requested_size=None, text_percent=100, volu
         (second / "target").mkdir(parents=True)
         (second / "Cargo.toml").write_text("[package]\nname='secondary'\n", encoding="utf-8")
         (second / "target" / "artifact.bin").write_bytes(b"y" * 1024)
+        # Ordinary files remain browsable; Rust target descendants are summarized.
+        (second / "navigation.bin").write_bytes(b"z" * 3072)
         for i in range(120):
             (root / f"small-{i:03}").write_bytes(b"x")
         before = manifest(root)
