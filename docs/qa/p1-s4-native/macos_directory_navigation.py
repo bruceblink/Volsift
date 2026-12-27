@@ -42,12 +42,13 @@ def snapshot(data, pid, percent):
     require(1 <= len(crumbs) <= 3, "Unexpected breadcrumb depth")
     crumbs = [node(data, f"usage-crumb-{i}") for i in range(len(crumbs))]
     back = node(data, "usage-back")
-    row = node(data, "usage-row-0-0")
-    require(all(n["role"] == "AXButton" for n in crumbs+[back, row])
-            and row["enabled"] is True, "Wrong directory controls")
+    rows = [n for n in data["nodes"] if n.get("id") == "usage-row-0-0"]
+    require(len(rows) <= 1, "Ambiguous first directory row")
+    require(all(n["role"] == "AXButton" for n in crumbs+[back]+rows)
+            and all(n["enabled"] is True for n in rows), "Wrong directory controls")
     return validate(dict(window=rect(data["window_bounds"]), outer=rect(outer["bounds"]),
                          inner=rect(inner["bounds"]), anchor=rect(anchor["bounds"]),
-                         row=controls(row), back=controls(back),
+                         row=controls(rows[0]) if rows else None, back=controls(back),
                          selection=controls(node(data, "usage-keyboard-selection")),
                          crumbs=[controls(n) for n in crumbs]), percent)
 
@@ -62,8 +63,14 @@ def validate(s, percent):
         require(contains(anchor, rect(control["bounds"]))
                 and isinstance(control["labels"], list) and control["labels"],
                 "Control outside its real header")
-    require(rect(s["row"]["bounds"])[3] >= 40*percent/100
-            and s["row"]["enabled"] is True, "Missing first directory row")
+    # A header reveal can move the entire list below the outer viewport.
+    # AX may omit a wholly clipped row; never accept its absence in view.
+    row = s["row"]
+    if row is None:
+        require(inner[1] >= outer[1]+outer[3], "Missing first directory row in view")
+    else:
+        require(rect(row["bounds"])[3] >= 40*percent/100
+                and row["enabled"] is True, "Invalid first directory row")
     require(s["back"]["enabled"] is (len(s["crumbs"]) > 1)
             and all(c["enabled"] is (i < len(s["crumbs"])-1)
                     for i, c in enumerate(s["crumbs"])), "Wrong breadcrumb enabled states")
@@ -73,14 +80,19 @@ def validate(s, percent):
 def matches(s, path, selected, root, key):
     if (len(s["crumbs"]) != len(path)+1 or s["crumbs"][0]["labels"] != root
             or any(f"返回目录 {name}" not in c["labels"]
-                   for name, c in zip(path, s["crumbs"][1:]))
-            or not any(label.startswith(FIRST_ROWS[path]+" · ") for label in s["row"]["labels"])):
+                   for name, c in zip(path, s["crumbs"][1:]))):
+        return False
+    row = s["row"]
+    if row is None:
+        if key not in ("enter", "escape"):
+            return False
+    elif not any(label.startswith(FIRST_ROWS[path]+" · ") for label in row["labels"]):
         return False
     label = "键盘未选择" if selected is None else f"键盘已选择：{selected}"
     if label not in s["selection"]["labels"]:
         return False
     if key == "down":
-        return (contains(s["outer"], s["inner"]) and contains(s["inner"], s["row"]["bounds"])
+        return (contains(s["outer"], s["inner"]) and contains(s["inner"], row["bounds"])
                 and s["anchor"][1] < s["outer"][1]-1)
     if key in ("enter", "escape"):
         return contains(s["outer"], s["anchor"])
