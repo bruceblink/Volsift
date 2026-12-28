@@ -44,6 +44,8 @@
 - 临时 GPUI `TestAppContext` 无头测试在 980×640 下验证快速检查、两个单项统计按钮的滚动与点击、全范围统计及历史值“待核验”提示。实际字体 32 px 的 200% 文字测试验证了全范围统计。此测试不提供真实窗口验收证据。
 - 同一候选的 [macOS 清理安全工作流](https://github.com/bruceblink/Volsift/actions/runs/52081950781)已通过。[macOS 原生验收工作流](https://github.com/bruceblink/Volsift/actions/runs/52081947756)的原生构建、清理与恢复、系统回收站步骤通过，980×640、200% 文字下的原生焦点检查失败。已调整快速检查按钮的焦点顺序，等待新候选复验。S01 保持验收中。若发现阻塞问题，可停用快查入口并保留原只读扫描和清理安全检查。
 
+- 2026-12-28 核验主线提交 `a36ecdef981ab861f9cc2eb22b64ebd8081e4b64`：同一提交的[macOS 原生验收](https://github.com/bruceblink/Volsift/actions/runs/52187200205/job/161378263034)和[macOS 清理安全验收](https://github.com/bruceblink/Volsift/actions/runs/52187216424/job/161378315655)均实际通过，原生辅助功能窗口交互、权限拒绝、挂载边界、清理恢复以及系统废纸篓步骤均成功。Windows、Linux 未选择的检查仍为跳过。此处补记该提交的证据，不将其推广为新版 UI 或正式发行验收；S01 仍按现行完整条件单独结算。
+
 ## S02 首次扫描与内存索引
 
 前置为 S01 的汇总节点与完整性状态。优化首次扫描，不依赖历史缓存。

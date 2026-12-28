@@ -2,7 +2,7 @@
 
 功能顺序、当前状态和逐项验收只在[三平台统一开发路线](docs/prototype-feature-roadmap.md)维护。当前阶段及其完成条件以该文件为准。
 
-- [界面设计](DESIGN.md)说明窗口、视觉和交互。
+- [界面设计](DESIGN.md)说明窗口、视觉和交互。 [产品功能与界面优化建议](docs/design/product-ui-polish-2026-12-28.md)记录本轮设计打磨方案。
 - [架构与安全](02-architecture-and-security.md)说明组件职责、扫描范围和清理边界。
 - [Release 发布规范](docs/release-policy.md)说明发行条件。[部署手册](docs/deployment.md)说明 macOS 构建与部署。
 
