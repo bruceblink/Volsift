@@ -1,6 +1,6 @@
 # Volsift 开发与验收计划
 
-本文是唯一开发计划。当前为 **S01 开发产物目录汇总**，已实现，验收中。下一步先核对 S01 证据，再进入 S02。S02 至 S10 是目标范围，不表示已完成。每次只推进一个阶段，保留已有能力，先检查差异再开发。
+本文是唯一开发计划。S01 已完成 macOS 日常验收。当前为 **S02 首次扫描与内存索引**，先核对现有目录树、索引预算与排行缺口。S02 至 S10 是目标范围，不表示已完成。每次只推进一个阶段，保留已有能力，先检查差异再开发。
 
 阅读入口为[界面设计](DESIGN.md)和[架构与安全](02-architecture-and-security.md)。执行顺序从[目录汇总](#s01-开发产物目录汇总)开始，随后依次完成[首次扫描](#s02-首次扫描与内存索引)、[本地索引](#s03-可选本地索引与增长对比)、[空间分析](#s04-空间分析与大文件)、[项目归组](#s05-开发项目归组与保护)、[系统快查](#s06-系统位置快查与-windows-系统盘分类)、[清单恢复](#s07-清理清单与记录恢复统一)、[Windows 写入](#s08-windows-原生写入与恢复)、[回收站](#s09-linux-回收站与三端普通文件单项操作)和[体验收尾](#s10-生态规则后台提醒与体验收尾)。
 
@@ -53,6 +53,20 @@
 1. 先把已有测试和原生记录对应到上面的条件。对照有标记与无标记的同名目录、10 万文件快查、按需统计和完整遍历。检查硬链接、重叠、拒绝访问和过期数据。只补缺失或受变更影响的验证。
 2. 在 macOS 核对未知不显示为零、缩放后快查按钮可达、旧报告不能执行清理、完整扫描后必须重新选择。每项记录提交、测试命令或窗口操作及结果。
 3. 适用检查通过后再将 S01 标为完成并开始 S02。共享正确性或清理安全问题必须先修复。Windows 和 Linux 缺少的原生证据单列，不作为 macOS 已通过的证据，也不因单个平台未运行暂停 macOS 工作。
+
+### S01 验收结论（2027-01-02）
+
+macOS 日常范围通过。标记、权限拒绝和 10 万文件的证据见上文。以下是补充核对，不是发行验收。
+
+- 在 `f98cff83bcd82f7e9c19713f3f141fda2606692a` 上，使用临时合成目录执行以下命令。桌面 9 项、扫描器 2 项、清理预检 3 项通过。目录树和候选的大小标签将未测量目录显示为“待统计”，区别于实测空目录。此项验证显示逻辑，不是原生窗口截图。改动设置、丢失标记和访问受限时，旧大小或清理确认不能继续生效。嵌套候选不重复计算，跨候选硬链接及嵌套符号链接在预检时拒绝。
+- [缩放与焦点回执](https://github.com/bruceblink/Volsift/actions/runs/53197600150)对应 `14a65146b0d4501cb188c8dfcdc9ea32ecfed713`。在 980×640 下，100% 和 200% 文字设置均可用 Tab 和 Shift+Tab 到达快查按钮。
+- [原生窗口复验](https://github.com/bruceblink/Volsift/actions/runs/53204760831/job/164759774395)对应 `08c14f8570d5c9baf7b26e9b5829a2c6134ea58d`。先选择候选，再快查。确认汇总页没有清理操作；完整重扫后两个候选均未选中，复核按钮不可用。回执含 `summary_cleanup_unavailable` 和 `full_rescan_requires_reselection`。Linux 与 Windows 原生检查未执行，仍待补验。
+
+```sh
+cargo test --offline --locked -p diskloom-desktop --lib -- pending_artifact_size_is_not_an_empty_directory artifact_ui::tests artifact_state_tests --include-ignored
+cargo test --offline --locked -p diskloom-scanner --lib -- generic_candidates_do_not_expand_or_duplicate_nested_artifacts zero_is_known_only_after_measurement_and_hardlinks_use_path_weights_in_tree
+cargo test --offline --locked -p diskloom-cleanup --lib -- nested_links_and_special_entries_do_not_pass_preflight hard_links_between_candidates_fail_closed no_follow_rejects_links_at_source_leaf_intermediate_root_and_destination
+```
 
 ## S02 首次扫描与内存索引
 
