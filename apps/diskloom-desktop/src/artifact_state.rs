@@ -102,6 +102,10 @@ impl DiskloomApp {
 
     #[cfg(not(all(feature = "mas-sandbox", target_os = "macos")))]
     pub(super) fn artifact_report_token(&self) -> Option<u64> {
+        // 修改扫描设置会使旧范围失效，即使之后把设置改回原值。
+        if !self.artifact_scope_matches() {
+            return None;
+        }
         self.usage_snapshot.token()
     }
 
