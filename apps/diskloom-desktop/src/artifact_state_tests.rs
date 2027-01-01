@@ -213,3 +213,39 @@ fn real_quick_one_and_full_reports_require_fresh_cleanup_selection() {
     app.select_root(root.join("other"));
     assert!(app.previous_artifact_size(0).is_none());
 }
+
+#[test]
+fn quick_scan_does_not_revive_a_removed_projects_old_size() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let marker = root.join("Cargo.toml");
+    let target = root.join("target");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(&marker, b"[package]\n").unwrap();
+    std::fs::write(target.join("payload"), b"data").unwrap();
+    let mut app = DiskloomApp::new();
+    app.select_root(root);
+    scan_report(&mut app, ArtifactScan::Quick, false);
+    scan_report(&mut app, ArtifactScan::One(target.clone()), false);
+    assert_eq!(app.findings[0].bytes, 4);
+    scan_report(&mut app, ArtifactScan::Quick, false);
+    assert!(app.previous_artifact_size(0).unwrap().contains("待核验"));
+
+    // The same path becomes ordinary, then a project again in this session.
+    std::fs::remove_file(&marker).unwrap();
+    scan_report(&mut app, ArtifactScan::Quick, false);
+    assert!(app.findings.is_empty());
+    std::fs::remove_file(target.join("payload")).unwrap();
+    std::fs::write(marker, b"[package]\n").unwrap();
+    scan_report(&mut app, ArtifactScan::Quick, false);
+    assert_eq!(app.findings.len(), 1);
+    assert!(app.previous_artifact_size(0).is_none());
+    assert_eq!(DiskloomApp::finding_size_label(&app.findings[0]), "待统计");
+    assert!(app.begin_cleanup_review().is_none());
+
+    scan_report(&mut app, ArtifactScan::One(target), false);
+    assert_eq!(app.findings[0].bytes, 0);
+    assert!(!app.findings[0].artifact_pending());
+    assert_ne!(DiskloomApp::finding_size_label(&app.findings[0]), "待统计");
+    assert!(app.begin_cleanup_review().is_none());
+}
