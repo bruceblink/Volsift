@@ -20,6 +20,13 @@ def require(value, message):
     if not value:
         raise RuntimeError(message)
 
+def require_summary_only(nodes):
+    scope = [node for node in nodes if node["id"] == "artifact-measure-scope"]
+    require(len(scope) == 1 and scope[0]["enabled"], "Missing active summary rescan")
+    forbidden = {"begin-cleanup-review", "confirm-cleanup-review", "execute-cleanup"}
+    require(not any(node["id"] in forbidden or node["id"].startswith("cleanup-item-")
+                    for node in nodes), "Quick scan exposed cleanup actions")
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -195,6 +202,24 @@ def run(binary, helper, picker, output, system_trash=False):
                 invoke("overview-start-scan")
                 wait("overview-start-scan", "重新只读扫描", True)
                 cleanup_ready()
+                if not system_trash:
+                    # A quick report must invalidate the earlier selection. A full
+                    # rescan may restore the rows, never the previous consent.
+                    invoke("cleanup-item-0", "加入预览")
+                    wait("cleanup-item-0", "移出预览", True)
+                    invoke("nav-overview")
+                    invoke("overview-quick-scan")
+                    wait("overview-start-scan", enabled=True)
+                    invoke("nav-cleanup")
+                    wait("artifact-measure-scope", enabled=True)
+                    require_summary_only(snapshot())
+                    event("summary_cleanup_unavailable")
+                    invoke("artifact-measure-scope")
+                    wait("cleanup-item-0", "加入预览", True)
+                    wait("cleanup-item-1", "加入预览", True)
+                    wait("begin-cleanup-review", enabled=False)
+                    require(contents(source) == before, "Read-only rescans modified the fixture")
+                    event("full_rescan_requires_reselection")
                 if system_trash:
                     def prepare_trash():
                         invoke("cleanup-destination-0", "系统回收站")

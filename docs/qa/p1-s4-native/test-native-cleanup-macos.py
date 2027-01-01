@@ -14,6 +14,15 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 class ReceiptTests(unittest.TestCase):
+    def test_quick_report_requires_positive_evidence_and_no_cleanup_controls(self):
+        scope = {"id": "artifact-measure-scope", "enabled": True}
+        for invalid in ([], [scope, scope], [dict(scope, enabled=False)],
+                        [scope, {"id": "execute-cleanup"}], [scope, {"id": "cleanup-item-0"}],
+                        [scope, {"id": "begin-cleanup-review"}]):
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                module.require_summary_only(invalid)
+        module.require_summary_only([scope])
+
     def test_exact_frame_and_fixture_file_digests(self):
         with tempfile.TemporaryDirectory(prefix="volsift-cleanup-qa-unit-") as directory:
             root = pathlib.Path(directory)
