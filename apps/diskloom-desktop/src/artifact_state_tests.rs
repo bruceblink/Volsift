@@ -180,6 +180,7 @@ fn real_quick_one_and_full_reports_require_fresh_cleanup_selection() {
     assert!(app.findings[0].artifact_pending());
     assert!(app.previous_artifact_size(0).is_none());
     let quick_token = app.artifact_report_token();
+    assert!(quick_token.is_some());
 
     scan_report(&mut app, ArtifactScan::One(target.clone()), false);
     assert_ne!(app.artifact_report_token(), quick_token);
@@ -204,7 +205,14 @@ fn real_quick_one_and_full_reports_require_fresh_cleanup_selection() {
     app.set_hidden_policy(true);
     assert!(app.previous_artifact_size(0).is_none());
     assert!(!app.artifact_measurement_allowed());
+    assert!(app.can_start_scan());
+    assert!(
+        app.artifact_report_token().is_none(),
+        "stale scope is still actionable"
+    );
     scan_report(&mut app, ArtifactScan::Quick, false);
+    assert!(app.artifact_report_token().is_some());
+    assert_ne!(app.artifact_report_token(), quick_token);
     scan_report(&mut app, ArtifactScan::One(target), false);
     scan_report(&mut app, ArtifactScan::Quick, false);
     assert!(app.previous_artifact_size(0).is_some());
