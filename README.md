@@ -9,7 +9,6 @@ Volsift 面向 macOS、Windows 和 Linux。它帮助用户浏览磁盘空间、�
 - [产品与界面设计](DESIGN.md)
 - [开发计划](01-development-plan.md)
 - [架构与安全设计](02-architecture-and-security.md)
-- [三平台统一开发路线](docs/prototype-feature-roadmap.md)
 - [产品身份与迁移](docs/product-identity.md)
 - [macOS 菜单栏与后台运行](docs/03-macos-menu-bar-and-background.md)
 - [macOS 文件访问授权](docs/macos-file-access.md)

@@ -1,6 +1,6 @@
 # macOS 文件访问与清理边界
 
-默认产品采用 macOS 独立分发，使用当前用户的普通 OS 权限。Volsift 尊重 TCC、SIP、ACL 和文件所有权限制。正式发行的签名、公证与部署步骤见 [发行规范](release-policy.md)和[部署手册](deployment.md)。组件职责及扫描设计见[技术设计](../02-architecture-and-security.md)，功能顺序见[开发路线](prototype-feature-roadmap.md)。
+默认产品采用 macOS 独立分发，使用当前用户的普通 OS 权限。Volsift 尊重 TCC、SIP、ACL 和文件所有权限制。正式发行的签名、公证与部署步骤见 [发行规范](release-policy.md)和[部署手册](deployment.md)。组件职责及扫描设计见[技术设计](../02-architecture-and-security.md)，功能顺序见[开发路线](../01-development-plan.md)。
 
 ## 术语与命名
 
