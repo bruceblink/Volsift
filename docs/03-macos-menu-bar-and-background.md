@@ -10,7 +10,7 @@
 | 登录启动（`SMAppService.mainApp`） | 用户显式开启后向系统注册。实际状态由系统返回。 |
 | 后台只读扫描 | 使用已保存的有效默认范围。发现候选时可提醒用户打开报告。 |
 
-本说明适用于 macOS 独立分发。Windows 和 Linux 的后台能力按[三平台统一开发路线](prototype-feature-roadmap.md)另行验收。
+本说明适用于 macOS 独立分发。Windows 和 Linux 的后台能力按[开发与验收计划](../01-development-plan.md)另行验收。
 
 ## 当前实现
 

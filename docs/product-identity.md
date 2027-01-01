@@ -21,7 +21,7 @@ macOS 只读沙箱配置使用 `io.github.bruceblink.volsift.mas.authorization-v
 
 工作区为 `0.1.1` 开发候选。已公开版本及资产以 [GitHub Releases](https://github.com/bruceblink/Volsift/releases) 为准。更名和本地构建不创建 Tag 或 Release，也不证明签名、公证或首次启动已经验收。
 
-正式品牌发行前仍须核验目标市场商标和近似名称。发行流程见 [Release 发布规范](release-policy.md)及 [macOS 构建与部署手册](deployment.md)。开发队列见[三平台统一开发路线](prototype-feature-roadmap.md)。
+正式品牌发行前仍须核验目标市场商标和近似名称。发行流程见 [Release 发布规范](release-policy.md)及 [macOS 构建与部署手册](deployment.md)。开发队列见[开发与验收计划](../01-development-plan.md)。
 
 ## 本地构建
 

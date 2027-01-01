@@ -40,4 +40,4 @@
 - Linux、Windows 不作为本版支持平台；正式升级安装、可信签名、公证及商业发行认证延期。
 - 本版不发布容器镜像或独立 CLI 安装包。
 
-完整流程见 [Release 发布规范](docs/release-policy.md)，阶段证据见 [开发路线](docs/prototype-feature-roadmap.md)。
+完整流程见 [Release 发布规范](docs/release-policy.md)，阶段证据见 [开发路线](01-development-plan.md)。
