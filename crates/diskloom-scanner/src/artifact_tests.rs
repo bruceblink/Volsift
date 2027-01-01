@@ -104,6 +104,23 @@ fn quick_one_and_all_keep_only_artifact_summaries() {
     assert!(all.node(modules).unwrap().is_artifact_summary());
     assert_eq!(all.children(modules).count(), 0);
     assert_eq!(all.node(all.root_id()).unwrap().total_bytes(), Some(3));
+    for tree in [&quick, &one, &all] {
+        let ranking = tree.largest_files(10);
+        assert_eq!(ranking.omitted, 0);
+        let mut paths: Vec<_> = ranking
+            .files
+            .into_iter()
+            .map(|id| tree.path(id).unwrap())
+            .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                root.join("project/Cargo.toml"),
+                root.join("project/package.json")
+            ]
+        );
+    }
 }
 
 #[test]
