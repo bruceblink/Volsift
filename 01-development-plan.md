@@ -46,6 +46,8 @@
 
 - 2026-12-28 核验主线提交 `a36ecdef981ab861f9cc2eb22b64ebd8081e4b64`：同一提交的[macOS 原生验收](https://github.com/bruceblink/Volsift/actions/runs/52187200205/job/161378263034)和[macOS 清理安全验收](https://github.com/bruceblink/Volsift/actions/runs/52187216424/job/161378315655)均实际通过，原生辅助功能窗口交互、权限拒绝、挂载边界、清理恢复以及系统废纸篓步骤均成功。Windows、Linux 未选择的检查仍为跳过。此处补记该提交的证据，不将其推广为新版 UI 或正式发行验收；S01 仍按现行完整条件单独结算。
 
+- 2027-01-02：以 `5e8f1bd2eb7e86c1fa476c701ec176addc2cbe55` 为基线，在 macOS ARM64、Rust 1.101.0 运行 `cargo test --locked --offline -p diskloom-scanner artifact -- --include-ignored --skip hundred_thousand`，10 项通过，含普通用户权限拒绝。新增[四组目录边界测试](crates/diskloom-scanner/src/artifact_tests.rs)：上级标记或同级其他项目标记不能触发汇总；同级匹配后只保留待统计节点；直接以该目录为根仍能查看文件。10 万文件沿用前述证据。本次不涉及窗口交互，不能替代缩放、重新选择和旧报告清理限制的实际界面验收。
+
 ### S01 收尾与转段条件
 
 1. 先把已有测试和原生记录对应到上面的条件。对照有标记与无标记的同名目录、10 万文件快查、按需统计和完整遍历。检查硬链接、重叠、拒绝访问和过期数据。只补缺失或受变更影响的验证。

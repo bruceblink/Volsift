@@ -387,3 +387,49 @@ fn artifact_permission_denial_preserves_partial_summary() {
             .any(|e| matches!(e, ScanEvent::Warning { path, .. } if path == &denied))
     );
 }
+
+#[test]
+fn quick_scan_requires_matching_sibling_and_respects_explicit_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    for (index, (dir, marker, unrelated)) in [
+        ("node_modules", "package.json", "Cargo.toml"),
+        ("target", "Cargo.toml", "settings.gradle"),
+        (".gradle", "settings.gradle", "package.json"),
+        (".gradle", "settings.gradle.kts", "Cargo.toml"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let project = root.join(index.to_string());
+        let artifact = project.join(dir);
+        fs::create_dir_all(&artifact).unwrap();
+        fs::write(artifact.join("payload"), b"data").unwrap();
+        fs::write(project.join(unrelated), b"").unwrap();
+        fs::write(root.join(marker), b"").unwrap();
+
+        // Neither a marker one level up nor an unrelated sibling qualifies.
+        let (ordinary, events) = run(&project, ArtifactScan::Quick);
+        assert!(findings(&events).is_empty());
+        let node = child(&ordinary, ordinary.root_id(), dir);
+        assert!(!ordinary.node(node).unwrap().is_artifact_summary());
+        assert_eq!(ordinary.node(node).unwrap().total_bytes(), Some(4));
+
+        fs::write(project.join(marker), b"").unwrap();
+        let (quick, events) = run(&project, ArtifactScan::Quick);
+        let summary = child(&quick, quick.root_id(), dir);
+        assert!(quick.node(summary).unwrap().is_artifact_summary());
+        assert_eq!(quick.children(summary).count(), 0);
+        assert_eq!(findings(&events).len(), 1);
+        assert!(findings(&events)[0].artifact_pending());
+
+        // An explicit scan of the directory itself must still expose its files.
+        let (direct, events) = run(&artifact, ArtifactScan::Quick);
+        assert!(findings(&events).is_empty());
+        assert_eq!(
+            direct.node(direct.root_id()).unwrap().total_bytes(),
+            Some(4)
+        );
+        child(&direct, direct.root_id(), "payload");
+    }
+}
