@@ -249,3 +249,59 @@ fn quick_scan_does_not_revive_a_removed_projects_old_size() {
     assert_ne!(DiskloomApp::finding_size_label(&app.findings[0]), "待统计");
     assert!(app.begin_cleanup_review().is_none());
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires an unprivileged Unix account and a permission-enforcing temporary filesystem"]
+fn restricted_rescan_revokes_previous_review_until_fresh_selection() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let target = root.join("target");
+    let restricted = root.join("restricted");
+    fs::create_dir(&target).unwrap();
+    fs::create_dir(&restricted).unwrap();
+    fs::write(root.join("Cargo.toml"), b"[package]\n").unwrap();
+    fs::write(target.join("payload"), b"data").unwrap();
+
+    let mut app = DiskloomApp::new();
+    app.select_root(root);
+    scan_report(&mut app, ArtifactScan::All, false);
+    app.update_cleanup_selection(0);
+    let old = app.begin_cleanup_review().expect("initial review");
+
+    let original = fs::metadata(&restricted).unwrap().permissions();
+    fs::set_permissions(&restricted, fs::Permissions::from_mode(0o000)).unwrap();
+    let denied = fs::read_dir(&restricted).unwrap_err();
+    assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);
+    scan_report(&mut app, ArtifactScan::All, false);
+    assert_eq!(app.cleanup_report_state(), CleanupReportState::Partial);
+    assert!(app.cleanup_selected.is_empty());
+    assert!(!app.findings[0].artifact_pending());
+    assert!(!app.confirm_cleanup_review(old));
+    app.update_cleanup_selection(0);
+    assert!(!app.cleanup_assessment().can_confirm());
+    assert!(app.begin_cleanup_review().is_none());
+
+    // Only a pending artifact offers single-item measurement.
+    scan_report(&mut app, ArtifactScan::Quick, false);
+    assert!(
+        matches!(&app.scan_completeness, Some(ScanCompleteness::Partial { reasons })
+        if reasons.contains(&IncompleteReason::IoError))
+    );
+    assert!(app.findings[0].artifact_pending());
+    assert!(app.artifact_measurement_allowed());
+    assert!(app.previous_artifact_size(0).is_none());
+    scan_report(&mut app, ArtifactScan::One(target.clone()), false);
+    fs::set_permissions(&restricted, original).unwrap();
+    assert_eq!(app.findings[0].bytes, 4);
+    assert!(!app.cleanup_assessment().can_confirm());
+    scan_report(&mut app, ArtifactScan::All, false);
+    assert!(app.cleanup_selected.is_empty());
+    assert!(!app.confirm_cleanup_review(old));
+    app.update_cleanup_selection(0);
+    assert!(app.begin_cleanup_review().is_some_and(|new| new != old));
+    assert_eq!(fs::read(target.join("payload")).unwrap(), b"data");
+}
