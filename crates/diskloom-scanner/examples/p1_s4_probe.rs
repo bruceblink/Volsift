@@ -168,4 +168,20 @@ fn measure_tree(tree: DiskUsageTree) {
         "end_peak_kib\t{}",
         peak_kib().map_or("null".into(), |v| v.to_string())
     );
+    // 挂载测试单独启用，不改变普通性能采样或输出格式。
+    if std::env::var_os("VOLSIFT_MOUNT_RANKING").is_some() {
+        let rank = tree.largest_files(1);
+        let largest = rank
+            .files
+            .first()
+            .and_then(|id| tree.node(*id))
+            .and_then(|node| node.total_bytes())
+            .map_or_else(|| "none".to_owned(), |bytes| bytes.to_string());
+        println!(
+            "rank\t{largest}\t{}\t{}",
+            rank.omitted,
+            rank.coverage
+                .contains(diskloom_core::usage::TreeReason::MountBoundary)
+        );
+    }
 }
