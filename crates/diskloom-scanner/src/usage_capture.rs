@@ -192,6 +192,15 @@ mod tests {
         let metadata = fs::symlink_metadata(&child).unwrap();
         let mut capture = Capture::new(root, 8, TreeLimits::default()).unwrap();
         let rid = capture.root();
+        let normal = root.join("normal");
+        fs::write(&normal, b"ok").unwrap();
+        let known = capture
+            .observe(
+                Some(rid),
+                &normal,
+                Some(&fs::symlink_metadata(&normal).unwrap()),
+            )
+            .unwrap();
         // Inject a different device identity; no mount or privilege needed.
         capture.device = capture.device.wrapping_add(1);
         capture.enumerated(Some(rid));
@@ -201,7 +210,11 @@ mod tests {
                 .is_none()
         );
         let tree = capture.finish(&ScanCompleteness::Complete);
-        let id = tree.children(rid).next().unwrap();
+        let rank = tree.largest_files(1);
+        assert_eq!(rank.files, [known]);
+        assert_eq!(rank.omitted, 0);
+        assert!(rank.coverage.contains(TreeReason::MountBoundary));
+        let id = tree.children(rid).find(|id| *id != known).unwrap();
         let node = tree.node(id).unwrap();
         assert!(node.completeness().contains(TreeReason::MountBoundary));
         assert_eq!(node.total_bytes(), None);

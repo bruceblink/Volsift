@@ -206,6 +206,13 @@ fn cancel_on_started_returns_unavailable_and_late_cancel_is_partial() {
     .unwrap()
     .unwrap();
     assert!(matches!(events.last(), Some(ScanEvent::Cancelled { .. })));
+    let partial = tree.largest_files(3);
+    assert!(partial.coverage.contains(TreeReason::Cancelled));
+    // The first progress event precedes metadata reads in a wide directory.
+    // Enumerated names alone must not become zero-byte ranking entries.
+    assert_eq!(tree.node_count(), 1);
+    assert!(partial.files.is_empty());
+    assert_eq!(partial.omitted, 0);
     assert!(
         tree.node(tree.root_id())
             .unwrap()
@@ -260,4 +267,61 @@ fn non_unicode_paths_are_not_collapsed_to_lossy_display_names() {
     assert_ne!(aid, bid);
     assert_eq!(tree.path(aid).unwrap(), root.join(a));
     assert_eq!(tree.path(bid).unwrap(), root.join(b));
+}
+
+#[test]
+fn ranking_retains_native_names_after_fixture_is_gone() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let nested = root.join("项目 甲");
+    fs::create_dir(&nested).unwrap();
+    let big = nested.join("原稿 📝.md");
+    let small = root.join("原稿 📝.md");
+    fs::write(&big, b"123456").unwrap();
+    fs::write(&small, b"12").unwrap();
+    symlink(&big, root.join("alias")).unwrap();
+    let (tree, _) = capture(&ScanRequest::new(vec![root]), TreeLimits::default());
+    // Resolve the actual native directory entries, including filesystem normalization.
+    let first = big.canonicalize().unwrap();
+    let second = small.canonicalize().unwrap();
+    temp.close().unwrap();
+    let rank = tree.largest_files(10);
+    assert_eq!(rank.omitted, 0);
+    let paths: Vec<_> = rank
+        .files
+        .iter()
+        .map(|id| tree.path(*id).unwrap())
+        .collect();
+    assert_eq!(paths, [first, second]);
+}
+
+#[test]
+fn cancellation_preserves_ranked_files_from_completed_sibling_only() {
+    let temp = tempfile::tempdir().unwrap();
+    for dir in ["目录甲", "目录乙"] {
+        let folder = temp.path().join(dir);
+        fs::create_dir(&folder).unwrap();
+        for i in 0..80 {
+            fs::write(folder.join(format!("file-{i}")), vec![1; i]).unwrap();
+        }
+    }
+    let request = ScanRequest::new(vec![temp.path().to_owned()]);
+    let control = ScanControl::new();
+    let tree = scan_with_tree(&request, &control, TreeLimits::default(), |event| {
+        if matches!(event, ScanEvent::Progress { .. }) {
+            control.cancel();
+        }
+    })
+    .unwrap()
+    .unwrap();
+    let rank = tree.largest_files(3);
+    assert!(rank.coverage.contains(TreeReason::Cancelled));
+    assert_eq!(rank.omitted, 77);
+    let sizes: Vec<_> = rank
+        .files
+        .iter()
+        .map(|id| tree.node(*id).unwrap().total_bytes())
+        .collect();
+    assert_eq!(sizes, [Some(79), Some(78), Some(77)]);
 }
