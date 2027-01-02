@@ -14,12 +14,14 @@ class ProbeContract(unittest.TestCase):
     def test_real_probe_shape(self):
         legacy = mount.parse_probe(b"scan\tlegacy\t3\t1\t13\ttrue\t0\t15\t12\tnull\n", "legacy")
         tree = mount.parse_probe(
-            b"scan\ttree\t3\t1\t13\ttrue\t0\t15\t12\tnull\ntree\t3\t512\t7\tfalse\n", "tree")
+            b"scan\ttree\t3\t1\t13\ttrue\t0\t15\t12\tnull\ntree\t3\t512\t7\tfalse\nrank\t7\t0\ttrue\n", "tree")
         selected = mount.parse_probe(
-            b"scan\ttree\t1\t0\t0\ttrue\t0\t15\t12\tnull\ntree\t2\t256\t13\ttrue\n", "tree")
+            b"scan\ttree\t1\t0\t0\ttrue\t0\t15\t12\tnull\ntree\t2\t256\t13\ttrue\nrank\t13\t0\tfalse\n", "tree")
         mount.check_results(legacy, tree, selected)
         for invalid in [dict(tree, measured_bytes=20), dict(tree, tree_complete=True),
-                        dict(tree, candidate_bytes=0), dict(tree, warnings=1)]:
+                        dict(tree, candidate_bytes=0), dict(tree, warnings=1),
+                        dict(tree, largest=13), dict(tree, omitted=1),
+                        dict(tree, mount_boundary=False)]:
             with self.assertRaises(RuntimeError):
                 mount.check_results(legacy, invalid, selected)
         with self.assertRaises(RuntimeError):

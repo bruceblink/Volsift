@@ -39,6 +39,12 @@ def parse_probe(output, mode):
     records = [line.split("\t") for line in lines if line.startswith("tree\t")]
     if mode == "tree":
         require(len(records) == 1 and len(records[0]) == 5, "invalid tree record")
+        ranks = [line.split("\t") for line in lines if line.startswith("rank\t")]
+        require(len(ranks) == 1 and len(ranks[0]) == 4, "invalid ranking record")
+        _, largest, omitted, boundary = ranks[0]
+        require(largest.isdecimal() and omitted.isdecimal() and boundary in ("true", "false"),
+                "invalid ranking fields")
+        result.update(largest=int(largest), omitted=int(omitted), mount_boundary=boundary == "true")
         t = records[0]
         require(t[4] in ("true", "false"), "invalid tree status")
         result.update(nodes=int(t[1]), measured_bytes=int(t[3]), tree_complete=t[4] == "true")
@@ -48,7 +54,9 @@ def parse_probe(output, mode):
 
 
 def probe(binary, mode, root):
-    return parse_probe(run([str(binary), mode, str(root)]), mode)
+    output = subprocess.run([str(binary), mode, str(root)], check=True, capture_output=True,
+                            timeout=120, env=dict(os.environ, VOLSIFT_MOUNT_RANKING="1"))
+    return parse_probe(output.stdout, mode)
 
 
 def check_results(legacy, tree, mounted_root):
@@ -58,6 +66,8 @@ def check_results(legacy, tree, mounted_root):
     require(legacy["findings"] == 1 and legacy["candidate_bytes"] >= 13, legacy)
     require(tree["nodes"] == 3 and tree["measured_bytes"] == 7
             and not tree["tree_complete"], tree)
+    require(tree["largest"] == 7 and tree["omitted"] == 0 and tree["mount_boundary"], tree)
+    require(mounted_root["largest"] >= 13 and not mounted_root["mount_boundary"], mounted_root)
     # A real volume may contain additional filesystem-created metadata.
     # Its candidate length and explicit-root tree need not equal exactly 13.
     require(mounted_root["scan_complete"] and mounted_root["warnings"] == 0
