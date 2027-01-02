@@ -325,3 +325,75 @@ fn cancellation_preserves_ranked_files_from_completed_sibling_only() {
         .collect();
     assert_eq!(sizes, [Some(79), Some(78), Some(77)]);
 }
+
+#[test]
+#[ignore = "creates 100,000 synthetic sparse files in a temporary directory"]
+fn ranking_scale_and_node_boundary() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let request = ScanRequest::new(vec![root.clone()]);
+    let mut existing = 0;
+    for count in [10_000_usize, 100_000] {
+        for i in existing..count {
+            fs::File::create_new(root.join(format!("sample-{i}")))
+                .unwrap()
+                .set_len(i as u64)
+                .unwrap();
+        }
+        existing = count;
+        for max_nodes in [count + 1, count] {
+            let started = std::time::Instant::now();
+            let mut first_progress = None;
+            let mut completed = None;
+            let tree = scan_with_tree(
+                &request,
+                &ScanControl::new(),
+                TreeLimits {
+                    max_nodes,
+                    ..Default::default()
+                },
+                |event| match event {
+                    ScanEvent::Progress { .. } => {
+                        first_progress.get_or_insert(started.elapsed());
+                    }
+                    ScanEvent::Completed { entries, .. } => completed = Some(entries),
+                    ScanEvent::Warning { .. } | ScanEvent::Finding(_) => {
+                        panic!("unexpected scan output")
+                    }
+                    _ => {}
+                },
+            )
+            .unwrap()
+            .unwrap();
+            let elapsed = started.elapsed();
+            assert_eq!(completed, Some(count as u64));
+            assert_eq!(tree.node_count(), max_nodes);
+            let start_rank = std::time::Instant::now();
+            let rank = tree.largest_files(usize::MAX);
+            let ranked = start_rank.elapsed();
+            assert_eq!(rank.files.len(), 1024);
+            assert_eq!(rank.omitted, max_nodes - 1 - 1024);
+            assert_eq!(
+                rank.coverage.contains(TreeReason::NodeLimit),
+                max_nodes == count
+            );
+            let total = tree.node(tree.root_id()).unwrap().total_bytes();
+            if max_nodes > count {
+                assert_eq!(total, Some((count as u128) * (count as u128 - 1) / 2));
+                for (offset, id) in rank.files.iter().enumerate() {
+                    assert_eq!(
+                        tree.path(*id).unwrap(),
+                        root.join(format!("sample-{}", count - 1 - offset))
+                    );
+                }
+            } else {
+                assert_eq!(total, None);
+            }
+            eprintln!(
+                "files={count} nodes={max_nodes} first_progress={first_progress:?} scan={elapsed:?} rank={ranked:?} index_bytes={}",
+                tree.accounted_index_bytes()
+            );
+        }
+    }
+    temp.close().unwrap();
+}
