@@ -397,3 +397,112 @@ fn ranking_scale_and_node_boundary() {
     }
     temp.close().unwrap();
 }
+
+#[test]
+#[ignore = "creates 100,000 synthetic ordinary files and a cache in a private tempdir"]
+fn mixed_serial_scan_preserves_first_finding_and_totals() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::write(root.join("package.json"), b"").unwrap();
+    let cache = root.join("node_modules");
+    fs::create_dir(&cache).unwrap();
+    fs::File::create_new(cache.join("larger-than-any-ranked-file"))
+        .unwrap()
+        .set_len(1_000_000)
+        .unwrap();
+    let request = ScanRequest::new(vec![root.clone()]);
+    let mut existing = 0;
+    for count in [10_000_usize, 100_000] {
+        for i in existing..count {
+            let dir = root.join(format!("group-{}", i / 1000));
+            if i % 1000 == 0 {
+                fs::create_dir(&dir).unwrap();
+            }
+            fs::File::create_new(dir.join(format!("item-{i}")))
+                .unwrap()
+                .set_len(i as u64)
+                .unwrap();
+        }
+        existing = count;
+        let mut baseline = None;
+        for mode in ["serial", "tree", "limited"] {
+            let mut candidates = Vec::new();
+            let mut first = None;
+            let mut completed = None;
+            let started = std::time::Instant::now();
+            let mut collect = |event| match event {
+                ScanEvent::Finding(item) => {
+                    first.get_or_insert(started.elapsed());
+                    candidates.push(item);
+                }
+                ScanEvent::Completed {
+                    entries,
+                    findings,
+                    completeness,
+                    ..
+                } => completed = Some((entries, findings, completeness)),
+                ScanEvent::Warning { .. } | ScanEvent::Cancelled { .. } => {
+                    panic!("unexpected incomplete scan")
+                }
+                _ => {}
+            };
+            let control = ScanControl::new();
+            let limits = TreeLimits {
+                max_nodes: match mode {
+                    "serial" => 0,
+                    "limited" => 512,
+                    _ => usize::MAX,
+                },
+                ..TreeLimits::default()
+            };
+            let tree = scan_artifacts_with_tree(
+                &request,
+                &control,
+                limits,
+                &ArtifactScan::All,
+                &mut collect,
+            )
+            .unwrap();
+            assert_eq!(tree.is_none(), mode == "serial");
+            let elapsed = started.elapsed();
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].path, cache);
+            assert_eq!(candidates[0].bytes, 1_000_000);
+            let result = (candidates, completed.unwrap());
+            if let Some(expected) = &baseline {
+                assert_eq!(&result, expected);
+            } else {
+                baseline = Some(result);
+            }
+            eprintln!(
+                "ordinary={count} mode={mode} first_candidate={:?} elapsed={elapsed:?} index_bytes={:?}",
+                first.unwrap(),
+                tree.as_ref().map(DiskUsageTree::accounted_index_bytes)
+            );
+            if mode == "serial" {
+                continue;
+            }
+            let tree = tree.unwrap();
+            let rank = tree.largest_files(1024);
+            let total = tree.node(tree.root_id()).unwrap().total_bytes();
+            if mode == "limited" {
+                assert!(rank.coverage.contains(TreeReason::NodeLimit));
+                assert_eq!(total, None);
+                continue;
+            }
+            assert_eq!(
+                total,
+                Some(1_000_000 + (count as u128) * (count as u128 - 1) / 2)
+            );
+            assert_eq!(rank.files.len(), 1024);
+            for (offset, id) in rank.files.iter().enumerate() {
+                let i = count - 1 - offset;
+                assert_eq!(
+                    tree.path(*id).unwrap(),
+                    root.join(format!("group-{}/item-{i}", i / 1000))
+                );
+            }
+        }
+    }
+    temp.close().unwrap();
+}
