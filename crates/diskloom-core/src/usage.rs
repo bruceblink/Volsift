@@ -266,12 +266,11 @@ impl UsageBuilder {
         let byte_limit = limits.max_index_bytes.min(MAX_TREE_INDEX_BYTES);
         let root_bytes = root.as_os_str().as_encoded_bytes().len();
         let node_limit = limits.max_nodes.min(max_entries.saturating_add(1));
-        let capacity = node_limit.min(byte_limit.checked_sub(root_bytes)? / size_of::<UsageNode>());
-        if capacity == 0 {
+        if node_limit == 0 || byte_limit.checked_sub(root_bytes)? < size_of::<UsageNode>() {
             return None;
         }
         let mut nodes = Vec::new();
-        nodes.try_reserve_exact(capacity).ok()?;
+        nodes.try_reserve_exact(1).ok()?;
         let accounted = nodes
             .capacity()
             .checked_mul(size_of::<UsageNode>())?
@@ -314,6 +313,29 @@ impl UsageBuilder {
         self.nodes[id.0].completeness.0 &= !(TreeReason::Unvisited as u16);
     }
 
+    // Grow only when full. Charging the entire permitted arena up front
+    // can consume the name budget before even the first file is retained.
+    fn reserve_child(&mut self, name_bytes: usize) -> bool {
+        let Some(free) = (self.byte_limit - self.accounted).checked_sub(name_bytes) else {
+            return false;
+        };
+        let used = self.nodes.len();
+        if used < self.nodes.capacity() {
+            return true;
+        }
+        let slots = free / size_of::<UsageNode>();
+        if slots == 0 {
+            return false;
+        }
+        // Geometric growth, leaving half the remaining space for names near the limit.
+        let extra = used.min(self.node_limit - used).min((slots / 2).max(1));
+        if self.nodes.try_reserve_exact(extra).is_err() {
+            return false;
+        }
+        self.accounted += (self.nodes.capacity() - used) * size_of::<UsageNode>();
+        true
+    }
+
     /// Retain one observed child, or mark its parent partial on budget exhaustion.
     pub fn push(
         &mut self,
@@ -334,7 +356,7 @@ impl UsageBuilder {
             return None;
         }
         let cost = name.as_encoded_bytes().len();
-        if self.nodes.len() >= self.nodes.capacity() || cost > self.byte_limit - self.accounted {
+        if !self.reserve_child(cost) {
             self.mark(parent, TreeReason::IndexLimit);
             return None;
         }
