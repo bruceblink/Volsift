@@ -146,3 +146,34 @@ mod tests {
         );
     }
 }
+
+#[test]
+fn arena_reservation_leaves_room_for_native_names() {
+    use crate::usage::{TreeLimits, TreeReason, UsageBuilder, UsageNode};
+    use std::path::Path;
+    let root = Path::new("fixture");
+    let budget = root.as_os_str().as_encoded_bytes().len() + 8 * size_of::<UsageNode>();
+    let mut builder = UsageBuilder::new(
+        root,
+        usize::MAX,
+        TreeLimits {
+            max_nodes: usize::MAX,
+            max_index_bytes: budget,
+        },
+    )
+    .unwrap();
+    let parent = builder.root_id();
+    builder.enumerated(parent);
+    for i in 0..4 {
+        let name = format!("文件-{i}");
+        builder
+            .push(parent, name.as_ref(), UsageKind::File, Some(i))
+            .expect("four files and their names fit");
+    }
+    let tree = builder.finish();
+    let rank = tree.largest_files(4);
+    assert_eq!(rank.files.len(), 4);
+    assert_eq!(tree.path(rank.files[0]).unwrap(), root.join("文件-3"));
+    assert!(!rank.coverage.contains(TreeReason::IndexLimit));
+    assert!(tree.accounted_index_bytes() <= budget);
+}
