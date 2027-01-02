@@ -506,3 +506,77 @@ fn mixed_serial_scan_preserves_first_finding_and_totals() {
     }
     temp.close().unwrap();
 }
+
+#[test]
+#[ignore = "requires a non-root account and a private permission-denied directory"]
+fn denied_sibling_keeps_serial_findings_and_warning_under_index_limits() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let cache = root.join("node_modules");
+    let denied = root.join("restricted");
+    fs::create_dir(&cache).unwrap();
+    fs::create_dir(&denied).unwrap();
+    fs::write(root.join("package.json"), b"{}").unwrap();
+    fs::write(cache.join("library"), b"12345").unwrap();
+    fs::write(denied.join("hidden"), b"must not count").unwrap();
+    fs::write(root.join("ordinary"), b"visible").unwrap();
+    let request = ScanRequest::new(vec![root]);
+    let mut baseline = None;
+    for max_nodes in [0, 1, 512] {
+        let mut warnings = Vec::new();
+        let mut candidates = Vec::new();
+        let mut completed = None;
+        fs::set_permissions(&denied, fs::Permissions::from_mode(0o000)).unwrap();
+        let probe = fs::read_dir(&denied);
+        let result = scan_artifacts_with_tree(
+            &request,
+            &ScanControl::new(),
+            TreeLimits {
+                max_nodes,
+                ..Default::default()
+            },
+            &ArtifactScan::All,
+            &mut |event| match event {
+                ScanEvent::Warning { path, message } => warnings.push((path, message)),
+                ScanEvent::Finding(item) => candidates.push(item),
+                ScanEvent::Completed {
+                    entries,
+                    findings,
+                    completeness,
+                } => completed = Some((entries, findings, completeness)),
+                _ => {}
+            },
+        );
+        fs::set_permissions(&denied, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(probe.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        let tree = result.unwrap();
+        assert_eq!(tree.is_none(), max_nodes == 0);
+        if let Some(tree) = tree {
+            assert_eq!(tree.node(tree.root_id()).unwrap().total_bytes(), None);
+            let rank = tree.largest_files(10);
+            assert!(rank.coverage.contains(if max_nodes == 1 {
+                TreeReason::NodeLimit
+            } else {
+                TreeReason::IoError
+            }));
+        }
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].0, denied);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].path, cache);
+        assert_eq!(candidates[0].bytes, 5);
+        let summary = completed.unwrap();
+        assert!(matches!(
+            summary.2,
+            diskloom_core::ScanCompleteness::Partial { .. }
+        ));
+        let observed = (warnings, candidates, summary);
+        if let Some(expected) = &baseline {
+            assert_eq!(expected, &observed);
+        } else {
+            baseline = Some(observed);
+        }
+    }
+    temp.close().unwrap();
+}
